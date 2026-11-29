@@ -418,15 +418,8 @@ void Application::Run() {
         if (state.quitRequest) glfwSetWindowShouldClose(window, 1);
         if (state.fullscreenRequest) { state.fullscreenRequest = false; ToggleFullscreen(); }
         state.gpuTraceMs = renderer.GpuTraceMs();
-        // сцена занимает место справа от панели, как вьюпорт в редакторах
-        if (state.showSettings) {
-            state.viewX = (int)ui.panelW;
-            state.viewY = (int)ui.statusH;
-            state.viewW = (std::max)(64, state.windowWidth - state.viewX);
-            state.viewH = (std::max)(64, state.windowHeight - (int)ui.statusH - (int)ui.menuH);
-        } else {
-            state.viewX = 0; state.viewY = 0; state.viewW = state.windowWidth; state.viewH = state.windowHeight;
-        }
+        // сцена на всё окно, панель плавает поверх
+        state.viewX = 0; state.viewY = 0; state.viewW = state.windowWidth; state.viewH = state.windowHeight;
         renderer.Resize(state.viewW, state.viewH, actualRenderScale);
 
         glfwPollEvents();
