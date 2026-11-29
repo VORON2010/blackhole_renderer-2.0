@@ -99,8 +99,42 @@ vec3 GetBloom(vec2 coord)
 	return bloom;
 }
 
+// Как дыру видит EHT на 230 ГГц: картинка размыта лучом телескопа (гауссиана,
+// ширина ~0.48 диаметра тени, как 20 мкс дуги при тени M87* в 42 мкс), остаётся
+// только яркость, поверх - шум приёмников, палитра afmhot как на опубликованных снимках.
+float EhtHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + iTime * 61.7) * 43758.5453); }
+
+vec3 Afmhot(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return vec3(clamp(2.0 * x, 0.0, 1.0), clamp(2.0 * x - 0.5, 0.0, 1.0), clamp(2.0 * x - 1.0, 0.0, 1.0));
+}
+
+vec3 EhtView(vec2 uv) {
+    float sigma = max(g_ehtSigmaPx, 1.0);
+    vec2 px = 1.0 / iResolution.xy;
+    float sum = 0.0, wsum = 0.0;
+    const int N = 128;
+    // свой поворот спирали в каждом пикселе: вместо ряби остаётся мелкий шум
+    float rot = EhtHash(uv * 917.3) * 6.2831853;
+    for (int i = 0; i < N; i++) {
+        // спираль Фогеля радиусом 2.5 sigma, вес - гауссиана
+        float r = sqrt((float(i) + 0.5) / float(N)) * 2.5 * sigma;
+        float a = float(i) * 2.39996323 + rot;
+        vec2 o = vec2(cos(a), sin(a)) * r;
+        float w = exp(-0.5 * r * r / (sigma * sigma));
+        vec3 c = ColorFetch(uv + o * px);
+        sum += w * dot(c, vec3(0.3, 0.5, 0.2));
+        wsum += w;
+    }
+    float L = sum / max(wsum, 1e-6);
+    L = L / (L + 1.1) * 1.25;
+    L += (EhtHash(floor(uv * iResolution.xy / 3.0)) - 0.5) * 0.04;   // шум приёмников
+    return Afmhot(L);
+}
+
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {    vec2 uv = fragCoord.xy / iResolution.xy;
+    if (g_ehtMode == 1) { fragColor = vec4(EhtView(uv), 1.0); return; }
     if (g_pixelateMode == 1) {
         float pixels = 120.0;
         uv = floor(uv * pixels) / pixels;

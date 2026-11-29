@@ -36,6 +36,10 @@ target_link_libraries(imgui_lib PUBLIC glfw glad)
 add_executable(blackhole2.0 src/main.cpp src/Application.cpp src/Renderer.cpp src/Shader.cpp src/UIManager.cpp src/Cinematic.cpp resources.rc)
 target_link_libraries(blackhole2.0 PRIVATE glfw glad imgui_lib)
 
+if(WIN32)
+    target_link_libraries(blackhole2.0 PRIVATE winmm)
+endif()
+
 if(MSVC)
     set_target_properties(blackhole2.0 PROPERTIES LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
 endif()

@@ -16,8 +16,15 @@ struct vec4 { float x,y,z,w; };
 
 struct SimulationState {
     bool showSettings = true;
+    bool resetRequest = false;       // Сцена -> Сбросить
+    bool quitRequest = false;
+    bool fullscreenRequest = false;
+    float gpuTraceMs = 0.0f;         // время трассировки для строки состояния
     bool showMap = false;
     bool showBackground = true;
+    int skyMode = 1;            // 1 - небо NASA, 0 - старый процедурный фон
+    float skyExposure = 2.5f;
+    float skyYaw = 0.0f;        // поворот неба вокруг вертикали, градусы
     bool showMonitor = false; bool captureImGui = false;
     
     bool takeScreenshot = false;
@@ -47,10 +54,85 @@ struct SimulationState {
     char lastSavedVideo[256] = "";
     float videoSavedTimer = 0.0f;
     float bhSize = 1.0f;
-    float diskRotSpeed = 1.0f;
+    float diskRotSpeed = 4.0f;
     float stopBackground = 0.0f;
 
-    // Cinematic overrides
+    // Двойная система: вторая ЧД без вращения кружит в плоскости диска главной.
+    bool  binary = false;
+    float bh2Mass = 0.45f;     // масса в долях главной
+    float bh2Dist = 26.0f;     // расстояние между дырами, Rs главной
+    float orbitSpeed = 1.0f;   // множитель к кеплеровой скорости орбиты
+    bool  bh2Disk = true;
+    float bh2DiskOuter = 7.0f; // внешний край диска второй ЧД, Rs главной
+    float bh2Phase = 0.6f;     // текущий угол орбиты, радианы (считается в Application)
+    float bh2Spin = 0.6f;      // спин второй, a/M
+    bool  inspiral = false;    // сближение из-за гравитационных волн
+    float gwBoost = 30.0f;     // ускорение сближения (иначе слияние ждать годы)
+    float bh2DistStart = 26.0f;
+    struct Merge { bool happened = false; float mass = 0, spin = 0, radiated = 0, timer = 0;
+                   float ringOmega = 0, ringTau = 0, ringAmp = 0, ringT = 0; } merged;
+    // гравитационные волны: видимость на небе и звук
+    int   gridMode = 0;          // сетка пространства-времени: 0 нет, 1 подробная, 2 простая
+    bool  ehtMode = false;       // как видит Event Horizon Telescope
+    bool  ehtCompare = true;     // окно со снимком M87*
+    bool  ehtViewRequest = false;
+    float ehtSigmaPx = 8.0f;     // ширина луча телескопа на экране (считается в Application)
+    bool  gwShow = true;
+    float gwVisBoost = 40.0f;    // во сколько раз усилить смещение звёзд (настоящее ~1e-21)
+    bool  gwSound = true;
+    float gwPitch = 12000.0f;    // множитель частоты волны до слышимой
+    float gwVolume = 0.25f;
+    float gwAmp = 0.0f;          // амплитуда h * R (без усиления), для шейдера и звука
+    float gwPhase = 0.0f;        // фаза волны 2*Phi у источника
+    float gwOmega = 0.0f;        // угловая частота волны, 1/ед. времени
+
+    // Тессеракт за горизонтом.
+    bool  tessEnabled = true;
+    bool  tessForce = false;     // включить сразу, без падения (кнопка в панели / --tess)
+    float tessBlend = 0.0f;      // 0 снаружи, 1 полностью внутри
+    float tessTime = 0.0f;       // время внутри
+    float tessTwist = 1.0f;      // скорость поворота в высших измерениях
+    int   tessDims = 10;
+    bool  showSingMap = false;   // окно карты сингулярности (K)
+    float snapInterval = 4.0f;   // как часто запоминать кадры для тессеракта, секунды
+    int   tessRequest = 0;       // из панели: +1 войти, -1 выйти
+    float camPos[3] = {0, 0, 0}; // позиция камеры, читается из буфера B каждый кадр
+    float camFwd[3] = {0, 0, -1};
+    float tessU[10][3] = {};     // проекции осей 10D на наше пространство (Tesseract.h)
+    float tessO[10] = {};        // сдвиг среза по каждой оси
+
+    // Свободное падение по геодезической (FreeFall.h) и часы
+    struct FreeFallState {
+        bool active = false;
+        bool hitSingularity = false;
+        int hitHole = 0;
+        double x[3] = {0, 0, 0};
+        double p[4] = {0, 0, 0, -1};
+        double rsign[2] = {1, 1};
+        double tau = 0, t = 0;   // собственное время и время далёкого наблюдателя, в единицах
+        double lastR = 1e9;      // r на прошлом шаге
+        double entryX[3] = {0, 0, 0}, entryP[4] = {0, 0, 0, -1};
+        bool hasEntry = false;   // как камера входила под горизонт
+        int universe = 0;        // сколько раз вылетели через белую дыру
+        float whiteHoleTimer = 0;
+    } ff;
+    bool  freeFall = false;      // G - включить/выключить
+    float ffSpeed = 0.0f;        // начальная скорость, доли c (по взгляду)
+    float ffTimeScale = 4.0f;    // единиц собственного времени в секунду
+    float ffThrust = 0.02f;      // ускорение двигателя на WASD
+    float uniSign = 1.0f;        // знак r главной дыры (из буфера B)
+    float uniSignRequest = 0.0f; // попросить буфер B сменить вселенную
+    bool  showClocks = true;
+    int   ffRequest = 0;         // 1 начать падение, 2 круговая орбита, -1 стоп
+    bool  exitOtherUniverse = true;  // из тессеракта - через белую дыру во вселенную r < 0
+    float readR = 0, readDtdtau = 1, readTidalG = 0;   // показания для панели
+    bool  readCanHover = true;
+    int   obsMode = 0;           // 0 неподвижный, 1 падает с нуля из бесконечности, 2 своя скорость
+    float camVel[3] = {0, 0, 0}; // dx/dt камеры для режима 2
+    bool  forcePosOnly = false;  // буфер B берёт позицию с CPU, а поворот - от мыши
+    double clockTau = 0, clockFar = 0;   // накопленные часы, секунды по-настоящему
+    float massSun = 1.0e7f;      // масса для перевода в секунды и метры (как у диска)
+
     bool forceCamPos = false;
     float overridePos[3] = {0,0,0};
     float overrideFwd[3] = {0,0,-1};
@@ -60,6 +142,8 @@ struct SimulationState {
     // Viewport
     int windowWidth = 1280;
     int windowHeight = 720;
+    // область окна, где рисуется сцена (справа от панели, между меню и строкой состояния)
+    int viewX = 0, viewY = 0, viewW = 1280, viewH = 720;
     vec4 mouse = {0.0f, 0.0f, -1.0f, -1.0f};
     
     // Keyframes

@@ -2,7 +2,15 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <iostream>
+#include <cstring>
+#include <cstdlib>
+#include <cstdio>
+#include <cmath>
+#include <algorithm>
 #include <imgui.h>
+#include "Tesseract.h"
+#include "Binary.h"
+#include "FreeFall.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
@@ -25,21 +33,16 @@ void Application::keyCallback(int key, int action) {
         if (key == GLFW_KEY_B) state.showSettings = !state.showSettings;
         if (key == GLFW_KEY_M) state.showMap = !state.showMap;
         if (key == GLFW_KEY_N) state.showMonitor = !state.showMonitor;
-        if (key == GLFW_KEY_F12) state.takeScreenshot = true;
-        if (key == GLFW_KEY_F11) {
-            static bool fullscreen = false;
-            static int windowedX, windowedY, windowedWidth, windowedHeight;
-            fullscreen = !fullscreen;
-            if (fullscreen) {
-                glfwGetWindowPos(window, &windowedX, &windowedY);
-                glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
-                GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-                const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-                glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
-            } else {
-                glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, windowedWidth, windowedHeight, 0);
-            }
+        if (key == GLFW_KEY_K) state.showSingMap = !state.showSingMap;
+        if (key == GLFW_KEY_G) state.ffRequest = state.ff.active ? -1 : 1;
+        if (key == GLFW_KEY_T) {
+            // вручную: провалиться в тессеракт или выбраться обратно
+            if (state.tessBlend > 0.5f || tessDir > 0.0f) { tessDir = -1.0f; state.tessForce = false; }
+            else { tessDir = 1.0f; tessTeleported = false; }
         }
+        if (key == GLFW_KEY_F12) state.takeScreenshot = true;
+        if (key == GLFW_KEY_F11) ToggleFullscreen();
+        if (key == GLFW_KEY_R && (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS)) state.resetRequest = true;
         if (key == GLFW_KEY_F5) {
             state.recording = !state.recording;
         }
@@ -49,8 +52,8 @@ void Application::keyCallback(int key, int action) {
             unsigned int fbo = renderer.GetCurrentCameraFBO(frame);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
             float camData[4];
-            int w = state.windowWidth * state.renderScale;
-            if (state.recording && state.offlineRender) w = state.windowWidth; // account for override
+            int w = (int)(state.viewW * state.renderScale);
+            if (state.recording && state.offlineRender) w = state.viewW; // account for override
             glReadPixels(w - 3, 0, 1, 1, GL_RGBA, GL_FLOAT, camData);
             kf.pos[0] = camData[0]; kf.pos[1] = camData[1]; kf.pos[2] = camData[2];
             glReadPixels(w - 4, 0, 1, 1, GL_RGBA, GL_FLOAT, camData);
@@ -79,8 +82,251 @@ void Application::keyCallback(int key, int action) {
     }
 }
 
-bool Application::Init() {
+void Application::ToggleFullscreen() {
+    static bool fullscreen = false;
+    static int wx, wy, ww, wh;
+    fullscreen = !fullscreen;
+    if (fullscreen) {
+        glfwGetWindowPos(window, &wx, &wy);
+        glfwGetWindowSize(window, &ww, &wh);
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    } else {
+        glfwSetWindowMonitor(window, nullptr, wx, wy, ww, wh, 0);
+    }
+}
+
+// Всё как при запуске: параметры по умолчанию, камера на старте, наша вселенная.
+void Application::ResetScene() {
+    int w = state.windowWidth, h = state.windowHeight;
+    bool panel = state.showSettings;
+    state = SimulationState();
+    state.windowWidth = w; state.windowHeight = h; state.showSettings = panel;
+    tessDir = 0.0f; tessTeleported = false;
+    float p[3] = {-2.0f, -3.6f, 22.0f}, t[3] = {-2.0f, -0.3f, 0.0f};
+    PlaceCamera(p, t);
+    releaseFrames = 3;
+    state.uniSignRequest = 1.0f;
+}
+
+static bool parse3(const char* s, float out[3]) {
+    return s && std::sscanf(s, "%f,%f,%f", &out[0], &out[1], &out[2]) == 3;
+}
+
+bool Application::ApplySet(const char* kv) {
+    const char* eq = std::strchr(kv, '=');
+    if (!eq) return false;
+    std::string k(kv, eq - kv);
+    float v = (float)std::atof(eq + 1);
+    struct F { const char* name; float* p; };
+    F fs[] = {
+        {"spin", &state.spin}, {"q", &state.q}, {"acc", &state.accretionRate},
+        {"bright", &state.brightmut}, {"dark", &state.darkmut}, {"jet", &state.jetBrightmut},
+        {"radius", &state.outerRadiusRs}, {"size", &state.bhSize}, {"rot", &state.diskRotSpeed},
+        {"quality", &state.quality}, {"bh2mass", &state.bh2Mass}, {"bh2dist", &state.bh2Dist},
+        {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase},
+        {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
+        {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
+    };
+    for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
+    if (k == "binary") { state.binary = v > 0.5f; return true; }
+    if (k == "inspiral") { state.inspiral = v > 0.5f; return true; }
+    if (k == "enter") { enterAtFrame = (int)v; return true; }
+    if (k == "snapint") { state.snapInterval = v; return true; }
+    if (k == "reset") { state.resetRequest = v > 0.5f; return true; }
+    if (k == "grid") { state.gridMode = (int)v; return true; }
+    if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
+    if (k == "freefall") { state.ffRequest = v > 1.5f ? 2 : (v > 0.5f ? 1 : 0); return true; }
+    if (k == "map") { state.showMap = v > 0.5f; return true; }
+    if (k == "singmap") { state.showSingMap = v > 0.5f; return true; }
+    if (k == "panel") { state.showSettings = v > 0.5f; return true; }
+    if (k == "dims") { state.tessDims = (int)v; return true; }
+    if (k == "sky") { state.skyMode = (int)v; return true; }
+    std::cerr << "unknown --set key: " << k << "\n";
+    return false;
+}
+
+bool Application::ParseArgs(int argc, char** argv) {
+    for (int i = 1; i < argc; i++) {
+        const char* a = argv[i];
+        const char* n = (i + 1 < argc) ? argv[i + 1] : nullptr;
+        if (!std::strcmp(a, "--shot") && n) { shotPath = n; i++; }
+        else if (!std::strcmp(a, "--frames") && n) { shotFrames = std::atoi(n); i++; }
+        else if (!std::strcmp(a, "--size") && n) { std::sscanf(n, "%dx%d", &state.windowWidth, &state.windowHeight); i++; }
+        else if (!std::strcmp(a, "--pos") && n) { shotCam = parse3(n, shotPos); i++; }
+        else if (!std::strcmp(a, "--look") && n) { parse3(n, shotTarget); shotCam = true; i++; }
+        else if (!std::strcmp(a, "--set") && n) { if (!std::strncmp(n, "panel=", 6)) panelArg = true; ApplySet(n); i++; }
+        else if (!std::strcmp(a, "--binary")) { state.binary = true; }
+        else if (!std::strcmp(a, "--tess")) { state.tessForce = true; }
+        else { std::cerr << "unknown arg: " << a << "\n"; }
+    }
+    return true;
+}
+
+void Application::PlaceCamera(const float pos[3], const float target[3]) {
+    float f[3] = {target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]};
+    float fl = std::sqrt(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
+    if (fl < 1e-6f) { f[0] = 0; f[1] = 0; f[2] = -1; fl = 1; }
+    for (float& x : f) x /= fl;
+    // right = fwd x worldUp, up = right x fwd
+    float r[3] = {-f[2], 0.0f, f[0]};
+    float rl = std::sqrt(r[0]*r[0] + r[2]*r[2]);
+    if (rl < 1e-5f) { r[0] = 1; r[2] = 0; rl = 1; }
+    r[0] /= rl; r[2] /= rl;
+    float u[3] = {r[1]*f[2] - r[2]*f[1], r[2]*f[0] - r[0]*f[2], r[0]*f[1] - r[1]*f[0]};
+    for (int i = 0; i < 3; i++) {
+        state.overridePos[i] = pos[i];
+        state.overrideFwd[i] = f[i];
+        state.overrideRight[i] = r[i];
+        state.overrideUp[i] = u[i];
+    }
+    state.forceCamPos = true;
+}
+
+void Application::UpdateFlight(float dt) {
+    // запросы из панели / клавиши (позиция камеры с GPU появляется через пару кадров)
+    if (state.ffRequest != 0 && frame < 8) return;
+    if (state.ffRequest != 0 && !shotPath.empty()) state.forceCamPos = false;   // в тесте отпускаем стартовую камеру
+    if (state.ffRequest == 1) { freefall::Start(state, state.camFwd, state.ffSpeed); state.freeFall = true; }
+    if (state.ffRequest == 2) { if (freefall::StartOrbit(state)) state.freeFall = true; }
+    if (state.ffRequest == -1) { state.ff.active = false; state.freeFall = false; state.forcePosOnly = false; }
+    state.ffRequest = 0;
+    state.uniSignRequest = 0.0f;
+
+    float thrust[3] = {0, 0, 0};
+    if (state.ff.active && window) {
+        // двигатель: WASD/RF толкают вдоль взгляда камеры
+        float f[3] = {state.camFwd[0], state.camFwd[1], state.camFwd[2]};
+        float r[3] = {-f[2], 0.0f, f[0]};
+        float rl = std::sqrt(r[0]*r[0] + r[2]*r[2]) + 1e-6f; r[0] /= rl; r[2] /= rl;
+        float u[3] = {r[1]*f[2] - r[2]*f[1], r[2]*f[0] - r[0]*f[2], r[0]*f[1] - r[1]*f[0]};
+        auto key = [&](int k) { return glfwGetKey(window, k) == GLFW_PRESS && !ImGui::GetIO().WantCaptureKeyboard; };
+        float a = state.ffThrust;
+        for (int i = 0; i < 3; i++) {
+            if (key(GLFW_KEY_W)) thrust[i] += a * f[i];
+            if (key(GLFW_KEY_S)) thrust[i] -= a * f[i];
+            if (key(GLFW_KEY_D)) thrust[i] += a * r[i];
+            if (key(GLFW_KEY_A)) thrust[i] -= a * r[i];
+            if (key(GLFW_KEY_R)) thrust[i] += a * u[i];
+            if (key(GLFW_KEY_F)) thrust[i] -= a * u[i];
+        }
+    }
+    if (state.ff.active) {
+        freefall::Step(state, dt, state.ffTimeScale, thrust);
+        for (int i = 0; i < 3; i++) state.overridePos[i] = state.camPos[i];
+        state.forcePosOnly = true;
+    }
+
+    // часы: своё время и время далёкого наблюдателя, в секундах при массе massSun
+    freefall::Readout ro = freefall::Read(state);
+    double tUnit = 9.85e-6 * state.massSun;            // Rs/c главной дыры при bhSize = 1
+    double dTau = (double)dt * state.ffTimeScale;
+    if (state.tessBlend < 0.5f) {
+        state.clockTau += dTau * tUnit;
+        state.clockFar += dTau * (ro.dtdtau > 0.0 ? ro.dtdtau : 0.0) * tUnit;
+    }
+    state.readR = (float)ro.r; state.readDtdtau = (float)ro.dtdtau; state.readCanHover = ro.canHover;
+    // прилив на тело длиной 2 м, в g
+    double L = 2953.0 * state.massSun / 1.0;            // единица длины в метрах
+    state.readTidalG = (float)(ro.tidal / (tUnit * tUnit) * L * (2.0 / L) / 9.81);
+
+    // как камера видит мир: со своей скоростью, падающая с нуля или неподвижная
+    if (state.ff.active) {
+        freefall::Holes hs = freefall::MakeHoles(state);
+        double dx[4], dp[3]; freefall::Deriv(hs, state.ff.x, state.ff.p, dx, dp);
+        for (int i = 0; i < 3; i++) state.camVel[i] = (float)(dx[i] / dx[3]);
+        state.obsMode = 2;
+    } else {
+        state.obsMode = ro.canHover ? 0 : 1;   // в эргосфере и под горизонтом висеть нельзя
+    }
+}
+
+void Application::UpdateTesseract(float dt) {
+    if (state.tessRequest > 0 && state.tessBlend < 0.5f) { tessDir = 1.0f; tessTeleported = false; }
+    if (state.tessRequest < 0) { tessDir = -1.0f; state.tessForce = false; }
+    state.tessRequest = 0;
+    if (state.tessForce) { state.tessBlend = 1.0f; tessDir = 0.0f; }
+
+    // Падение начинается, когда камера ушла под внешний горизонт глубже чем на 15%.
+    float m = 0.5f * state.bhSize;
+    float a = state.spin * m, q = state.q * m;
+    float disc = m * m - a * a - q * q;
+    float rPlus = disc > 0.0f ? m + std::sqrt(disc) : m;
+    // в двойной камера считается от каждой дыры: под горизонт можно нырнуть в любую
+    binary::Derived bd = binary::Compute(state);
+    float c1[3], c2[3];
+    for (int i = 0; i < 3; i++) {
+        c1[i] = state.camPos[i] - (state.binary ? bd.r1[i] : 0.0f);
+        c2[i] = state.camPos[i] - bd.r2[i];
+    }
+    float r = std::sqrt(c1[0]*c1[0] + c1[1]*c1[1] + c1[2]*c1[2]);
+    float rTo2 = std::sqrt(c2[0]*c2[0] + c2[1]*c2[1] + c2[2]*c2[2]);
+    bool under2 = state.binary && rTo2 < 0.85f * binary::Horizon(bd.m2, state.bh2Spin);
+    (void)rPlus; (void)under2;
+    // Тессеракт начинается только там, где кончается ОТО: в самой сингулярности.
+    // При падении по геодезической это кольцо, при полёте на WASD - близость к нему.
+    float aRing = state.spin * m;
+    float rho = std::sqrt(c1[0]*c1[0] + c1[2]*c1[2]);
+    float dRing = std::sqrt(c1[1]*c1[1] + (rho - aRing)*(rho - aRing));
+    bool atSingularity = state.ff.hitSingularity || (!state.ff.active && dRing < 0.03f * m && r < m);
+    if (state.tessEnabled && tessDir == 0.0f && state.tessBlend < 0.01f && frame > 10 && atSingularity) {
+        tessDir = 1.0f; tessTeleported = false;
+        state.ff.active = false; state.ff.hitSingularity = false; state.freeFall = false; state.forcePosOnly = false;
+    }
+
+    const float fallTime = 2.6f;   // сколько длится провал
+    if (tessDir != 0.0f) {
+        state.tessBlend += tessDir * dt / fallTime;
+        if (state.tessBlend >= 1.0f) { state.tessBlend = 1.0f; tessDir = 0.0f; }
+        if (state.tessBlend <= 0.0f) { state.tessBlend = 0.0f; tessDir = 0.0f; }
+    }
+    // На входе: когда картинка снаружи уже не видна, переносим камеру в начало решётки.
+    if (state.tessBlend >= 1.0f && !tessTeleported && !state.playCinematic && !shotCam) {
+        float p[3] = {0.31f, 0.17f, 0.23f}, t[3] = {0.31f, 0.17f, -1.0f};
+        PlaceCamera(p, t);
+        tessTeleported = true; releaseFrames = 2;
+    }
+    // На выходе: возвращаем камеру наружу, лицом к дыре.
+    if (tessDir < 0.0f && tessTeleported) {
+        float p[3] = {-2.0f, 2.5f, 24.0f}, t[3] = {0.0f, 0.0f, 0.0f};
+        PlaceCamera(p, t);
+        state.uniSignRequest = state.exitOtherUniverse ? -1.0f : 1.0f;
+        tessTeleported = false; releaseFrames = 2;
+    }
+    if (releaseFrames > 0 && --releaseFrames == 0 && !state.playCinematic && shotPath.empty()) state.forceCamPos = false;
+
+    if (state.tessBlend > 0.0f) state.tessTime += dt;
+    tess::ComputeFrame(state);
+}
+
+bool Application::Init(int argc, char** argv) {
+    ParseArgs(argc, argv);
+    // --fftest x,y,z: посчитать падение без окна и напечатать траекторию
+    for (int i = 1; i + 1 < argc; i++) {
+        if (std::strcmp(argv[i], "--fftest") != 0) continue;
+        float p[3]; if (!parse3(argv[i + 1], p)) return false;
+        for (int k = 0; k < 3; k++) state.camPos[k] = p[k];
+        float fwd[3] = {0, 0, -1};
+        freefall::Start(state, fwd, state.ffSpeed);
+        float zero[3] = {0, 0, 0};
+        for (int step = 0; step < 4000 && state.ff.active && !state.ff.hitSingularity; step++) {
+            freefall::Step(state, 0.01f, 1.0f, zero);
+            if (step % 20 == 0) {
+                freefall::Readout ro = freefall::Read(state);
+                freefall::Holes hs = freefall::MakeHoles(state);
+                std::fprintf(stderr, "tau %.2f x %.4f %.4f %.4f r %.4f dtdtau %.3f H %.5f uni %d\n", state.ff.tau,
+                             state.ff.x[0], state.ff.x[1], state.ff.x[2], ro.r, ro.dtdtau,
+                             freefall::Hamiltonian(hs, state.ff.x, state.ff.p), state.ff.universe);
+            }
+        }
+        std::fprintf(stderr, "end sing %d\n", (int)state.ff.hitSingularity);
+        exitCode = 0;
+        return false;
+    }
+    if (!shotPath.empty() && !panelArg) state.showSettings = false;
     if (!glfwInit()) return false;
+    if (!shotPath.empty()) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -101,6 +347,9 @@ bool Application::Init() {
 
     renderer.Init();
     ui.Init(window);
+    if (shotPath.empty()) audio.Start();
+    time = startTime;
+    if (shotCam) PlaceCamera(shotPos, shotTarget);
     return true;
 }
 
@@ -125,6 +374,7 @@ void Application::Run() {
         float dt = (float)(currentTime - lastTime);
         lastTime = currentTime;
         
+        if (!shotPath.empty()) dt = 1.0f / 30.0f;   // одинаковый результат при каждом запуске
         float actualRenderScale = state.renderScale;
         if (state.recording && state.offlineRender) {
             dt = 1.0f / 30.0f; // Fixed framerate for perfect offline rendering without lag
@@ -133,8 +383,51 @@ void Application::Run() {
         
         time += dt;
 
-        glfwGetFramebufferSize(window, &state.windowWidth, &state.windowHeight);
-        renderer.Resize(state.windowWidth, state.windowHeight, actualRenderScale);
+        if (shotPath.empty()) glfwGetFramebufferSize(window, &state.windowWidth, &state.windowHeight);
+        binary::UpdateGw(state, dt);
+        if (state.gwSound && (state.gwAmp > 0.0f) && state.tessBlend < 0.5f) {
+            // слышимая частота: частота волны (omega / 2pi в единицах времени) * множитель
+            float f = state.gwOmega / 6.2831853f * state.gwPitch;
+            float m = 0.5f * state.bhSize * (state.binary ? 1.0f + state.bh2Mass : 1.0f);
+            float loud = std::fmin(state.gwAmp / (0.25f * m) * 2.5f, 1.0f);   // 1 - около слияния
+            audio.Set(std::fmin(std::fmax(f, 20.0f), 4000.0f), state.gwVolume * loud);
+        } else audio.Set(40.0f, 0.0f);
+        if (binary::Step(state, dt))
+            std::cerr << "merge: mass " << state.merged.mass << " spin " << state.merged.spin
+                      << " radiated " << state.merged.radiated << " at frame " << frame << "\n";
+        if (state.merged.timer > 0.0f) state.merged.timer -= dt;
+        UpdateFlight(dt);
+        if (state.ehtViewRequest) {
+            state.ehtViewRequest = false;
+            float inc = 17.0f * 3.14159265f / 180.0f, R = 28.0f;
+            float p[3] = {0.0f, R * std::cos(inc), R * std::sin(inc)}, t[3] = {0, 0, 0};
+            PlaceCamera(p, t); releaseFrames = 3;
+        }
+        if (state.ehtMode) {
+            // Диаметр тени ~ 2 sqrt(27) M / R, луч EHT ~ 0.48 от него (20 мкс при тени 42 мкс).
+            float m = 0.5f * state.bhSize;
+            float c[3]; binary::Derived bd = binary::Compute(state);
+            for (int i = 0; i < 3; i++) c[i] = state.camPos[i] - (state.binary ? bd.r1[i] : 0.0f);
+            float R = std::fmax(std::sqrt(c[0]*c[0] + c[1]*c[1] + c[2]*c[2]), 3.0f * m);
+            float shadow = 2.0f * std::sqrt(27.0f) * m / R;
+            float sigma = 0.48f * shadow / 2.355f;
+            state.ehtSigmaPx = sigma * state.viewW / (2.0f * std::tan(30.0f * 3.14159265f / 180.0f));
+        }
+        UpdateTesseract(dt);
+        if (state.resetRequest) ResetScene();
+        if (state.quitRequest) glfwSetWindowShouldClose(window, 1);
+        if (state.fullscreenRequest) { state.fullscreenRequest = false; ToggleFullscreen(); }
+        state.gpuTraceMs = renderer.GpuTraceMs();
+        // сцена занимает место справа от панели, как вьюпорт в редакторах
+        if (state.showSettings) {
+            state.viewX = (int)ui.panelW;
+            state.viewY = (int)ui.statusH;
+            state.viewW = (std::max)(64, state.windowWidth - state.viewX);
+            state.viewH = (std::max)(64, state.windowHeight - (int)ui.statusH - (int)ui.menuH);
+        } else {
+            state.viewX = 0; state.viewY = 0; state.viewW = state.windowWidth; state.viewH = state.windowHeight;
+        }
+        renderer.Resize(state.viewW, state.viewH, actualRenderScale);
 
         glfwPollEvents();
         UpdateInput();
@@ -164,9 +457,35 @@ void Application::Run() {
         // UI rendering requires fboB id, we'll fix that next step.
         // For now, we will pass 0.
         
-        ui.Render(state, ImGui::GetIO().Framerate, ramMB, screenshotTimer, frame, renderer.GetCurrentCameraFBO(frame), state.windowWidth * state.renderScale);
+        {
+            int ew = 0, eh = 0;
+            ui.ehtTex = renderer.EhtTexture(ew, eh); ui.ehtW = ew; ui.ehtH = eh;
+        }
+        ui.Render(state, ImGui::GetIO().Framerate, ramMB, screenshotTimer, frame, renderer.GetCurrentCameraFBO(frame), (int)(state.viewW * state.renderScale));
         
         renderer.RenderFrame(state, time, dt, frame, keys);
+        renderer.ReadCamera(state, frame);
+        // моменты прошлого для тессеракта: пока камера снаружи, раз в несколько секунд
+        snapTimer += dt;
+        if (state.tessBlend < 0.01f && !state.ehtMode && frame > 8 && snapTimer >= state.snapInterval) {
+            snapTimer = 0.0f;
+            renderer.CaptureSnapshot(state);
+        }
+        if (enterAtFrame > 0 && frame == enterAtFrame) state.tessRequest = 1;
+
+        if (!shotPath.empty() && frame + 1 >= shotFrames) {
+            bool withUi = state.showSingMap || state.showSettings;   // окна снимаем вместе с кадром
+            if (withUi) ui.EndFrame();
+            bool ok = renderer.SaveBackBuffer(shotPath.c_str(), state.windowWidth, state.windowHeight);
+            std::cerr << (ok ? "saved " : "FAILED ") << shotPath << " cam " << state.camPos[0] << "," << state.camPos[1] << "," << state.camPos[2]
+                      << " tess " << state.tessBlend << " trace_ms " << renderer.GpuTraceMs()
+                      << " r " << state.readR << " dtdtau " << state.readDtdtau << " uni " << state.uniSign
+                      << " ff " << state.ff.active << " sing " << state.ff.hitSingularity << " obs " << state.obsMode
+                      << " vel " << state.camVel[0] << "," << state.camVel[1] << "," << state.camVel[2] << " univ " << state.ff.universe << "\n";
+            exitCode = ok ? 0 : 1;
+            if (!withUi) ui.EndFrame();
+            break;
+        }
         
         renderer.CheckAndSaveScreenshot(state, screenshotTimer);
         if (screenshotTimer > 0.0f) screenshotTimer -= dt;

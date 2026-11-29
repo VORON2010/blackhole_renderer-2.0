@@ -20,8 +20,8 @@ GLuint compileShader(const std::string& source, GLenum type) {
     GLint success;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
     if (!success) {
-        char infoLog[512];
-        glGetShaderInfoLog(shader, 512, nullptr, infoLog);
+        char infoLog[8192];
+        glGetShaderInfoLog(shader, 8192, nullptr, infoLog);
         std::cerr << "Shader compilation failed! " << (type == GL_VERTEX_SHADER ? "VERT" : "FRAG") << "\n" << infoLog << "\n";
     }
     return shader;
@@ -68,6 +68,40 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform int g_thermalMode;\n"
         "uniform int g_telescopeMode;\n"
         "uniform int g_pixelateMode;\n"
+        "uniform int g_binary;\n"
+        "uniform float g_bh2Mass;\n"
+        "uniform vec3 g_bh2Pos;\n"
+        "uniform vec3 g_bh2Vel;\n"
+        "uniform vec3 g_bh1Pos;\n"
+        "uniform float g_bh2Spin;\n"
+        "uniform float g_bh2Isco;\n"
+        "uniform float g_bh2Horizon;\n"
+        "uniform int g_bh2Disk;\n"
+        "uniform float g_bh2DiskOuter;\n"
+        "uniform float g_tessBlend;\n"
+        "uniform float g_tessTime;\n"
+        "uniform float g_tessTwist;\n"
+        "uniform int g_tessDims;\n"
+        "uniform vec3 g_tessU[10];\n"
+        "uniform float g_tessO[10];\n"
+        "uniform sampler3D g_noise3D;\n"
+        "uniform int g_obsMode;\n"
+        "uniform int g_grid;\n"
+        "uniform float g_gwAmpR;\n"
+        "uniform vec2 g_viewOffset;\n"
+        "uniform int g_ehtMode;\n"
+        "uniform float g_ehtSigmaPx;\n"
+        "uniform float g_gwPhase;\n"
+        "uniform float g_gwOmega;\n"
+        "uniform vec3 g_camVel;\n"
+        "uniform int g_forcePosOnly;\n"
+        "uniform float g_setUniSign;\n"
+        "uniform sampler2D g_sky;\n"
+        "uniform sampler2DArray g_snaps;\n"
+        "uniform int g_snapCount;\n"
+        "uniform int g_skyMode;\n"
+        "uniform float g_skyExposure;\n"
+        "uniform mat3 g_skyRot;\n"
         "#define iBlackHoleMassSol g_iBlackHoleMassSol\n"
         "#define iSpin g_iSpin\n"
         "#define iQ g_iQ\n"
@@ -81,9 +115,12 @@ GLuint createProgram(const std::string& fragSource) {
         "#define iJetWidth g_jetWidth\n"
         "#define iQuality g_iQuality\n"
         "#define iOuterRadiusRs g_iOuterRadiusRs\n"
-        "#define iBhSize g_iBhSize\n";
+        "#define iBhSize g_iBhSize\n"
+        "#define iObserverMode g_obsMode\n"
+        "#define iGrid (g_grid == 3 ? 1 : 0)\n"
+        "#define iCameraVelocity g_camVel\n";
     
-    std::string fullFrag = shadertoyPrefix + fragSource + "\nvoid main() { mainImage(FragColor, gl_FragCoord.xy); }\n";
+    std::string fullFrag = shadertoyPrefix + fragSource + "\nvoid main() { mainImage(FragColor, gl_FragCoord.xy - g_viewOffset); }\n";
 
     GLuint vertexShader = compileShader(vertexSource, GL_VERTEX_SHADER);
     GLuint fragmentShader = compileShader(fullFrag, GL_FRAGMENT_SHADER);

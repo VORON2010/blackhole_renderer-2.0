@@ -5,6 +5,8 @@ CMakeCache.txt
 CMakeFiles/
 Makefile
 *.cmake
+# свои .cmake у библиотек в extern нужны для сборки
+!extern/**/*.cmake
 *.dir/
 
 # Compiled files

@@ -26,6 +26,17 @@ public:
     void CheckAndRecordVideo(SimulationState& state, float dt);
     
     GLuint GetCurrentCameraFBO(int frame) { return fboB[(frame+1)%2].fbo; }
+
+    // Позиция/взгляд камеры из служебных пикселей буфера B (после RenderFrame).
+    void ReadCamera(SimulationState& state, int frame);
+    // Сохранить то, что сейчас в заднем буфере окна, в PNG.
+    bool SaveBackBuffer(const char* path, int w, int h);
+    float GpuTraceMs() const { return gpuTraceMs; }
+    // снимок M87* (EHT 2019) для сравнения, 0 если файла нет
+    unsigned int EhtTexture(int& w, int& h);
+    // запомнить текущий кадр (задний буфер) как «момент прошлого» для тессеракта
+    void CaptureSnapshot(const SimulationState& st);
+    int SnapshotCount() const { return snapCount; }
     
 private:
     void bindUniforms(GLuint prog, int w, int h, float time, float dt, int frame, SimulationState& state);
@@ -40,11 +51,23 @@ private:
     int currentRenderH = 0;
     
     GLuint VAO, VBO;
+    GLuint timerQuery[2] = {0, 0};
+    GLuint noiseTex = 0;
+    GLuint skyTex = 0;
+    GLuint ehtTex = 0;
+    GLuint snapArr = 0, snapFbo = 0, snapTex = 0;
+    int snapCount = 0, snapNext = 0;
+    static const int SNAP_W = 320, SNAP_H = 180, SNAP_N = 12;
+    int ehtW = 0, ehtH = 0;
+    bool ehtTried = false;
+    bool skyLoaded = false;
+    float gpuTraceMs = 0.0f;
     GLuint keyboardTex;
     
     float recordAccum = 0.0f;
     bool wasRecording = false;
     FILE* ffmpegPipe = nullptr;
+    int recordX = 0, recordY = 0;
     int recordWidth = 0;
     int recordHeight = 0;
 };

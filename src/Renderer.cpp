@@ -3,9 +3,13 @@
 #include <iostream>
 #include <filesystem>
 #include <regex>
+#include <cmath>
+#include "Binary.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../extern/glfw/deps/stb_image_write.h"
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -43,7 +47,7 @@ void Renderer::removeDefines(std::string& code) {
     std::vector<std::string> defs = {
         "iBlackHoleMassSol", "iSpin", "iQ", "iAccretionRate", 
         "iBrightmut", "iDarkmut", "iReddening", "iSaturation", 
-        "iJetBrightmut", "iQuality", "iOuterRadiusRs"
+        "iJetBrightmut", "iQuality", "iOuterRadiusRs", "iObserverMode", "iCameraVelocity", "iGrid"
     };
     for (const auto& def : defs) {
         std::regex e(R"(#define\s+)" + def + R"(\b[^\n]*\n)");
@@ -81,6 +85,51 @@ void Renderer::loadShaders() {
 }
 
 void Renderer::Init() {
+    {
+        // Небо: NASA/Goddard SVS, Deep Star Maps 2020 (Gaia DR2: ESA/Gaia/DPAC), 8192x4096.
+        const char* paths[] = {"assets/sky/starmap_2020_8k.jpg", "../assets/sky/starmap_2020_8k.jpg"};
+        int w = 0, h = 0, n = 0;
+        unsigned char* px = nullptr;
+        for (const char* p : paths) { px = stbi_load(p, &w, &h, &n, 3); if (px) break; }
+        glGenTextures(1, &skyTex);
+        glBindTexture(GL_TEXTURE_2D, skyTex);
+        if (px) {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            // в файле гамма 2.2, sRGB-формат сам вернёт линейные значения
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, px);
+            glGenerateMipmap(GL_TEXTURE_2D);
+            stbi_image_free(px);
+            skyLoaded = true;
+        } else {
+            unsigned char black[3] = {0, 0, 0};
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, black);
+            std::cerr << "sky texture not found, using procedural background\n";
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, px || skyLoaded ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    {
+        // 3D-текстура значений шума для шейдера диска, джетов и марева (см. PerlinNoise)
+        const int N = 128;
+        std::vector<float> v((size_t)N * N * N);
+        uint32_t st = 0x9E3779B9u;
+        for (auto& x : v) {
+            st ^= st << 13; st ^= st >> 17; st ^= st << 5;
+            x = (st & 0xFFFFFF) / float(0xFFFFFF) * 2.0f - 1.0f;
+        }
+        glGenTextures(1, &noiseTex);
+        glBindTexture(GL_TEXTURE_3D, noiseTex);
+        glTexImage3D(GL_TEXTURE_3D, 0, GL_R16F, N, N, N, 0, GL_RED, GL_FLOAT, v.data());
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+        glBindTexture(GL_TEXTURE_3D, 0);
+    }
     float vertices[] = { -1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,-1.f, 1.f,1.f, -1.f,1.f };
     glGenVertexArrays(1, &VAO); glGenBuffers(1, &VBO);
     glBindVertexArray(VAO); glBindBuffer(GL_ARRAY_BUFFER, VBO);
@@ -166,16 +215,17 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_iDarkmut"), state.darkmut);
     glUniform1f(glGetUniformLocation(prog, "g_iReddening"), state.reddening);
     glUniform1f(glGetUniformLocation(prog, "g_iSaturation"), state.saturation);
-    glUniform1f(glGetUniformLocation(prog, "g_iJetBrightmut"), state.jetBrightmut);
+    // на 230 ГГц светит в основном газ у самой дыры, джет у кольца почти не виден
+    glUniform1f(glGetUniformLocation(prog, "g_iJetBrightmut"), state.ehtMode ? 0.0f : state.jetBrightmut);
     glUniform1f(glGetUniformLocation(prog, "g_jetLength"), state.jetLength);
     glUniform1f(glGetUniformLocation(prog, "g_jetWidth"), state.jetWidth);
     glUniform1f(glGetUniformLocation(prog, "g_iQuality"), state.quality);
-    glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), state.outerRadiusRs);
+    glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), state.ehtMode ? std::fmin(state.outerRadiusRs, 6.0f * state.bhSize) : state.outerRadiusRs);
     glUniform1f(glGetUniformLocation(prog, "g_iBhSize"), state.bhSize);
     glUniform1f(glGetUniformLocation(prog, "g_diskRotSpeed"), state.diskRotSpeed);
 
     glUniform1i(glGetUniformLocation(prog, "g_showMap"), state.showMap ? 1 : 0);
-    glUniform1i(glGetUniformLocation(prog, "g_showBackground"), state.showBackground ? 1 : 0);
+    glUniform1i(glGetUniformLocation(prog, "g_showBackground"), (state.showBackground && !state.ehtMode) ? 1 : 0);
     glUniform1f(glGetUniformLocation(prog, "g_stopBackground"), state.stopBackground);
     glUniform3f(glGetUniformLocation(prog, "g_iDiskColor"), state.diskColor[0], state.diskColor[1], state.diskColor[2]);
 
@@ -191,6 +241,39 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform3f(glGetUniformLocation(prog, "g_overrideRight"), state.overrideRight[0], state.overrideRight[1], state.overrideRight[2]);
     glUniform3f(glGetUniformLocation(prog, "g_overrideUp"), state.overrideUp[0], state.overrideUp[1], state.overrideUp[2]);
     
+    {
+        // двойная: обе дыры на круговых орбитах вокруг центра масс (Binary.h)
+        binary::Derived bd = binary::Compute(state);
+        glUniform1i(glGetUniformLocation(prog, "g_binary"), state.binary ? 1 : 0);
+        glUniform1f(glGetUniformLocation(prog, "g_bh2Mass"), bd.m2);
+        glUniform3f(glGetUniformLocation(prog, "g_bh1Pos"), bd.r1[0], bd.r1[1], bd.r1[2]);
+        // для трассировщика вторая дыра задаётся относительно главной
+        glUniform3f(glGetUniformLocation(prog, "g_bh2Pos"), bd.r2[0] - bd.r1[0], bd.r2[1] - bd.r1[1], bd.r2[2] - bd.r1[2]);
+        glUniform3f(glGetUniformLocation(prog, "g_bh2Vel"), bd.v2[0], bd.v2[1], bd.v2[2]);
+        glUniform1f(glGetUniformLocation(prog, "g_bh2Spin"), state.bh2Spin * bd.m2);
+        glUniform1f(glGetUniformLocation(prog, "g_bh2Isco"), binary::Isco(bd.m2, state.bh2Spin));
+        glUniform1f(glGetUniformLocation(prog, "g_bh2Horizon"), binary::Horizon(bd.m2, state.bh2Spin));
+        glUniform1i(glGetUniformLocation(prog, "g_bh2Disk"), state.bh2Disk ? 1 : 0);
+        glUniform1f(glGetUniformLocation(prog, "g_bh2DiskOuter"), bd.disk2Outer);
+        // диск главной обрезан приливом второй
+        if (state.binary) glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), std::fmax(bd.disk1Outer, 3.0f * state.bhSize));
+        glUniform1f(glGetUniformLocation(prog, "g_tessBlend"), state.tessBlend);
+        glUniform1f(glGetUniformLocation(prog, "g_tessTime"), state.tessTime);
+        glUniform1f(glGetUniformLocation(prog, "g_tessTwist"), state.tessTwist);
+        glUniform1i(glGetUniformLocation(prog, "g_tessDims"), state.tessDims);
+        glUniform1i(glGetUniformLocation(prog, "g_obsMode"), state.obsMode);
+        glUniform1i(glGetUniformLocation(prog, "g_grid"), state.gridMode);
+        glUniform1i(glGetUniformLocation(prog, "g_ehtMode"), state.ehtMode ? 1 : 0);
+        glUniform1f(glGetUniformLocation(prog, "g_ehtSigmaPx"), state.ehtSigmaPx);
+        glUniform1f(glGetUniformLocation(prog, "g_gwAmpR"), state.gwShow ? state.gwAmp * state.gwVisBoost : 0.0f);
+        glUniform1f(glGetUniformLocation(prog, "g_gwPhase"), state.gwPhase);
+        glUniform1f(glGetUniformLocation(prog, "g_gwOmega"), state.gwOmega);
+        glUniform3f(glGetUniformLocation(prog, "g_camVel"), state.camVel[0], state.camVel[1], state.camVel[2]);
+        glUniform1i(glGetUniformLocation(prog, "g_forcePosOnly"), state.forcePosOnly ? 1 : 0);
+        glUniform1f(glGetUniformLocation(prog, "g_setUniSign"), state.uniSignRequest);
+        glUniform3fv(glGetUniformLocation(prog, "g_tessU"), 10, &state.tessU[0][0]);
+        glUniform1fv(glGetUniformLocation(prog, "g_tessO"), 10, state.tessO);
+    }
     glUniform1i(glGetUniformLocation(prog, "iChannel0"), 0);
     glUniform1i(glGetUniformLocation(prog, "iChannel1"), 1);
     glUniform1i(glGetUniformLocation(prog, "iChannel2"), 2);
@@ -226,7 +309,60 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     bindUniforms(progA, currentRenderW, currentRenderH, time, dt, frame, state);
     bindTexture(progA, 2, fboB[frame%2].tex, currentRenderW, currentRenderH);
     bindTexture(progA, 3, fboA[(frame+1)%2].tex, currentRenderW, currentRenderH);
+    glActiveTexture(GL_TEXTURE0 + 4);
+    glBindTexture(GL_TEXTURE_3D, noiseTex);
+    glUniform1i(glGetUniformLocation(progA, "g_noise3D"), 4);
+    glActiveTexture(GL_TEXTURE0 + 5);
+    glBindTexture(GL_TEXTURE_2D, skyTex);
+    glUniform1i(glGetUniformLocation(progA, "g_sky"), 5);
+    glActiveTexture(GL_TEXTURE0 + 6);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, snapArr);
+    glUniform1i(glGetUniformLocation(progA, "g_snaps"), 6);
+    glUniform1i(glGetUniformLocation(progA, "g_snapCount"), snapCount);
+    glUniform1i(glGetUniformLocation(progA, "g_skyMode"), (state.skyMode == 1 && skyLoaded) ? 1 : 0);
+    glUniform1f(glGetUniformLocation(progA, "g_skyExposure"), state.skyExposure);
+    {
+        // По умолчанию центр Галактики (u=0.742, v=0.656 на карте) стоит за дырой
+        // для стартового вида камеры (смотрит вдоль -z, чуть вниз).
+        auto norm = [](float v[3]) { float l = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]); for (int i = 0; i < 3; i++) v[i] /= l; };
+        float th = 0.656f * 3.14159265f, ph = (0.742f - 0.5f) * 6.2831853f;
+        float g[3] = {std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph)};
+        float d[3] = {0.0f, -0.12f, -1.0f}; norm(d);
+        float ax[3] = {d[1]*g[2] - d[2]*g[1], d[2]*g[0] - d[0]*g[2], d[0]*g[1] - d[1]*g[0]};
+        float s = std::sqrt(ax[0]*ax[0] + ax[1]*ax[1] + ax[2]*ax[2]);
+        float c = d[0]*g[0] + d[1]*g[1] + d[2]*g[2];
+        float R[3][3] = {{1,0,0},{0,1,0},{0,0,1}};
+        if (s > 1e-6f) {
+            for (int i = 0; i < 3; i++) ax[i] /= s;
+            float k = 1.0f - c;
+            float x = ax[0], y = ax[1], z = ax[2];
+            float r[3][3] = {{c + x*x*k, x*y*k - z*s, x*z*k + y*s},
+                             {y*x*k + z*s, c + y*y*k, y*z*k - x*s},
+                             {z*x*k - y*s, z*y*k + x*s, c + z*z*k}};
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) R[i][j] = r[i][j];
+        }
+        // дополнительный поворот из панели: сначала крутим направление вокруг вертикали
+        float a = state.skyYaw * 3.14159265f / 180.0f, ca = std::cos(a), sa = std::sin(a);
+        float Y[3][3] = {{ca, 0, sa}, {0, 1, 0}, {-sa, 0, ca}};
+        float M[3][3];
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
+            M[i][j] = 0; for (int k2 = 0; k2 < 3; k2++) M[i][j] += R[i][k2] * Y[k2][j];
+        }
+        // в GLSL mat3 по столбцам: передаём с транспонированием
+        glUniformMatrix3fv(glGetUniformLocation(progA, "g_skyRot"), 1, GL_TRUE, &M[0][0]);
+    }
+    // время прохода трассировки на GPU (результат забираем кадром позже, чтобы не ждать)
+    if (!timerQuery[0]) glGenQueries(2, timerQuery);
+    GLuint q = timerQuery[frame % 2];
+    if (frame >= 2) {
+        GLuint64 ns = 0;
+        glGetQueryObjectui64v(q, GL_QUERY_RESULT, &ns);
+        float ms = ns / 1.0e6f;
+        gpuTraceMs = gpuTraceMs <= 0.0f ? ms : gpuTraceMs * 0.9f + ms * 0.1f;
+    }
+    glBeginQuery(GL_TIME_ELAPSED, q);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    glEndQuery(GL_TIME_ELAPSED);
 
     // Buffer C (Blur H)
     glBindFramebuffer(GL_FRAMEBUFFER, fboC.fbo);
@@ -242,26 +378,108 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
 
     // Image (Composite to Screen)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, state.windowWidth, state.windowHeight);
-    bindUniforms(progImage, state.windowWidth, state.windowHeight, time, dt, frame, state);
+    // вне вьюпорта (под панелями) - просто тёмный фон
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.09f, 0.09f, 0.09f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(state.viewX, state.viewY, state.viewW, state.viewH);
+    bindUniforms(progImage, state.viewW, state.viewH, time, dt, frame, state);
+    glUniform2f(glGetUniformLocation(progImage, "g_viewOffset"), (float)state.viewX, (float)state.viewY);
     bindTexture(progImage, 0, fboA[frame%2].tex, currentRenderW, currentRenderH);
     bindTexture(progImage, 3, fboD.tex, currentRenderW, currentRenderH);
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
+void Renderer::ReadCamera(SimulationState& state, int frame) {
+    if (currentRenderW < 8) return;
+    float px[6 * 4] = {0};
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fboB[frame % 2].fbo);
+    glReadPixels(currentRenderW - 6, 0, 6, 1, GL_RGBA, GL_FLOAT, px);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    // служебные пиксели справа налево: 1 up, 2 right, 3 pos, 4 fwd, 5 мышь, 6 время и знак вселенной
+    for (int i = 0; i < 3; i++) {
+        state.camFwd[i] = px[2 * 4 + i];
+        if (!state.ff.active) state.camPos[i] = px[3 * 4 + i];
+    }
+    if (px[0 * 4 + 1] != 0.0f) state.uniSign = px[0 * 4 + 1] < 0.0f ? -1.0f : 1.0f;
+}
+
+void Renderer::CaptureSnapshot(const SimulationState& st) {
+    int vx = st.viewX, vy = st.viewY, w = st.viewW, h = st.viewH;
+    if (!snapArr) {
+        glGenTextures(1, &snapArr);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, snapArr);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, SNAP_W, SNAP_H, SNAP_N, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenTextures(1, &snapTex);
+        glBindTexture(GL_TEXTURE_2D, snapTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SNAP_W, SNAP_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &snapFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, snapFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, snapTex, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    // уменьшаем кадр окна в маленькую текстуру и кладём её в следующий слой массива
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, snapFbo);
+    glBlitFramebuffer(vx, vy, vx + w, vy + h, 0, 0, SNAP_W, SNAP_H, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, snapFbo);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, snapArr);
+    glCopyTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, snapNext, 0, 0, SNAP_W, SNAP_H);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    snapNext = (snapNext + 1) % SNAP_N;
+    if (snapCount < SNAP_N) snapCount++;
+}
+
+unsigned int Renderer::EhtTexture(int& w, int& h) {
+    if (!ehtTried) {
+        ehtTried = true;
+        const char* paths[] = {"assets/eht/m87_eht2019.jpg", "../assets/eht/m87_eht2019.jpg"};
+        int n = 0; unsigned char* px = nullptr;
+        for (const char* p : paths) { px = stbi_load(p, &ehtW, &ehtH, &n, 3); if (px) break; }
+        if (px) {
+            glGenTextures(1, &ehtTex);
+            glBindTexture(GL_TEXTURE_2D, ehtTex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, ehtW, ehtH, 0, GL_RGB, GL_UNSIGNED_BYTE, px);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            stbi_image_free(px);
+        }
+    }
+    w = ehtW; h = ehtH;
+    return ehtTex;
+}
+
+bool Renderer::SaveBackBuffer(const char* path, int w, int h) {
+    std::vector<unsigned char> pixels((size_t)w * h * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+    stbi_flip_vertically_on_write(1);
+    return stbi_write_png(path, w, h, 4, pixels.data(), w * 4) != 0;
+}
+
 void Renderer::CheckAndSaveScreenshot(SimulationState& state, float& screenshotTimer) {
     if (state.takeScreenshot) {
-        std::vector<unsigned char> pixels(state.windowWidth * state.windowHeight * 4);
+        std::vector<unsigned char> pixels(state.viewW * state.viewH * 4);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadBuffer(GL_BACK);
-        glReadPixels(0, 0, state.windowWidth, state.windowHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        glReadPixels(state.viewX, state.viewY, state.viewW, state.viewH, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         stbi_flip_vertically_on_write(1);
         
         static int shotCounter = 1;
         char filename[256];
         std::filesystem::create_directories("screenshoots");
         sprintf(filename, "screenshoots/screenshot_%d.png", shotCounter++);
-        stbi_write_png(filename, state.windowWidth, state.windowHeight, 4, pixels.data(), state.windowWidth * 4);
+        stbi_write_png(filename, state.viewW, state.viewH, 4, pixels.data(), state.viewW * 4);
         
         state.takeScreenshot = false;
         screenshotTimer = 3.0f;
@@ -275,8 +493,11 @@ void Renderer::CheckAndRecordVideo(SimulationState& state, float dt) {
         if (recordAccum > 1.0f / 30.0f) {
             recordAccum -= 1.0f / 30.0f;
                 if (!ffmpegPipe) {
-                    recordWidth = state.windowWidth & ~1;
-                    recordHeight = state.windowHeight & ~1;
+                    // без интерфейса пишем только сцену, с интерфейсом - всё окно
+                    recordX = state.captureImGui ? 0 : state.viewX;
+                    recordY = state.captureImGui ? 0 : state.viewY;
+                    recordWidth = (state.captureImGui ? state.windowWidth : state.viewW) & ~1;
+                    recordHeight = (state.captureImGui ? state.windowHeight : state.viewH) & ~1;
                     std::filesystem::create_directories("video");
                 int vidIdx = 1;
                 char outFilename[256];
@@ -302,7 +523,7 @@ void Renderer::CheckAndRecordVideo(SimulationState& state, float dt) {
             glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
             glPixelStorei(GL_PACK_SKIP_ROWS, 0);
             glReadBuffer(GL_BACK);
-            glReadPixels(0, 0, recordWidth, recordHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            glReadPixels(recordX, recordY, recordWidth, recordHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
             
             if (ffmpegPipe) {
                 int rowSize = recordWidth * 4;

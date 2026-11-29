@@ -4,6 +4,8 @@
 #include "Renderer.h"
 #include "UIManager.h"
 #include "Cinematic.h"
+#include <string>
+#include "GwAudio.h"
 
 struct GLFWwindow;
 
@@ -12,21 +14,45 @@ public:
     Application();
     ~Application();
 
-    bool Init();
+    bool Init(int argc = 0, char** argv = nullptr);
     void Run();
+    int ExitCode() const { return exitCode; }
     
 private:
     static void keyCallbackStatic(GLFWwindow* window, int key, int scancode, int action, int mods);
     void keyCallback(int key, int action);
     void UpdateInput();
+    bool ParseArgs(int argc, char** argv);
+    bool ApplySet(const char* kv);
+    void UpdateTesseract(float dt);
+    void UpdateFlight(float dt);
+    void ResetScene();
+    void ToggleFullscreen();
+    void PlaceCamera(const float pos[3], const float target[3]);
 
     GLFWwindow* window = nullptr;
     SimulationState state;
     Renderer renderer;
     UIManager ui;
     CinematicManager cinematic;
+    GwAudio audio;
     
     float time = 0.0f;
     int frame = 0;
     float screenshotTimer = 0.0f;
+    int exitCode = 0;
+
+    // --shot: отрендерить N кадров в скрытом окне и сохранить последний
+    std::string shotPath;
+    int shotFrames = 40;
+    bool shotCam = false;
+    float shotPos[3] = {-2.0f, 3.0f, 26.0f};
+    float shotTarget[3] = {0.0f, 0.0f, 0.0f};
+    float startTime = 0.0f;
+    float tessDir = 0.0f;   // +1 падаем внутрь, -1 выходим, 0 стоим
+    bool tessTeleported = false;
+    int releaseFrames = 0;
+    bool panelArg = false;
+    float snapTimer = 0.0f;
+    int enterAtFrame = 0;
 };

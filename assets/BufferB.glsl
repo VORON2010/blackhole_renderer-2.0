@@ -214,7 +214,11 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
     if (isKeyPressed(KEY_R)) moveDir += up; 
     if (isKeyPressed(KEY_F)) moveDir -= up; 
 
-    pos += moveDir * g_moveSpeed * iTimeDelta * (length(pos) > 3.0 ? 1.0 : (length(pos) > 0.5 ? 0.1 + 0.9 * (length(pos) - 0.5) / 2.5 : 0.1));
+    vec3 posBH = pos - (g_binary == 1 ? g_bh1Pos : vec3(0.0));
+    float nearSlow = (length(posBH) > 3.0 ? 1.0 : (length(posBH) > 0.5 ? 0.1 + 0.9 * (length(posBH) - 0.5) / 2.5 : 0.1));
+    // в тессеракте торможения у центра нет, решётка мелкая - летим помедленнее
+    if (g_tessBlend > 0.99) nearSlow = 0.12;
+    pos += moveDir * g_moveSpeed * iTimeDelta * nearSlow;
     
     
     if (g_forceCamAngles > 0.5) {
@@ -240,17 +244,20 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
         up = normalize(g_overrideUp);
     }
 
+    // свободное падение: позицию считает CPU по геодезической, поворот остаётся от мыши
+    if (g_forcePosOnly == 1) pos = g_overridePos;
     float spinRadius = abs(iSpin * CONST_M);
-    if (oldPos.y * pos.y < 0.0) 
+    if (oldPos.y * pos.y < 0.0 && g_tessBlend < 0.5) 
     {
         float t = oldPos.y / (oldPos.y - pos.y);
-        vec3 crossPoint = mix(oldPos, pos, t);
+        vec3 crossPoint = mix(oldPos, pos, t) - (g_binary == 1 ? g_bh1Pos : vec3(0.0));
         
         if (length(crossPoint.xz) < spinRadius) {
             uniSign *= -1.0;
         }
     }
     
+    if (g_setUniSign != 0.0) uniSign = g_setUniSign;
     gTime += iTimeDelta;
 
     
