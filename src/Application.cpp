@@ -255,6 +255,8 @@ void Application::UpdateFlight(float dt) {
 }
 
 void Application::UpdateTesseract(float dt) {
+    // по физике за сингулярность не проваливаемся: дальше только то, что считает ОТО
+    if (state.interiorMode == 2 && state.tessRequest > 0) state.tessRequest = 0;
     if (state.tessRequest > 0 && state.tessBlend < 0.5f) { tessDir = 1.0f; tessTeleported = false; }
     if (state.tessRequest < 0) { tessDir = -1.0f; state.tessForce = false; }
     state.tessRequest = 0;
@@ -282,7 +284,7 @@ void Application::UpdateTesseract(float dt) {
     float rho = std::sqrt(c1[0]*c1[0] + c1[2]*c1[2]);
     float dRing = std::sqrt(c1[1]*c1[1] + (rho - aRing)*(rho - aRing));
     bool atSingularity = state.ff.hitSingularity || (!state.ff.active && dRing < 0.03f * m && r < m);
-    if (state.tessEnabled && tessDir == 0.0f && state.tessBlend < 0.01f && frame > 10 && atSingularity) {
+    if (state.tessEnabled && state.interiorMode != 2 && tessDir == 0.0f && state.tessBlend < 0.01f && frame > 10 && atSingularity) {
         tessDir = 1.0f; tessTeleported = false;
         state.ff.active = false; state.ff.hitSingularity = false; state.freeFall = false; state.forcePosOnly = false;
     }

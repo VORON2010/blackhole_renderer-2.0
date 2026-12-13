@@ -95,7 +95,10 @@ static void DrawClocks(SimulationState& s) {
     float r = s.readR;
     if (s.ff.whiteHoleTimer > 0) { s.ff.whiteHoleTimer -= io.DeltaTime;
         ImGui::TextColored(ImVec4(0.9f, 0.95f, 1, 1), u8"вылет из белой дыры: следующая вселенная №%d", s.ff.universe); }
-    if (s.ff.hitSingularity) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), u8"сингулярность: здесь ОТО перестаёт работать");
+    if (s.ff.hitSingularity) {
+        ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), u8"сингулярность: здесь ОТО перестаёт работать");
+        ImGui::TextDisabled(u8"в кольцо попадают только по экватору, Ctrl+R - заново");
+    }
     else if (r < 0) ImGui::TextColored(ImVec4(0.6f, 0.8f, 1, 1), u8"вселенная r < 0: масса здесь отталкивает");
     else if (r < rm) ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), u8"под внутренним горизонтом, рядом кольцо");
     else if (r < rp) ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1), u8"под горизонтом: r стало временем, назад нельзя");
@@ -140,7 +143,8 @@ float PhotonOrbit(float m, float a, bool prograde) {
 }
 
 static void DrawMap(SimulationState& s) {
-    if (!s.showMap || s.tessBlend > 0.5f) return;
+    if (!s.showMap) return;
+    bool beyond = s.tessBlend > 0.5f;   // камера за сингулярностью - на карте она в кольце
     ImGuiIO& io = ImGui::GetIO();
     const float W = 540.0f, H = 290.0f;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16, io.DisplaySize.y - 16), ImGuiCond_Always, ImVec2(1, 1));
@@ -155,7 +159,8 @@ static void DrawMap(SimulationState& s) {
     float m1 = 0.5f * s.bhSize, a1 = s.spin * m1;
     float h1[3] = {0, 0, 0}, h2[3] = {0, 0, 0};
     if (s.binary) for (int i = 0; i < 3; i++) { h1[i] = bd.r1[i]; h2[i] = bd.r2[i]; }
-    const float* cam = s.camPos;
+    float ring[3] = {h1[0] + 0.5f * s.bhSize * s.spin, h1[1], h1[2]};
+    const float* cam = beyond ? ring : s.camPos;
     float camR = std::sqrt(cam[0] * cam[0] + cam[1] * cam[1] + cam[2] * cam[2]);
     float rMax = std::fmax(std::fmax(camR * 1.25f, s.outerRadiusRs * 1.15f), s.binary ? s.bh2Dist * 1.2f : 0.0f);
     rMax = std::fmax(rMax, 6.0f * m1);
@@ -241,7 +246,8 @@ static void DrawMap(SimulationState& s) {
 
     // подписи
     char t[96];
-    std::snprintf(t, sizeof(t), u8"камера: r = %.1f Rs", s.readR / (2.0f * m1));
+    if (beyond) std::snprintf(t, sizeof(t), u8"камера: за сингулярностью");
+    else std::snprintf(t, sizeof(t), u8"камера: r = %.2f Rs", s.readR / (2.0f * m1));
     dl->AddText(ImVec2(o.x + 10, o.y + H - 20), cText, t);
     const char* names[] = {u8"горизонт", u8"эрго", u8"фотоны", "ISCO"};
     float lw = 0.0f;
@@ -351,14 +357,20 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
         }
 
         if (ImGui::CollapsingHeader(u8"За сингулярностью", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(u8"Проваливаться за сингулярность", &state.tessEnabled);
+            ImGui::RadioButton(u8"По физике", &state.interiorMode, 2); ImGui::SameLine();
             ImGui::RadioButton(u8"Фрактал", &state.interiorMode, 1); ImGui::SameLine();
             ImGui::RadioButton(u8"Тессеракт", &state.interiorMode, 0);
+            if (state.interiorMode == 2)
+                ImGui::TextWrapped(u8"Падай клавишей G: дальше всё считает ОТО - внутренний горизонт, кольцо сингулярности, выход в r < 0 или через белую дыру.");
+            else
+                ImGui::Checkbox(u8"Проваливаться в сингулярности", &state.tessEnabled);
             ImGui::Checkbox(u8"Выход через белую дыру (в r < 0)", &state.exitOtherUniverse);
-            if (state.tessBlend < 0.5f) { if (ImGui::Button(u8"Войти сейчас (T)")) state.tessRequest = 1; }
+            if (state.interiorMode == 2) {}
+            else if (state.tessBlend < 0.5f) { if (ImGui::Button(u8"Войти сейчас (T)")) state.tessRequest = 1; }
             else { if (ImGui::Button(u8"Выбраться наружу (T)")) state.tessRequest = -1; }
             if (state.interiorMode == 0) ImGui::SliderInt(u8"Измерений", &state.tessDims, 3, 10);
-            ImGui::SliderFloat(state.interiorMode == 0 ? u8"Поворот в высших измерениях" : u8"Скорость изменения фрактала", &state.tessTwist, 0.0f, 5.0f);
+            if (state.interiorMode != 2)
+                ImGui::SliderFloat(state.interiorMode == 0 ? u8"Поворот в высших измерениях" : u8"Скорость изменения фрактала", &state.tessTwist, 0.0f, 5.0f);
             ImGui::SliderFloat(u8"Запоминать кадр раз в, с", &state.snapInterval, 1.0f, 20.0f, "%.0f");
             ImGui::Checkbox(u8"Карта сингулярности (K)", &state.showSingMap);
         }

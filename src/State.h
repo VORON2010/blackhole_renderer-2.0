@@ -92,7 +92,7 @@ struct SimulationState {
 
     // Тессеракт за горизонтом.
     bool  tessEnabled = true;
-    int   interiorMode = 1;      // что за сингулярностью: 0 - тессеракт, 1 - фрактал
+    int   interiorMode = 2;      // что за сингулярностью: 0 - тессеракт, 1 - фрактал, 2 - по физике (ОТО до конца)
     bool  dopplerColor = false;  // доплер цветом: к нам - синее, от нас - краснее
     float dopplerStrength = 0.8f;
     bool  tessForce = false;     // включить сразу, без падения (кнопка в панели / --tess)
