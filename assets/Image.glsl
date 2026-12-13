@@ -113,9 +113,9 @@ vec3 EhtView(vec2 uv) {
     float sigma = max(g_ehtSigmaPx, 1.0);
     vec2 px = 1.0 / iResolution.xy;
     float sum = 0.0, wsum = 0.0;
-    const int N = 128;
-    // свой поворот спирали в каждом пикселе: вместо ряби остаётся мелкий шум
-    float rot = EhtHash(uv * 917.3) * 6.2831853;
+    const int N = 256;
+    // поворот спирали слегка гуляет по пикселям: без ряби и без зерна
+    float rot = EhtHash(floor(uv * iResolution.xy / 4.0)) * 0.6;
     for (int i = 0; i < N; i++) {
         // спираль Фогеля радиусом 2.5 sigma, вес - гауссиана
         float r = sqrt((float(i) + 0.5) / float(N)) * 2.5 * sigma;
@@ -127,8 +127,9 @@ vec3 EhtView(vec2 uv) {
         wsum += w;
     }
     float L = sum / max(wsum, 1e-6);
-    L = L / (L + 1.1) * 1.25;
-    L += (EhtHash(floor(uv * iResolution.xy / 3.0)) - 0.5) * 0.04;   // шум приёмников
+    // яркость линейная, как на снимках EHT (температура яркости), только мягкий верх
+    L = L / (1.0 + 0.25 * L);
+    L += (EhtHash(floor(uv * iResolution.xy / 6.0)) - 0.5) * 0.012;  // шум приёмников, слабый
     return Afmhot(L);
 }
 

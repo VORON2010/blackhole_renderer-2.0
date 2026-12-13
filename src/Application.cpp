@@ -125,13 +125,13 @@ bool Application::ApplySet(const char* kv) {
         {"bright", &state.brightmut}, {"dark", &state.darkmut}, {"jet", &state.jetBrightmut},
         {"radius", &state.outerRadiusRs}, {"size", &state.bhSize}, {"rot", &state.diskRotSpeed},
         {"quality", &state.quality}, {"bh2mass", &state.bh2Mass}, {"bh2dist", &state.bh2Dist},
-        {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase}, {"cbbright", &state.cbBright},
+        {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase},
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
     if (k == "binary") { state.binary = v > 0.5f; return true; }
-    if (k == "cb") { state.cbDisk = v > 0.5f; return true; }
+    if (k == "bh2jets") { state.bh2Jets = v > 0.5f; return true; }
     if (k == "inspiral") { state.inspiral = v > 0.5f; return true; }
     if (k == "enter") { enterAtFrame = (int)v; return true; }
     if (k == "snapint") { state.snapInterval = v; return true; }
@@ -139,6 +139,8 @@ bool Application::ApplySet(const char* kv) {
     if (k == "grid") { state.gridMode = (int)v; return true; }
     if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
     if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }
+    if (k == "m87view") { state.ehtViewRequest = v > 0.5f; return true; }
+    if (k == "ehtroll") { state.ehtRoll = v; return true; }
     if (k == "freefall") { state.ffRequest = v > 1.5f ? 2 : (v > 0.5f ? 1 : 0); return true; }
     if (k == "map") { state.showMap = v > 0.5f; return true; }
     if (k == "singmap") { state.showSingMap = v > 0.5f; return true; }
@@ -166,7 +168,7 @@ bool Application::ParseArgs(int argc, char** argv) {
     return true;
 }
 
-void Application::PlaceCamera(const float pos[3], const float target[3]) {
+void Application::PlaceCamera(const float pos[3], const float target[3], float roll) {
     float f[3] = {target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]};
     float fl = std::sqrt(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
     if (fl < 1e-6f) { f[0] = 0; f[1] = 0; f[2] = -1; fl = 1; }
@@ -177,6 +179,12 @@ void Application::PlaceCamera(const float pos[3], const float target[3]) {
     if (rl < 1e-5f) { r[0] = 1; r[2] = 0; rl = 1; }
     r[0] /= rl; r[2] /= rl;
     float u[3] = {r[1]*f[2] - r[2]*f[1], r[2]*f[0] - r[0]*f[2], r[0]*f[1] - r[1]*f[0]};
+    if (roll != 0.0f) {
+        // поворот кадра вокруг направления взгляда
+        float c = std::cos(roll), s = std::sin(roll), r2[3], u2[3];
+        for (int i = 0; i < 3; i++) { r2[i] = c * r[i] + s * u[i]; u2[i] = c * u[i] - s * r[i]; }
+        for (int i = 0; i < 3; i++) { r[i] = r2[i]; u[i] = u2[i]; }
+    }
     for (int i = 0; i < 3; i++) {
         state.overridePos[i] = pos[i];
         state.overrideFwd[i] = f[i];
@@ -401,9 +409,10 @@ void Application::Run() {
         UpdateFlight(dt);
         if (state.ehtViewRequest) {
             state.ehtViewRequest = false;
-            float inc = 17.0f * 3.14159265f / 180.0f, R = 28.0f;
+            float inc = 17.0f * 3.14159265f / 180.0f, R = 12.0f * state.bhSize;
             float p[3] = {0.0f, R * std::cos(inc), R * std::sin(inc)}, t[3] = {0, 0, 0};
-            PlaceCamera(p, t); releaseFrames = 3;
+            // кадр повёрнут так, чтобы яркая сторона была снизу, как на снимке M87*
+            PlaceCamera(p, t, state.ehtRoll); releaseFrames = 3;
         }
         if (state.binViewRequest) {
             state.binViewRequest = false;

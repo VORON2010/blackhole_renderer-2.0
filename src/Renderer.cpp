@@ -255,10 +255,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
         glUniform1f(glGetUniformLocation(prog, "g_bh2Horizon"), binary::Horizon(bd.m2, state.bh2Spin));
         glUniform1i(glGetUniformLocation(prog, "g_bh2Disk"), state.bh2Disk ? 1 : 0);
         glUniform1f(glGetUniformLocation(prog, "g_bh2DiskOuter"), bd.disk2Outer);
-        glUniform1i(glGetUniformLocation(prog, "g_cbDisk"), state.cbDisk ? 1 : 0);
-        glUniform1f(glGetUniformLocation(prog, "g_cbBright"), state.cbBright);
-        glUniform1f(glGetUniformLocation(prog, "g_binSep"), state.bh2Dist);
-        glUniform1f(glGetUniformLocation(prog, "g_bh2Phase"), state.bh2Phase);
+        glUniform1i(glGetUniformLocation(prog, "g_bh2Jets"), state.bh2Jets ? 1 : 0);
         glUniform3f(glGetUniformLocation(prog, "g_bh2Tint"), state.bh2Tint[0], state.bh2Tint[1], state.bh2Tint[2]);
         // диск главной обрезан приливом второй
         if (state.binary) glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), std::fmax(bd.disk1Outer, 3.0f * state.bhSize));

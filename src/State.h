@@ -69,8 +69,7 @@ struct SimulationState {
     bool  inspiral = false;    // сближение из-за гравитационных волн
     float gwBoost = 30.0f;     // ускорение сближения (иначе слияние ждать годы)
     float bh2DistStart = 26.0f;
-    bool  cbDisk = false;      // общий диск вокруг пары с полостью и потоками к дырам
-    float cbBright = 1.0f;
+    bool  bh2Jets = true;      // джеты второй дыры
     float bh2Tint[3] = {1.35f, 0.82f, 0.52f}; // оттенок диска второй (меньше дыра - другой цвет)
     struct Merge { bool happened = false; float mass = 0, spin = 0, radiated = 0, timer = 0;
                    float ringOmega = 0, ringTau = 0, ringAmp = 0, ringT = 0; } merged;
@@ -79,7 +78,8 @@ struct SimulationState {
     bool  ehtMode = false;       // как видит Event Horizon Telescope
     bool  ehtCompare = true;     // окно со снимком M87*
     bool  ehtViewRequest = false;
-    bool  binViewRequest = false;   // поставить камеру сбоку от пары
+    bool  binViewRequest = false;
+    float ehtRoll = -1.5707963f;    // поворот кадра для вида как на M87*   // поставить камеру сбоку от пары
     float ehtSigmaPx = 8.0f;     // ширина луча телескопа на экране (считается в Application)
     bool  gwShow = true;
     float gwVisBoost = 40.0f;    // во сколько раз усилить смещение звёзд (настоящее ~1e-21)

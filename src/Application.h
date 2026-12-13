@@ -28,7 +28,7 @@ private:
     void UpdateFlight(float dt);
     void ResetScene();
     void ToggleFullscreen();
-    void PlaceCamera(const float pos[3], const float target[3]);
+    void PlaceCamera(const float pos[3], const float target[3], float roll = 0.0f);
 
     GLFWwindow* window = nullptr;
     SimulationState state;

@@ -1144,98 +1144,54 @@ vec4 PlaneGrid(vec4 Base, vec4 X, vec4 LastX, float Rh) {
     return Base;
 }
 
-// Общий диск вокруг пары. Тонкий, поэтому считается в точке, где луч пересекает
-// плоскость орбиты. Двойная выедает в нём полость радиусом ~2a, край полости
-// вытянут и на нём крутится сгусток; из края к каждой дыре тянутся потоки газа,
-// которые подпитывают их собственные диски (как в расчётах Д'Орацио, Фаррис и др.).
-float CbWrap(float x) { return x - 6.2831853 * floor(x / 6.2831853 + 0.5); }
+// Излучение для режима EHT (230 ГГц). На этой частоте светит не тонкий диск, а
+// горячий разреженный поток вокруг дыры: он прозрачен, поэтому яркость копится
+// вдоль всего луча, и лучи, которые много раз обходят дыру у фотонной сферы,
+// собирают больше всего - отсюда кольцо. Модель как в простых RIAF-картинках:
+// излучательность ~ r^-4, толщина H/R ~ 0.45, газ крутится медленнее кеплеровского
+// (0.75 Omega_K), яркость умножается на g^3 (доплер + гравитационное смещение).
+#define EHT_SCALE 200.0
+float EhtPoint(vec3 p, vec4 P, float E, float a, float rH) {
+    float M = CONST_M;
+    float r = KerrSchildRadius(p, a, 1.0);
+    if (r < rH * 1.005 || r > 40.0 * M) return 0.0;
+    float ct = clamp(p.y / max(r, 1e-4), -1.0, 1.0);
+    float s2 = 1.0 - ct * ct;
+    // у самого горизонта газ проваливается и редеет - излучение гаснет внутри ~4M
+    float x = r / M, xi = 4.5 / x;
+    float j = pow(x, -4.0) * exp(-xi * xi) * exp(-ct * ct / (2.0 * 0.35 * 0.35)) * (1.0 - smoothstep(8.0, 14.0, x));
 
-float CbStream(vec2 c, float R, float psi, vec2 hole, float Rc, float a, float diskR) {
-    float Ri = length(hole);
-    float s = (Rc - R) / max(Rc - Ri, 1e-3);
-    if (s < -0.15 || s > 1.05) return 0.0;
-    float sc = clamp(s, 0.0, 1.0);
-    float psiH = atan(-hole.y, hole.x);
-    // поток отстаёт от дыры: газ с края полости медленнее, дыра тащит его за собой
-    float psiS = psiH - 1.55 * pow(1.0 - sc, 1.25) - 0.12;
-    float d = R * abs(CbWrap(psi - psiS));
-    float w = mix(0.2 * a, 0.045 * a, sc);
-    float st = exp(-d * d / (w * w));
-    // вблизи дыры поток уходит в её диск
-    float dh = length(c - hole);
-    st *= smoothstep(0.7 * diskR, 1.6 * diskR, dh);
-    st *= smoothstep(-0.15, 0.1, s);
-    float n = PerlinNoise(vec3(4.0 * sc - 0.9 * g_bh2Phase, d / w, psiH * 3.0));
-    return st * mix(0.45, 1.5, sc) * (0.55 + 0.9 * n);
+    // метрика Бойера-Линдквиста в точке: нужны только t и phi
+    float Sig = r * r + a * a * ct * ct;
+    float gtt = -(1.0 - 2.0 * M * r / Sig);
+    float gtp = -2.0 * M * a * r * s2 / Sig;
+    float gpp = (r * r + a * a + 2.0 * M * a * a * r * s2 / Sig) * s2;
+    float om = 0.75 * GetKeplerianAngularVelocity(max(r, 2.0 * M), 2.0 * M, a, 0.0);
+    float nrm = gtt + 2.0 * om * gtp + om * om * gpp;
+    if (nrm > -0.01) {
+        // слишком быстро для этого места (внутри эргосферы) - газ вращается вместе с пространством
+        om = -gtp / max(gpp, 1e-6);
+        nrm = gtt + om * gtp;
+        if (nrm > -1e-4) return 0.0;
+    }
+    float ut = inversesqrt(-nrm);
+    float Pphi = -p.x * P.z + p.z * P.x;
+    float g = 1.0 / max(ut * (E - om * Pphi), 1e-3);
+    return j * min(g * g * g, 40.0);
 }
 
-vec4 CircumbinaryColor(vec4 Base, vec4 X, vec4 LastX, vec4 P_cov, float E_obs) {
-    if (Base.a > 0.99) return Base;
-    float t = LastX.y / (LastX.y - X.y);
-    vec3 hp = mix(LastX.xyz, X.xyz, t);
-    vec2 c = hp.xz + g_bh1Pos.xz;             // относительно центра масс
-    float a = g_binSep;
-    float R = length(c);
-    if (R > 7.5 * a) return Base;
-    float psi = atan(-c.y, c.x);              // азимут по ходу орбиты
-    float ph = g_bh2Phase;
-
-    // эксцентричная полость: край дальше там, где сгусток
-    float psiLump = ph * 0.3125 + 1.0;
-    float Rc = 2.05 * a * (1.0 + 0.13 * cos(psi - psiLump));
-    float la = CbWrap(psi - psiLump) / 0.55, lr = (R - Rc * 1.08) / (0.35 * a);
-    float lump = exp(-la * la - lr * lr);
-
-    // узор диска: два слоя со сменой, как у основного диска, чтобы не наматывался
-    const float cycLen = 12.566371;           // два оборота пары
-    float cyc = ph / cycLen;
-    float om = pow(R / a, -1.5);
-    float w0 = 1.0 - smoothstep(0.32, 0.5, abs(fract(cyc) - 0.5));
-    float n = 0.0, ws = 0.0;
-    for (int k = 0; k < 2; k++) {
-        float sh = cyc + 0.5 * float(k);
-        float wk = (k == 0) ? w0 : 1.0 - w0;
-        if (wk < 0.001) continue;
-        float tk = (fract(sh) - 0.5) * cycLen;
-        float seed = mod(floor(sh), 32.0) * 5.3 + float(k) * 11.0;
-        float pr = psi - om * tk;
-        vec3 q = vec3(2.3 * cos(pr), 2.3 * sin(pr), 3.6 * R / a + seed);
-        float v = 0.55 * PerlinNoise(q) + 0.3 * PerlinNoise(2.3 * q + 1.7) + 0.15 * PerlinNoise(5.1 * q + 4.2);
-        n += wk * v; ws += wk;
-    }
-    n /= max(ws, 1e-4);
-
-    float inner = smoothstep(Rc * 0.86, Rc * 1.06, R);
-    float outer = 1.0 - smoothstep(4.2 * a, 7.5 * a, R);
-    float rr0 = (R - Rc * 1.05) / (0.3 * a); float rim = exp(-rr0 * rr0);
-    float tex = smoothstep(0.3, 0.62, n);
-    float disk = inner * outer * (0.22 + 1.4 * tex) * pow(Rc / max(R, Rc), 1.1);
-    disk *= 1.0 + rim * (1.0 + 2.0 * tex) + 2.0 * lump;
-
-    vec2 p1 = g_bh1Pos.xz, p2 = g_bh1Pos.xz + g_bh2Pos.xz;
-    float strm = CbStream(c, R, psi, p1, Rc, a, iOuterRadiusRs) + CbStream(c, R, psi, p2, Rc, a, g_bh2DiskOuter);
-
-    float dens = disk + strm;
-    if (dens < 1e-3) return Base;
-
-    // кеплерово движение вокруг центра масс (поток падает внутрь, у него есть радиальная скорость)
-    float M = CONST_M + g_bh2Mass;
-    float vk = sqrt(M / max(R, 1.0));
-    vec2 tang = vec2(-sin(psi), -cos(psi));
-    vec2 radial = c / max(R, 1e-3);
-    float fs = strm / dens;
-    vec2 v = vk * mix(tang, 0.75 * tang - 0.6 * radial, fs);
-    float gam = inversesqrt(max(1.0 - 3.0 * vk * vk, 0.05));
-    float E_emit = gam * (E_obs - dot(v, P_cov.xz));
-    float g = 1.0 / max(E_emit, 1e-3);
-
-    float Tk = mix(3300.0, 5200.0, rim + 0.6 * lump) * pow(Rc / max(R, Rc), 0.6);
-    Tk = mix(Tk, 7000.0, clamp(strm, 0.0, 1.0) * 0.6);
-    vec3 col = KelvinToRgb(Tk * g) * min(pow(g, 3.0), 5.0) * dens * 1.1 * g_cbBright * g_iDiskColor;
-    float al = clamp(1.3 * dens, 0.0, 0.95);
-    Base.rgb += col * (1.0 - Base.a);
-    Base.a += al * (1.0 - Base.a);
-    return Base;
+// Шаг луча длинный, поэтому внутри него берём несколько точек со случайным сдвигом
+// (кадры копятся, так что сдвиг усредняется и полос от шагов не остаётся).
+float EhtEmission(vec4 X, vec4 LX, vec4 P, float E, float a, float rH, float jit) {
+    if (any(isnan(X)) || any(isnan(LX)) || any(isnan(P)) || any(isinf(LX))) return 0.0;
+    float ds = length(X.xyz - LX.xyz);
+    if (ds < 1e-6 || ds > 50.0) return 0.0;
+    float sum = 0.0;
+    const int K = 6;
+    for (int k = 0; k < K; k++)
+        sum += EhtPoint(mix(LX.xyz, X.xyz, (float(k) + jit) / float(K)), P, E, a, rH);
+    float v = EHT_SCALE * sum * (ds / CONST_M) / float(K);
+    return (isnan(v) || isinf(v)) ? 0.0 : v;
 }
 
 vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 lastiP_cov, float iE_obs, float InterRadius, float OuterRadius, float JetRedShiftIntensityExponent, float JetBrightmut, float JetReddening, float JetSaturation, float AccretionRate, float JetShiftMax, float PhysicalSpinA, float PhysicalQ, bool isoutgoing, inout float RayMarchPhase) 
@@ -1776,10 +1732,12 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         
         if (LastX.y * X.y < 0.0) { if (length(mix(LastX.xz, X.xz, LastX.y / (LastX.y - X.y))) < abs(PhysicalSpinA)) CurrentUniverseSign *= -1.0; }
 
-        if (CurrentUniverseSign > 0.0 && iBlackHoleMassSol > 0.0 && int(33+iInWhichUniverse-universeoffset)%3==0) {
+        if (g_ehtMode == 1 && CurrentUniverseSign > 0.0)
+            Result.rgb += vec3(EhtEmission(X_ingoing, LastX_ingoing, P_cov_ingoing, E_conserved, PhysicalSpinA, EventHorizonR, fract(RayMarchPhase + 0.618 * float(Count))));
+        else if (CurrentUniverseSign > 0.0 && iBlackHoleMassSol > 0.0 && int(33+iInWhichUniverse-universeoffset)%3==0) {
            if(IsAccretionDiskVisible(iInterRadiusRs, iOuterRadiusRs, iThinRs, iHopper, iBrightmut, iDarkmut)) Result = DiskColor(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, PhysicalSpinA, PhysicalQ, isoutgoing, ThetaInShell, RayMarchPhase, WP_CamX, WP_CamY, StokesQU); 
            if(IsJetVisible(iAccretionRate, iJetBrightmut)) Result = JetColor(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(PhysicalSpinA, -0.049, 0.049), PhysicalQ, isoutgoing, RayMarchPhase); 
-           if (BH2_ON && g_bh2Disk == 1) {
+           if (BH2_ON && (g_bh2Disk == 1 || g_bh2Jets == 1)) {
                // Диск и джеты второй дыры - та же функция, что у главной. ОТО не зависит от
                // масштаба: делим координаты на отношение масс k и получаем дыру массы CONST_M,
                // у которой всё уже настроено. Импульс не трогаем - так красное смещение
@@ -1791,17 +1749,15 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
                float outer2 = g_bh2DiskOuter / k;
                gDiskTimeMul = 1.0 / k;
                gDiskTint = g_bh2Tint;
-               if (IsAccretionDiskVisible(iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut))
+               if (g_bh2Disk == 1 && IsAccretionDiskVisible(iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut))
                    Result = DiskColor(Result, X2, L2, P_cov, LastP_cov, E_conserved, iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, a2, 0.0, false, 0.0, RayMarchPhase2, WP_CamX, WP_CamY, StokesQU);
-               if (IsJetVisible(iAccretionRate, iJetBrightmut))
+               if (g_bh2Jets == 1 && IsJetVisible(iAccretionRate, iJetBrightmut))
                    Result = JetColor(Result, X2, L2, P_cov, LastP_cov, E_conserved, iInterRadiusRs, outer2, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(a2, -0.049, 0.049), 0.0, false, RayMarchPhase2);
                gDiskTimeMul = 1.0;
                gDiskTint = vec3(1.0);
            }
         }
 
-        if (BH2_ON && g_cbDisk == 1 && CurrentUniverseSign > 0.0 && LastX.y * X.y < 0.0 && Result.a < 0.99)
-            Result = CircumbinaryColor(Result, X, LastX, P_cov, E_conserved);
         if (g_grid == 2 && LastX.y * X.y < 0.0 && Result.a < 0.99) Result = PlaneGrid(Result, X, LastX, EventHorizonR);
         if(iGrid==1) Result = GridColor(Result, X, LastX, P_cov, E_conserved, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);
         else if(iGrid==2) Result = GridColorSimple(Result, X, LastX, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);

@@ -152,11 +152,11 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                 ImGui::SliderFloat(u8"Спин второй", &state.bh2Spin, 0.0f, 0.99f);
                 ImGui::SliderFloat(u8"Расстояние, Rs", &state.bh2Dist, binary::MinDist(state), 80.0f);
                 ImGui::SliderFloat(u8"Скорость орбиты", &state.orbitSpeed, 0.0f, 6.0f);
-                ImGui::Checkbox(u8"Диск и джеты у второй", &state.bh2Disk);
+                ImGui::Checkbox(u8"Диск у второй", &state.bh2Disk);
+                ImGui::SameLine();
+                ImGui::Checkbox(u8"Джеты у второй", &state.bh2Jets);
                 if (state.bh2Disk) ImGui::ColorEdit3(u8"Цвет диска второй", state.bh2Tint, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
                 if (ImGui::Button(u8"Вид на пару сбоку")) state.binViewRequest = true;
-                ImGui::Checkbox(u8"Общий диск вокруг пары", &state.cbDisk);
-                if (state.cbDisk) ImGui::SliderFloat(u8"Яркость общего диска", &state.cbBright, 0.0f, 4.0f);
                 ImGui::Checkbox(u8"Сближение (гравитационные волны, до упора без слияния)", &state.inspiral);
                 if (state.inspiral)
                     ImGui::SliderFloat(u8"Ускорение сближения", &state.gwBoost, 1.0f, 100000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
