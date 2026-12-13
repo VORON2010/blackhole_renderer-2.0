@@ -1821,28 +1821,77 @@ mat2 IntRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 float IntHash(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
 vec3 IntRand3(float s) { return vec3(IntHash(s), IntHash(s + 17.13), IntHash(s + 41.7)); }
 
-// Псевдоклейновский фрактал (Knighty): бесконечные залы и арки, сквозь них можно лететь.
-// В .xyz - цвет из ловушки орбиты, в .w - расстояние.
-#define INT_WORLD 3.0
+// Тессеракт объёмом: решётка из сплошных балок. Балка - там, где сходятся грани двух
+// семейств из N измерений (оси и сдвиги среза считает Tesseract.h). Балки наших трёх
+// осей - тёплые и твёрдые, балки лишних измерений тоньше и светятся холодным.
+vec4 TessMap(vec3 p) {
+    int N = clamp(g_tessDims, 3, 10);
+    float T = g_tessTime;
+    float d1 = 1e9, d2 = 1e9, d3 = 1e9; int i1 = 0, i2 = 1;
+    for (int i = 0; i < 10; i++) {
+        if (i >= N) break;
+        float x = dot(g_tessU[i], p) + g_tessO[i];
+        float di = abs(x - floor(x + 0.5)) / max(length(g_tessU[i]), 0.06);
+        if (di < d1) { d3 = d2; d2 = d1; i2 = i1; d1 = di; i1 = i; }
+        else if (di < d2) { d3 = d2; d2 = di; i2 = i; }
+        else if (di < d3) { d3 = di; }
+    }
+    bool mainPair = (i1 < 3 && i2 < 3);
+    // квадратное сечение у своих балок, круглое у чужих
+    float beam = mainPair ? max(d1, d2) - 0.045 : length(vec2(d1, d2)) - 0.018;
+    float node = (i1 < 3 && i2 < 3) ? length(vec3(d1, d2, d3)) - 0.085 : 1e9;
+    float d = min(beam, node);
+    vec3 col;
+    if (mainPair) {
+        // доски: продольные волокна и тёмные стыки
+        vec3 ax = normalize(cross(g_tessU[i1], g_tessU[i2]));
+        float along = dot(p, ax);
+        float grain = 0.5 + 0.5 * sin(along * 9.0 + 3.0 * sin(along * 1.3 + d1 * 60.0));
+        grain *= smoothstep(0.0, 0.04, abs(fract(along * 0.5) - 0.5));   // стыки досок
+        col = mix(vec3(0.55, 0.36, 0.2), vec3(0.72, 0.5, 0.3), grain * 0.6);
+    } else {
+        // по чужим балкам бегут импульсы света - «нити времени»
+        vec3 dir = cross(g_tessU[i1], g_tessU[i2]);
+        float along = dot(p, dir / max(length(dir), 1e-4));
+        float pulse = pow(0.5 + 0.5 * sin(along * 2.2 - T * 1.6 + float(i1 * 7 + i2 * 3)), 6.0);
+        col = mix(vec3(0.45, 0.45, 0.5), vec3(0.2, 0.3, 0.75), 0.35 + 0.65 * pulse);
+    }
+    return vec4(col, d * 0.8);
+}
+
+// Кубический KIFS: губка Менгера с небольшими поворотами между складками.
+// Снаружи - куб, внутри - сквозные коридоры. В .xyz - цвет, в .w - расстояние.
+#define INT_WORLD 4.0
 vec4 IntMap(vec3 pw) {
+    if (g_interior == 0) return TessMap(pw);
     float T = g_tessTime * g_tessTwist;
     vec3 p = pw / INT_WORLD;
-    vec3 cs = vec3(0.92436, 0.90756, 0.92436) + vec3(0.0, 0.015 * sin(0.09 * T), 0.0);
-    float de = 1.0;
+    float scale = 1.0;
     vec3 trap = vec3(1e3);
-    for (int i = 0; i < 9; i++) {
-        p = 2.0 * clamp(p, -cs, cs) - p;
-        float k = max(0.70968 / dot(p, p), 1.0);
-        p *= k;
-        de *= k;
+    float glowB = 0.0, glowG = 0.0;
+    mat2 r1 = IntRot(0.07 + 0.05 * sin(0.05 * T));
+    mat2 r2 = IntRot(-0.05 + 0.04 * cos(0.04 * T));
+    float d = 1e3;
+    for (int i = 0; i < 5; i++) {
+        p = abs(p);
+        if (p.x < p.y) p.xy = p.yx;
+        if (p.x < p.z) p.xz = p.zx;
+        if (p.y < p.z) p.yz = p.zy;
+        p = 3.0 * p - vec3(2.0);
+        if (p.z < -1.0) p.z += 2.0;
+        scale *= 3.0;
+        if (i > 0) { p.xy = r1 * p.xy; p.yz = r2 * p.yz; }
         trap = min(trap, abs(p));
+        // светящиеся вставки на отдельных уровнях: синие на 2-м, зелёные на 4-м
+        if (i == 2) glowB = smoothstep(0.12, 0.0, abs(abs(p.x) - 0.8)) * step(abs(p.y), 0.5);
+        if (i == 4) glowG = smoothstep(0.1, 0.0, abs(abs(p.y) - 0.85)) * step(abs(p.z), 0.3);
     }
-    float rxy = length(p.xy);
-    float d = max(rxy - 0.92784, abs(rxy * p.z) / length(p)) / de * INT_WORLD;
-    // камень тёплый, прожилки - синие и зелёные, они и светятся
-    vec3 col = mix(vec3(0.72, 0.62, 0.5), vec3(0.55, 0.58, 0.62), smoothstep(0.1, 0.6, trap.x));
-    col = mix(col, vec3(0.2, 0.3, 0.75), smoothstep(0.004, 0.0, trap.z) * smoothstep(0.25, 0.05, trap.x));
-    // зелёные прожилки исходника здесь вытягиваются в нитки на весь зал - не берём
+    vec3 bx = abs(p) - vec3(1.0);
+    d = (length(max(bx, 0.0)) + min(max(bx.x, max(bx.y, bx.z)), 0.0)) / scale * INT_WORLD;
+    vec3 col = mix(vec3(0.62, 0.6, 0.58), vec3(0.78, 0.74, 0.68), smoothstep(0.0, 0.6, trap.y));
+    col *= 0.75 + 0.25 * smoothstep(0.0, 0.3, trap.z);
+    col = mix(col, vec3(0.2, 0.3, 0.75), glowB);
+    col = mix(col, vec3(0.3, 0.8, 0.3), glowG * (1.0 - glowB));
     return vec4(col, d);
 }
 
@@ -1892,10 +1941,17 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
     vec3 throughput = vec3(1.0), light = vec3(0.0);
     vec3 p = ro, d = rd;
     vec3 lampPos = ro + vec3(0.0, 0.12, 0.0);
+    int bounces = g_interior == 0 ? 1 : INT_BOUNCES;
     for (int b = 0; b <= INT_BOUNCES; b++) {
+        if (b > bounces) break;
         vec3 hit; float t;
         bool ok = IntTrace(p, d, cone, hit, t, b == 0 ? INT_STEPS : INT_STEPS / 2);
-        if (!ok) { light += throughput * IntSky(d); break; }
+        if (!ok) {
+            // после отскока звёзды дают только шум - берём ровное свечение неба
+            if (b == 0) light += IntSky(d);
+            else { float c = d.y; light += throughput * vec3(0.45, 0.62, 1.0) * (pow(max(c, 0.0), 4.0) * 1.1 + 0.08 * max(c + 0.3, 0.0)); }
+            break;
+        }
         vec4 m = IntMap(hit);
         vec3 n = IntNormal(hit, cone * t);
         // светятся участки определённого цвета, как в исходнике
@@ -1905,6 +1961,16 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
         light += throughput * (vec3(0.55, 0.75, 1.3) * e1 * 2.5 + vec3(0.6, 1.0, 0.55) * e2 * 1.5);
         throughput *= m.rgb;
         p = hit + n * (2.0 * cone * t + 2e-4);
+        // свет сверху: туда стянулось всё внешнее небо
+        {
+            vec3 sd = normalize(vec3(0.35, 1.0, 0.25) + 0.03 * (IntRand3(seed + 3.7) - 0.5));
+            float nds = dot(n, sd);
+            if (nds > 0.0) {
+                vec3 sh; float ts;
+                if (!IntTrace(p, sd, cone, sh, ts, 50))
+                    light += throughput * vec3(0.85, 0.92, 1.1) * 1.3 * nds;
+            }
+        }
         // фонарь у камеры (как шар света в исходнике): прямой свет с проверкой тени
         vec3 toL = lampPos - p;
         float dl = length(toL);
@@ -2156,7 +2222,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     if (TessMix > 0.001) {
         vec3 rdT = normalize(CamRotMat * FragUvToDir(Uv + 0.5 * Jitter, tan(iFovRadians / 2.0), iResolution));
         vec3 Tess;
-        if (g_interior == 1) {
+        if (g_interior <= 1) {
             // путь света даёт яркость без верхней границы, а тонмаппинг ниже ждёт 0..1
             Tess = RenderFractalInterior(CamPosWorld, rdT, Uv);
             Tess = 0.8 * Tess / (1.0 + Tess);
@@ -2184,6 +2250,6 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     if (BadFloat4(FinalColor)) FinalColor = vec4(0.0, 0.0, 0.0, 1.0);
     if (BadFloat4(PrevColor)) PrevColor = FinalColor;
     // внутри фрактала один луч на пиксель шумит - копим кадры дольше
-    float bw = (g_interior == 1 && TessMix > 0.99) ? 0.12 : iBlendWeight;
+    float bw = (TessMix > 0.99) ? (g_interior == 1 ? 0.06 : 0.3) : iBlendWeight;   // решётка тессеракта движется - копим меньше
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }
