@@ -78,8 +78,8 @@ struct SimulationState {
     bool  ehtMode = false;       // как видит Event Horizon Telescope
     bool  ehtCompare = true;     // окно со снимком M87*
     bool  ehtViewRequest = false;
-    bool  binViewRequest = false;
-    float ehtRoll = -1.5707963f;    // поворот кадра для вида как на M87*   // поставить камеру сбоку от пары
+    bool  binViewRequest = false;   // поставить камеру сбоку от пары
+    float ehtRoll = -1.5707963f;    // поворот кадра для вида как на M87*
     float ehtSigmaPx = 8.0f;     // ширина луча телескопа на экране (считается в Application)
     bool  gwShow = true;
     float gwVisBoost = 40.0f;    // во сколько раз усилить смещение звёзд (настоящее ~1e-21)
