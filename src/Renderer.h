@@ -31,6 +31,8 @@ public:
     void ReadCamera(SimulationState& state, int frame);
     // Сохранить то, что сейчас в заднем буфере окна, в PNG.
     bool SaveBackBuffer(const char* path, int w, int h);
+    // итоговый кадр рисуется в свою текстуру, а не в окно (кадры больше экрана)
+    void SetOffscreen(int w, int h) { outFbo.init(w, h); }
     float GpuTraceMs() const { return gpuTraceMs; }
     // снимок M87* (EHT 2019) для сравнения, 0 если файла нет
     unsigned int EhtTexture(int& w, int& h);
@@ -46,6 +48,7 @@ private:
     
     GLuint progA, progB, progC, progD, progImage;
     FBO fboA[2], fboB[2], fboC, fboD;
+    FBO outFbo;
     
     int currentRenderW = 0;
     int currentRenderH = 0;

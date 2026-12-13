@@ -1,7 +1,7 @@
 
 #define iHistoryTex iChannel3
 #define textureQueryLod(s, d) vec2(0.0)
-#define iFovRadians  (60.0 * 0.01745329) 
+#define iFovRadians  (g_fovDeg * 0.01745329) 
 #define iDEBUG                  0      
 #define iPrepass                0      
 #define iWhitehole              0      

@@ -151,6 +151,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "dims") { state.tessDims = (int)v; return true; }
     if (k == "fdims") { state.fracDims = (int)v; return true; }
     if (k == "sky") { state.skyMode = (int)v; return true; }
+    if (k == "fov") { state.fovDeg = v; return true; }
     std::cerr << "unknown --set key: " << k << "\n";
     return false;
 }
@@ -167,9 +168,56 @@ bool Application::ParseArgs(int argc, char** argv) {
         else if (!std::strcmp(a, "--set") && n) { if (!std::strncmp(n, "panel=", 6)) panelArg = true; ApplySet(n); i++; }
         else if (!std::strcmp(a, "--binary")) { state.binary = true; }
         else if (!std::strcmp(a, "--tess")) { state.tessForce = true; }
+        else if (!std::strcmp(a, "--seq") && n) { seqDir = n; i++; }
+        else if (!std::strcmp(a, "--warm") && n) { seqWarm = std::atoi(n); i++; }
+        else if (!std::strcmp(a, "--campath") && n) { if (!LoadCamPath(n)) std::cerr << "bad campath " << n << "\n"; i++; }
         else { std::cerr << "unknown arg: " << a << "\n"; }
     }
+    if (!seqDir.empty()) {
+        // --frames для последовательности - сколько кадров записать (без разгона)
+        if (shotPath.empty()) shotPath = seqDir + "/last.jpg";
+        shotFrames += seqWarm;
+    }
     return true;
+}
+
+bool Application::LoadCamPath(const char* path) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return false;
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
+        CamKey k{}; k.fov = 0;
+        int got = std::sscanf(line, "%f %f %f %f %f %f %f %f %f", &k.t, &k.p[0], &k.p[1], &k.p[2],
+                              &k.l[0], &k.l[1], &k.l[2], &k.roll, &k.fov);
+        if (got >= 7) { if (got < 8) k.roll = 0; camKeys.push_back(k); }
+    }
+    std::fclose(f);
+    return camKeys.size() >= 1;
+}
+
+void Application::ApplyCamPath(float t) {
+    // Катмулл-Ром по ключам: и позиция, и точка взгляда
+    const int n = (int)camKeys.size();
+    int i = 0;
+    while (i + 1 < n && camKeys[i + 1].t <= t) i++;
+    const CamKey& k1 = camKeys[i];
+    const CamKey& k2 = camKeys[(std::min)(i + 1, n - 1)];
+    const CamKey& k0 = camKeys[(std::max)(i - 1, 0)];
+    const CamKey& k3 = camKeys[(std::min)(i + 2, n - 1)];
+    float u = (k2.t > k1.t) ? std::fmin(std::fmax((t - k1.t) / (k2.t - k1.t), 0.0f), 1.0f) : 0.0f;
+    auto cr = [u](float a, float b, float c, float d) {
+        return 0.5f * (2.0f * b + (-a + c) * u + (2.0f * a - 5.0f * b + 4.0f * c - d) * u * u + (-a + 3.0f * b - 3.0f * c + d) * u * u * u);
+    };
+    float p[3], l[3];
+    for (int j = 0; j < 3; j++) {
+        p[j] = cr(k0.p[j], k1.p[j], k2.p[j], k3.p[j]);
+        l[j] = cr(k0.l[j], k1.l[j], k2.l[j], k3.l[j]);
+    }
+    float s = u * u * (3.0f - 2.0f * u);
+    float roll = k1.roll + (k2.roll - k1.roll) * s;
+    if (k1.fov > 0 && k2.fov > 0) state.fovDeg = k1.fov + (k2.fov - k1.fov) * s;
+    PlaceCamera(p, l, roll * 0.01745329f);
 }
 
 void Application::PlaceCamera(const float pos[3], const float target[3], float roll) {
@@ -367,6 +415,7 @@ bool Application::Init(int argc, char** argv) {
     }
 
     renderer.Init();
+    if (!seqDir.empty()) renderer.SetOffscreen(state.windowWidth, state.windowHeight);
     ui.Init(window);
     if (shotPath.empty()) {
         if (!audio.LoadDrone("assets/sound/abyss_drone.wav")) audio.LoadDrone("../assets/sound/abyss_drone.wav");
@@ -462,6 +511,7 @@ void Application::Run() {
             state.ehtSigmaPx = sigma * state.viewW / (2.0f * std::tan(30.0f * 3.14159265f / 180.0f));
         }
         UpdateTesseract(dt);
+        if (!camKeys.empty()) ApplyCamPath(std::fmax(0.0f, (float)(frame - seqWarm)) / 30.0f);
         if (state.resetRequest) ResetScene();
         if (state.quitRequest) glfwSetWindowShouldClose(window, 1);
         if (state.fullscreenRequest) { state.fullscreenRequest = false; ToggleFullscreen(); }
@@ -518,6 +568,12 @@ void Application::Run() {
         }
         if (enterAtFrame > 0 && frame == enterAtFrame) state.tessRequest = 1;
 
+        if (!seqDir.empty() && frame >= seqWarm) {
+            char name[64];
+            std::snprintf(name, sizeof name, "/%05d.jpg", frame - seqWarm);
+            if (!renderer.SaveBackBuffer((seqDir + name).c_str(), state.windowWidth, state.windowHeight))
+                std::cerr << "FAILED " << seqDir << name << "\n";
+        }
         if (!shotPath.empty() && frame + 1 >= shotFrames) {
             bool withUi = state.showSingMap || state.showSettings;   // окна снимаем вместе с кадром
             if (withUi) ui.EndFrame();

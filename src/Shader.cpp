@@ -100,6 +100,7 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform float g_gwOmega;\n"
         "uniform vec3 g_camVel;\n"
         "uniform int g_forcePosOnly;\n"
+        "uniform float g_fovDeg;\n"
         "uniform float g_setUniSign;\n"
         "uniform sampler2D g_sky;\n"
         "uniform sampler2DArray g_snaps;\n"

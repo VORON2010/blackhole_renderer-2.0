@@ -284,6 +284,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
         glUniform1f(glGetUniformLocation(prog, "g_gwOmega"), state.gwOmega);
         glUniform3f(glGetUniformLocation(prog, "g_camVel"), state.camVel[0], state.camVel[1], state.camVel[2]);
         glUniform1i(glGetUniformLocation(prog, "g_forcePosOnly"), state.forcePosOnly ? 1 : 0);
+        glUniform1f(glGetUniformLocation(prog, "g_fovDeg"), state.fovDeg);
         glUniform1f(glGetUniformLocation(prog, "g_setUniSign"), state.uniSignRequest);
         glUniform3fv(glGetUniformLocation(prog, "g_tessU"), 10, &state.tessU[0][0]);
         glUniform1fv(glGetUniformLocation(prog, "g_tessO"), 10, state.tessO);
@@ -403,7 +404,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glDrawArrays(GL_TRIANGLES, 0, 6);
 
     // Image (Composite to Screen)
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, outFbo.fbo);
     // вне вьюпорта (под панелями) - просто тёмный фон
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.09f, 0.09f, 0.09f, 1.0f);
@@ -486,10 +487,16 @@ unsigned int Renderer::EhtTexture(int& w, int& h) {
 bool Renderer::SaveBackBuffer(const char* path, int w, int h) {
     std::vector<unsigned char> pixels((size_t)w * h * 4);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadBuffer(GL_BACK);
+    if (outFbo.fbo) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, outFbo.fbo);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+    } else glReadBuffer(GL_BACK);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
     stbi_flip_vertically_on_write(1);
+    std::string ps(path);
+    if (ps.size() > 4 && ps.substr(ps.size() - 4) == ".jpg") return stbi_write_jpg(path, w, h, 4, pixels.data(), 95) != 0;
     return stbi_write_png(path, w, h, 4, pixels.data(), w * 4) != 0;
 }
 

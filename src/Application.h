@@ -5,6 +5,7 @@
 #include "UIManager.h"
 #include "Cinematic.h"
 #include <string>
+#include <vector>
 #include "GwAudio.h"
 
 struct GLFWwindow;
@@ -57,4 +58,11 @@ private:
     float snapTimer = 0.0f;
     int enterAtFrame = 0;
     int holdKeyFrom = 0;   // тест: с этого кадра держим W (проверка стен за сингулярностью)
+    // --seq: записать кадры подряд (для роликов); --campath: камера по ключам из файла
+    struct CamKey { float t, p[3], l[3], roll, fov; };
+    std::vector<CamKey> camKeys;
+    std::string seqDir;
+    int seqWarm = 20;
+    bool LoadCamPath(const char* path);
+    void ApplyCamPath(float t);
 };

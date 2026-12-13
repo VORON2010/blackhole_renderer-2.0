@@ -146,6 +146,7 @@ struct SimulationState {
     float massSun = 1.0e7f;      // масса для перевода в секунды и метры (как у диска)
 
     bool forceCamPos = false;
+    float fovDeg = 60.0f;        // горизонтальный угол обзора
     float overridePos[3] = {0,0,0};
     float overrideFwd[3] = {0,0,-1};
     float overrideRight[3] = {1,0,0};
