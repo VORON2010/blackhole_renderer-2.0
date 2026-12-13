@@ -980,7 +980,7 @@ vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 l
     if (max(KerrSchildRadius(StartPos, PhysicalSpinA, 1.0), KerrSchildRadius(EndPos, PhysicalSpinA, 1.0)) < InterRadius * 0.9) return BaseColor;
 
     float TotalDist = proper_dist; float TraveledDist = 0.0;
-    int SafetyLoopCount = 0; const int MaxLoops = 114514; 
+    int SafetyLoopCount = 0; const int MaxLoops = 600;   // у голой сингулярности длина по метрике огромная - без предела видеокарта зависала
 
     while (TraveledDist < TotalDist && SafetyLoopCount < MaxLoops) {
         if (CurrentResult.a > 0.99) break; SafetyLoopCount++;
@@ -1223,7 +1223,7 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
     
     if (max(length(StartPos.xz), length(RayPos.xz)) > OuterRadius * 1.5 && max(abs(StartPos.y), abs(RayPos.y)) < OuterRadius) return BaseColor;
 
-    int SafetyLoopCount = 0; const int MaxLoops = 114514; 
+    int SafetyLoopCount = 0; const int MaxLoops = 600;   // у голой сингулярности длина по метрике огромная - без предела видеокарта зависала
     while (TraveledDist < TotalDist && SafetyLoopCount < MaxLoops) {
         if (CurrentResult.a > 0.99) break; SafetyLoopCount++;
 

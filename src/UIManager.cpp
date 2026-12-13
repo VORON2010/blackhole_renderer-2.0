@@ -273,6 +273,9 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::SliderFloat(u8"Размер диска", &state.outerRadiusRs, 5.0f, 50.0f);
             ImGui::SliderFloat(u8"Спин (Вращение a)", &state.spin, 0.0f, 0.999f);
             ImGui::SliderFloat(u8"Заряд (Q)", &state.q, 0.0f, 1.0f);
+            if (state.spin * state.spin + state.q * state.q > 1.0f)
+                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), u8"a² + Q² > 1: горизонта нет, это голая сингулярность (макс. заряд при этом спине %.3f)",
+                                   std::sqrt(std::fmax(1.0f - state.spin * state.spin, 0.0f)));
             ImGui::SliderFloat(u8"Темп аккреции", &state.accretionRate, 0.0f, 0.005f, "%.5f");
             ImGui::SliderFloat(u8"Яркость диска", &state.brightmut, 0.0f, 5.0f);
             ImGui::SliderFloat(u8"Яркость джетов", &state.jetBrightmut, 0.0f, 5.0f);

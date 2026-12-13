@@ -11,6 +11,7 @@ struct GLFWwindow;
 
 class Application {
 public:
+    const SimulationState& State() const { return state; }
     Application();
     ~Application();
 
