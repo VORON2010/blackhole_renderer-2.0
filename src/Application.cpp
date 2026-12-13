@@ -152,6 +152,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "fdims") { state.fracDims = (int)v; return true; }
     if (k == "sky") { state.skyMode = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
+    if (k == "bg") { state.showBackground = v > 0.5f; return true; }
     std::cerr << "unknown --set key: " << k << "\n";
     return false;
 }

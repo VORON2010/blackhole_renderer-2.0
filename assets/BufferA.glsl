@@ -2214,7 +2214,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
         sdx = clamp(sdx, vec2(-0.02), vec2(0.02));
         sdy = clamp(sdy, vec2(-0.02), vec2(0.02));
 
-        if (CurrentStatus > 0.5 && CurrentStatus < 20.0 && CurrentStatus != 3.0)
+        if (CurrentStatus > 0.5 && CurrentStatus < 20.0 && CurrentStatus != 3.0 && g_showBackground == 1)
         {
             bool OtherUniverse = mod(floor(CurrentStatus + 0.01), 3.0) == 2.0;
             vec4 Bg = (g_skyMode == 1 && !OtherUniverse) ? SampleSkyTexture(CurrentDir, CurrentShift, SkyUV, sdx, sdy)
