@@ -79,6 +79,8 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform float g_bh2DiskOuter;\n"
         "uniform int g_bh2Jets;\n"
         "uniform int g_interior;\n"
+        "uniform int g_fracDims;\n"
+        "uniform float g_camMoving;\n"
         "uniform float g_dopplerColor;\n"
         "uniform vec3 g_bh2Tint;\n"
         "uniform float g_tessBlend;\n"

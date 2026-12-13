@@ -369,6 +369,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             else if (state.tessBlend < 0.5f) { if (ImGui::Button(u8"Войти сейчас (T)")) state.tessRequest = 1; }
             else { if (ImGui::Button(u8"Выбраться наружу (T)")) state.tessRequest = -1; }
             if (state.interiorMode == 0) ImGui::SliderInt(u8"Измерений", &state.tessDims, 3, 10);
+            if (state.interiorMode == 1) ImGui::SliderInt(u8"Измерений у кубов", &state.fracDims, 3, 10);
             if (state.interiorMode != 2)
                 ImGui::SliderFloat(state.interiorMode == 0 ? u8"Поворот в высших измерениях" : u8"Скорость изменения фрактала", &state.tessTwist, 0.0f, 5.0f);
             ImGui::SliderFloat(u8"Запоминать кадр раз в, с", &state.snapInterval, 1.0f, 20.0f, "%.0f");

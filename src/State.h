@@ -100,6 +100,7 @@ struct SimulationState {
     float tessTime = 0.0f;       // время внутри
     float tessTwist = 1.0f;      // скорость поворота в высших измерениях
     int   tessDims = 10;
+    int   fracDims = 5;        // из скольких измерений кубы фрактала (3..10)
     bool  showSingMap = false;   // окно карты сингулярности (K)
     float snapInterval = 4.0f;   // как часто запоминать кадры для тессеракта, секунды
     int   tessRequest = 0;       // из панели: +1 войти, -1 выйти

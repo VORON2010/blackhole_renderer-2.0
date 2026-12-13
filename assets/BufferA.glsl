@@ -363,7 +363,14 @@ vec4 SampleBackground(vec3 Dir, float Shift, float Status) {
     return ShiftBackground(ProceduralSky(Dir, variant) * g_skyExposure, Shift);
 }
 
+// Мягкий потолок: до 0.7 ничего не меняем, выше сжимаем плавно. Без него вблизи дыры
+// всё ярче 1.0 обрезалось в одинаковый белый и доплеровская разница сторон диска пропадала.
+vec3 SoftKnee(vec3 x) {
+    vec3 k = 0.7 + 0.29 * (1.0 - exp(-(x - 0.7) / 0.29 * 0.35));
+    return mix(x, k, step(0.7, x));
+}
 vec4 ApplyToneMapping(vec4 Result,float shift) {
+    Result.rgb = SoftKnee(max(Result.rgb, 0.0));
     float RedFactor   = 3.0 * Result.r / (Result.r + Result.b + Result.g + 1e-6);
     float BlueFactor  = 3.0 * Result.b / (Result.r + Result.b + Result.g + 1e-6);
     float GreenFactor = 3.0 * Result.g / (Result.r + Result.b + Result.g + 1e-6);
@@ -1471,7 +1478,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     bool bIsNakedSingularity = HorizonDiscrim < 0.0;
 
     float RaymarchingBoundary = max(max(iOuterRadiusRs + 1.0, 501.0), iSpin * 2.0);
-    float ShiftMax = 1.0; 
+    float ShiftMax = 4.0;   // потолок усиления g^4: при 1.0 сторона, летящая к нам, не становилась ярче
     float CurrentUniverseSign = iUniverseSign;
     if (iBlackHoleMassSol < 0.0) CurrentUniverseSign = -CurrentUniverseSign;
 
@@ -1812,8 +1819,8 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
 // по образцу "Path marching experimental" (michael0884, shadertoy.com/view/tdGSRd).
 // Свет приходит снаружи: всё, что падало в дыру следом, догоняет нас сверху,
 // поэтому небо здесь - звёздная карта, сжатая и посиневшая от падения.
-#define INT_STEPS    110
-#define INT_BOUNCES  2
+#define INT_STEPS    90
+#define INT_BOUNCES  1
 #define INT_FAR      60.0
 
 mat2 IntRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
@@ -1859,52 +1866,81 @@ vec4 TessMap(vec3 p) {
     return vec4(col, d * 0.8);
 }
 
-// Губка Менгера в пяти измерениях. Наше пространство - трёхмерный срез, который
-// медленно поворачивается в плоскостях с двумя лишними осями (w, v), поэтому стены
-// перетекают и коридоры открываются там, где их не было.
-// В .xyz - цвет, в .w - расстояние (5D-оценка не больше настоящей, шагать по ней можно).
+// Губка Менгера в N измерениях (3..10). Наше пространство - трёхмерный срез, наклонённый
+// к лишним осям и медленно в них поворачивающийся: стены перетекают, коридоры открываются
+// там, где их не было. При N = 3 это обычный куб Менгера.
+// Координаты лежат в vec4 + vec4 + vec2. Неиспользуемые оси держим равными 1: для складки
+// это неподвижная точка (|1|*3 - 2 = 1), а в расстояние до куба она ничего не добавляет.
+// Подкуб остаётся, если по центру не больше K осей. Сортировка не нужна: решают K
+// наименьших координат. K растёт с N, чтобы губка была такой же плотной, как кубик
+// Менгера в 3D (иначе в 7-10D от неё остаётся пыль).
 #define INT_WORLD 4.0
-// упорядочить пару по убыванию
-#define INT_CS(a, b) { float hi_ = max(a, b); b = min(a, b); a = hi_; }
-vec2 IntR2(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
+float IntMin4(vec4 v) { return min(min(v.x, v.y), min(v.z, v.w)); }
 vec4 IntMap(vec3 pw) {
     if (g_interior == 0) return TessMap(pw);
+    int N = clamp(g_fracDims, 3, 10);
     float T = g_tessTime * g_tessTwist;
     vec3 p3 = pw / INT_WORLD;
-    float x = p3.x, y = p3.y, z = p3.z, w = 0.43, v = -0.57;
-    vec2 t;
-    // срез наклонён к лишним осям и плывёт со временем
-    t = IntR2(vec2(x, w), 0.31 + 0.06 * sin(0.031 * T)); x = t.x; w = t.y;
-    t = IntR2(vec2(y, v), -0.27 + 0.05 * cos(0.027 * T)); y = t.x; v = t.y;
-    t = IntR2(vec2(z, w), 0.19 + 0.04 * sin(0.023 * T + 1.0)); z = t.x; w = t.y;
-    t = IntR2(vec2(w, v), 0.4); w = t.x; v = t.y;
+    int K = N < 5 ? 1 : (N < 7 ? 2 : (N < 8 ? 3 : (N < 9 ? 4 : (N < 10 ? 5 : 6))));
+    // Сдвиг среза по лишней оси. K-1 лишних осей проходят по центру слоя, остальные - по краю:
+    // тогда на первом уровне срез устроен как кубик Менгера, и в середине остаётся полость.
+    // Каждая лишняя ось k наклонена к одной из x, y, z (по очереди) - без массивов, они медленные.
+    vec3 P = p3;
+    vec4 A = vec4(0.0, 0.0, 0.0, 1.0), B = vec4(1.0);
+    vec2 C = vec2(1.0);
+    #define INT_EXTRA(k, axis, out_) if (N > k) { \
+        float fk = float(k); \
+        float o = (k - 3 < K - 1) ? 0.1 * sin(fk * 2.31 + 0.7) : 0.66 + 0.12 * sin(fk * 1.37); \
+        float ang = 0.33 * sin(fk * 1.7) + 0.05 * sin(0.03 * T + fk); \
+        float c = cos(ang), sn = sin(ang); \
+        float x = P.axis; P.axis = c * x - sn * o; out_ = sn * x + c * o; }
+    INT_EXTRA(3, x, A.w)
+    INT_EXTRA(4, y, B.x)
+    INT_EXTRA(5, z, B.y)
+    INT_EXTRA(6, x, B.z)
+    INT_EXTRA(7, y, B.w)
+    INT_EXTRA(8, z, C.x)
+    INT_EXTRA(9, x, C.y)
+    #undef INT_EXTRA
+    A.xyz = P;
+    // губка повторяется по всем осям: края у неё нет, ты всегда внутри
+    A = mod(A + 1.0, 2.0) - 1.0; B = mod(B + 1.0, 2.0) - 1.0; C = mod(C + 1.0, 2.0) - 1.0;
     float scale = 1.0;
     float trapA = 1e3, trapB = 1e3;
-    float glowB = 0.0, glowG = 0.0;
-    for (int it = 0; it < 5; it++) {
-        x = abs(x); y = abs(y); z = abs(z); w = abs(w); v = abs(v);
-        // сеть сортировки на 5 элементов, по убыванию
-        INT_CS(x, y) INT_CS(w, v) INT_CS(z, v) INT_CS(z, w) INT_CS(y, v)
-        INT_CS(x, w) INT_CS(x, z) INT_CS(y, w) INT_CS(y, z)
-        // остаются подкубы, у которых по центру не больше одной оси
-        x = 3.0 * x - 2.0; y = 3.0 * y - 2.0; z = 3.0 * z - 2.0; w = 3.0 * w - 2.0; v = 3.0 * v - 2.0;
-        if (v < -1.0) v += 2.0;
+    for (int it = 0; it < 4; it++) {
+        A = abs(A); B = abs(B); C = abs(C);
+        A = 3.0 * A - 2.0; B = 3.0 * B - 2.0; C = 3.0 * C - 2.0;
+        // K наименьших координат, если они ближе к центру, уходят в центральный подкуб
+        vec4 lA = vec4(lessThan(A, vec4(-1.0))), lB = vec4(lessThan(B, vec4(-1.0)));
+        vec2 lC = vec2(lessThan(C, vec2(-1.0)));
+        float cnt = dot(lA, vec4(1.0)) + dot(lB, vec4(1.0)) + lC.x + lC.y;
+        if (cnt <= float(K)) {
+            // все, кто тянется к центру, помещаются - сдвигаем разом
+            A += 2.0 * lA; B += 2.0 * lB; C += 2.0 * lC;
+        } else {
+        vec4 MA = vec4(0.0), MB = vec4(0.0); vec2 MC = vec2(0.0);
+        for (int r = 0; r < 6; r++) {
+            if (r >= K) break;
+            vec4 a4 = A + 1e3 * MA, b4 = B + 1e3 * MB; vec2 c2 = C + 1e3 * MC;
+            float m = min(min(IntMin4(a4), IntMin4(b4)), min(c2.x, c2.y));
+            if (m >= -1.0) break;
+            vec4 eA = vec4(equal(a4, vec4(m))), eB = vec4(equal(b4, vec4(m))); vec2 eC = vec2(equal(c2, vec2(m)));
+            A += 2.0 * eA; B += 2.0 * eB; C += 2.0 * eC;
+            MA += eA; MB += eB; MC += eC;
+        }
+        }
         scale *= 3.0;
-        trapA = min(trapA, abs(y));
-        trapB = min(trapB, abs(v));
-        if (it == 2) glowB = smoothstep(0.12, 0.0, abs(abs(x) - 0.8)) * step(abs(w), 0.5);
-        if (it == 4) glowG = smoothstep(0.1, 0.0, abs(abs(y) - 0.85)) * step(abs(v), 0.3);
+        trapA = min(trapA, abs(A.y));
+        trapB = min(trapB, abs(A.z));
     }
-    // расстояние до 5-мерного куба
-    vec4 b4 = abs(vec4(x, y, z, w)) - 1.0;
-    float b5 = abs(v) - 1.0;
-    float o = dot(max(b4, 0.0), max(b4, 0.0)) + max(b5, 0.0) * max(b5, 0.0);
-    float m = max(max(max(b4.x, b4.y), max(b4.z, b4.w)), b5);
-    float d = (sqrt(o) + min(m, 0.0)) / scale * INT_WORLD;
-    vec3 col = mix(vec3(0.62, 0.6, 0.58), vec3(0.78, 0.74, 0.68), smoothstep(0.0, 0.6, trapA));
-    col *= 0.75 + 0.25 * smoothstep(0.0, 0.3, trapB);
-    col = mix(col, vec3(0.2, 0.3, 0.75), glowB);
-    col = mix(col, vec3(0.3, 0.8, 0.3), glowG * (1.0 - glowB));
+    vec4 bA = abs(A) - 1.0, bB = abs(B) - 1.0;
+    vec2 bC = abs(C) - 1.0;
+    float o = dot(max(bA, 0.0), max(bA, 0.0)) + dot(max(bB, 0.0), max(bB, 0.0)) + dot(max(bC, 0.0), max(bC, 0.0));
+    float mm = max(max(max(bA.x, bA.y), max(bA.z, bA.w)), max(max(max(bB.x, bB.y), max(bB.z, bB.w)), max(bC.x, bC.y)));
+    float d = (sqrt(o) + min(mm, 0.0)) / scale * INT_WORLD;
+    // камень: светлее на гранях крупных кубов, темнее в мелких щелях
+    vec3 col = mix(vec3(0.5, 0.48, 0.46), vec3(0.74, 0.7, 0.65), smoothstep(0.0, 0.6, trapA));
+    col *= 0.7 + 0.3 * smoothstep(0.0, 0.3, trapB);
     return vec4(col, d);
 }
 
@@ -1931,14 +1967,9 @@ bool IntTrace(vec3 ro, vec3 rd, float cone, out vec3 hit, out float t, int steps
 
 // Свет снаружи: звёздное небо, стянутое вверх по ходу падения и посиневшее.
 vec3 IntSky(vec3 rd) {
-    vec3 up = vec3(0.0, 1.0, 0.0);
-    float c = dot(rd, up);
-    // аберрация при падении: всё внешнее небо собирается в конус над головой
-    vec3 d = normalize(mix(rd, up, 0.45 * (1.0 - c) * 0.5));
-    vec4 s = g_skyMode == 1 ? SampleSkyTexture(d, 1.12, SkyUv(d), vec2(0.0), vec2(0.0)) : SampleBackground(d, 1.12, 1.0);
-    // сверху - светлое пятно, куда стянулось всё внешнее небо, снизу темно
-    vec3 glow = vec3(0.45, 0.62, 1.0) * (pow(max(c, 0.0), 4.0) * 1.1 + 0.08 * max(c + 0.3, 0.0));
-    return s.rgb * 0.22 * smoothstep(-0.6, 0.6, c) + glow;
+    // Внутри дыры звёзд нет: весь внешний свет падает следом сверху узким пучком.
+    float c = rd.y;
+    return vec3(0.75, 0.8, 0.9) * (pow(max(c, 0.0), 6.0) * 0.9 + 0.25 * max(c + 0.4, 0.0)) + vec3(0.015, 0.015, 0.018);
 }
 
 vec3 IntCosDir(vec3 n, float seed) {
@@ -1954,15 +1985,14 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
     vec3 throughput = vec3(1.0), light = vec3(0.0);
     vec3 p = ro, d = rd;
     vec3 lampPos = ro + vec3(0.0, 0.12, 0.0);
-    int bounces = g_interior == 0 ? 1 : INT_BOUNCES;
+    int bounces = (g_interior == 0 || g_camMoving > 0.5) ? 1 : INT_BOUNCES;   // в полёте - один отскок, без лагов
     for (int b = 0; b <= INT_BOUNCES; b++) {
         if (b > bounces) break;
         vec3 hit; float t;
         bool ok = IntTrace(p, d, cone, hit, t, b == 0 ? INT_STEPS : INT_STEPS / 2);
         if (!ok) {
             // после отскока звёзды дают только шум - берём ровное свечение неба
-            if (b == 0) light += IntSky(d);
-            else { float c = d.y; light += throughput * vec3(0.45, 0.62, 1.0) * (pow(max(c, 0.0), 4.0) * 1.1 + 0.08 * max(c + 0.3, 0.0)); }
+            light += throughput * IntSky(d);
             break;
         }
         vec4 m = IntMap(hit);
@@ -1971,6 +2001,7 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
         float e1 = exp(-300.0 * dot(m.rgb - vec3(0.2, 0.3, 0.75), m.rgb - vec3(0.2, 0.3, 0.75)));
         float e2 = exp(-300.0 * dot(m.rgb - vec3(0.3, 0.8, 0.3), m.rgb - vec3(0.3, 0.8, 0.3)));
         e1 *= e1; e2 *= e2;
+        if (g_interior == 1) { e1 = 0.0; e2 = 0.0; }   // у фрактала своего свечения нет
         light += throughput * (vec3(0.55, 0.75, 1.3) * e1 * 2.5 + vec3(0.6, 1.0, 0.55) * e2 * 1.5);
         throughput *= m.rgb;
         p = hit + n * (2.0 * cone * t + 2e-4);
@@ -1980,7 +2011,7 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
             float nds = dot(n, sd);
             if (nds > 0.0) {
                 vec3 sh; float ts;
-                if (!IntTrace(p, sd, cone, sh, ts, 50))
+                if (!IntTrace(p, sd, cone, sh, ts, 32))
                     light += throughput * vec3(0.85, 0.92, 1.1) * 1.3 * nds;
             }
         }
@@ -1989,9 +2020,9 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
         float dl = length(toL);
         vec3 ld = toL / dl;
         float ndl = dot(n, ld);
-        if (ndl > 0.0) {
+        if (ndl > 0.0 && b == 0) {
             vec3 sh; float ts;
-            if (!IntTrace(p, ld, cone, sh, ts, 40) || ts > dl)
+            if (!IntTrace(p, ld, cone, sh, ts, 28) || ts > dl)
                 light += throughput * vec3(1.0, 0.86, 0.7) * 1.6 * ndl / (1.0 + dl * dl * 0.6);
         }
         seed += 1.618;
@@ -2263,6 +2294,6 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     if (BadFloat4(FinalColor)) FinalColor = vec4(0.0, 0.0, 0.0, 1.0);
     if (BadFloat4(PrevColor)) PrevColor = FinalColor;
     // внутри фрактала один луч на пиксель шумит - копим кадры дольше
-    float bw = (TessMix > 0.99) ? (g_interior == 1 ? 0.06 : 0.3) : iBlendWeight;   // решётка тессеракта движется - копим меньше
+    float bw = (TessMix > 0.99) ? mix(g_interior == 1 ? 0.06 : 0.3, 0.75, g_camMoving) : iBlendWeight;   // в полёте старые кадры не копим, иначе смаз
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

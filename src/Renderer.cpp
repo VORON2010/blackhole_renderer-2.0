@@ -229,6 +229,20 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform3f(glGetUniformLocation(prog, "g_iDiskColor"), state.diskColor[0], state.diskColor[1], state.diskColor[2]);
     glUniform1f(glGetUniformLocation(prog, "g_dopplerColor"), state.dopplerColor ? state.dopplerStrength : 0.0f);
     glUniform1i(glGetUniformLocation(prog, "g_interior"), state.interiorMode);
+    glUniform1i(glGetUniformLocation(prog, "g_fracDims"), state.fracDims);
+    {
+        // насколько сдвинулась камера с прошлого кадра: пока летим, старые кадры не копим
+        static float lastPos[3] = {0, 0, 0}, lastFwd[3] = {0, 0, -1}, moving = 1.0f;
+        float dp = 0, df = 0;
+        for (int i = 0; i < 3; i++) {
+            dp += (state.camPos[i] - lastPos[i]) * (state.camPos[i] - lastPos[i]);
+            df += (state.camFwd[i] - lastFwd[i]) * (state.camFwd[i] - lastFwd[i]);
+            lastPos[i] = state.camPos[i]; lastFwd[i] = state.camFwd[i];
+        }
+        float m = (dp > 1e-8f || df > 1e-8f) ? 1.0f : 0.0f;
+        moving = m > moving ? m : moving * 0.85f;   // после остановки - плавно к накоплению
+        glUniform1f(glGetUniformLocation(prog, "g_camMoving"), moving);
+    }
 
     glUniform1f(glGetUniformLocation(prog, "g_moveSpeed"), state.moveSpeed);
     glUniform1f(glGetUniformLocation(prog, "g_chromAb"), state.chromAb);

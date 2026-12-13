@@ -148,6 +148,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "singmap") { state.showSingMap = v > 0.5f; return true; }
     if (k == "panel") { state.showSettings = v > 0.5f; return true; }
     if (k == "dims") { state.tessDims = (int)v; return true; }
+    if (k == "fdims") { state.fracDims = (int)v; return true; }
     if (k == "sky") { state.skyMode = (int)v; return true; }
     std::cerr << "unknown --set key: " << k << "\n";
     return false;
@@ -297,8 +298,8 @@ void Application::UpdateTesseract(float dt) {
     }
     // На входе: когда картинка снаружи уже не видна, переносим камеру в начало решётки.
     if (state.tessBlend >= 1.0f && !tessTeleported && !state.playCinematic && !shotCam) {
-        if (state.interiorMode == 1) {   // фрактал: сразу в пещере внутри губки
-            float p[3] = {1.5f, 1.4f, 1.3f}, t[3] = {0.0f, 0.3f, -1.0f};
+        if (state.interiorMode == 1) {   // фрактал: в центральной полости губки (она пустая при любом числе измерений)
+            float p[3] = {0.12f, 0.18f, 0.6f}, t[3] = {1.2f, -0.2f, -0.4f};
             PlaceCamera(p, t);
         } else {
             float p[3] = {0.31f, 0.17f, 0.23f}, t[3] = {0.31f, 0.17f, -1.0f};
@@ -446,6 +447,9 @@ void Application::Run() {
         state.gpuTraceMs = renderer.GpuTraceMs();
         // сцена на всё окно, панель плавает поверх
         state.viewX = 0; state.viewY = 0; state.viewW = state.windowWidth; state.viewH = state.windowHeight;
+        // за сингулярностью свет трассируется путями - это дорого, считаем в половину экрана
+        if (state.interiorMode <= 1 && state.tessBlend > 0.99f && !(state.recording && state.offlineRender))
+            actualRenderScale = std::fmin(actualRenderScale, 0.5f);
         renderer.Resize(state.viewW, state.viewH, actualRenderScale);
 
         glfwPollEvents();
