@@ -939,6 +939,15 @@ vec3 GetHazeForce(vec3 pos_Rg, float time, float PhysicalSpinA, float PhysicalQ,
 float gDiskTimeMul = 1.0;
 vec3 gDiskTint = vec3(1.0);
 
+// Доплер цветом (по желанию): сторона, где газ летит к нам, синеет, обратная краснеет.
+// g - во сколько раз частота у нас выше, чем у газа.
+vec3 DopplerTint(float g) {
+    if (g_dopplerColor <= 0.0) return vec3(1.0);
+    float s = clamp(abs(log2(max(g, 1e-3))) * 1.6, 0.0, 1.0) * g_dopplerColor;
+    vec3 c = g >= 1.0 ? vec3(0.45, 0.68, 1.45) : vec3(1.45, 0.62, 0.32);
+    return mix(vec3(1.0), c, s);
+}
+
 vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 lastiP_cov, float iE_obs,
                float InterRadius, float OuterRadius, float Thin, float Hopper, float Brightmut, float Darkmut, float Reddening, float Saturation, float DiskTemperatureArgument,
                float BlackbodyIntensityExponent, float RedShiftColorExponent, float RedShiftIntensityExponent,
@@ -1077,7 +1086,7 @@ vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 l
                          if (DustIntensity > 0.0) SampleColor += 0.02 * vec4(vec3(DustIntensity * GenerateAccretionDiskNoise(vec3(1.5 * fract((1.5 * Vec2ToTheta(SamplePos.zx, vec2(cos(0.666666 * InnerCloudTimePhase), sin(0.666666 * InnerCloudTimePhase))) + InnerCloudTimePhase) / 2.0 / kPi) * 2.0 * kPi, PosR, PosY), 0.0, 6.0, 80.0)), 0.2 * DustIntensity * GenerateAccretionDiskNoise(vec3(1.5 * fract((1.5 * Vec2ToTheta(SamplePos.zx, vec2(cos(0.666666 * InnerCloudTimePhase), sin(0.666666 * InnerCloudTimePhase))) + InnerCloudTimePhase) / 2.0 / kPi) * 2.0 * kPi, PosR, PosY), 0.0, 6.0, 80.0)) * sqrt(max(0.0, 1.0001 - local_Dir.y * local_Dir.y));
                      }
 
-                     SampleColor.xyz *= BrightWithoutRedshift * KelvinToRgb(VisionTemperature) * min(pow(FreqRatio, RedShiftIntensityExponent), ShiftMax) * min(1.0, 1.3 * (OuterRadius - PosR) / (OuterRadius - InterRadius)); SampleColor.xyz *= g_iDiskColor * gDiskTint; SampleColor.a *= 0.125;
+                     SampleColor.xyz *= BrightWithoutRedshift * KelvinToRgb(VisionTemperature) * min(pow(FreqRatio, RedShiftIntensityExponent), ShiftMax) * min(1.0, 1.3 * (OuterRadius - PosR) / (OuterRadius - InterRadius)); SampleColor.xyz *= g_iDiskColor * gDiskTint * DopplerTint(FreqRatio); SampleColor.a *= 0.125;
                      float DilutionOuterRadius = mix(min(OuterRadius, 25.0), OuterRadius, smoothstep(6.0, max(0.05*OuterRadius,12.0), PosR));
                      SampleColor *= max(mix(vec4(5.0 / (max(Thin, 0.2) + (Hopper * 0.5) * DilutionOuterRadius)), vec4(vec3(0.3 + 0.7 * 5.0 / (Thin + (Hopper * 0.5) * DilutionOuterRadius)), 1.0), 0.0), mix(vec4(100.0 / DilutionOuterRadius), vec4(vec3(0.3 + 0.7 * 100.0 / DilutionOuterRadius), 1.0), exp(-pow(20.0 * PosR / DilutionOuterRadius, 2.0))));
 
@@ -1262,7 +1271,7 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
                 float Ut = (abs(A) < 1e-7) ? (-C / max(1e-19, B)) : ((B < 0.0) ? (2.0 * C / (-B + sqrt(Det))) : ((-B - sqrt(Det)) / (2.0 * A)));
                 
                 float E_emit = -dot(Sample_P_cov, vec4(U_spatial, Ut)); float FreqRatio = 1.0 / max(1e-6, E_emit);
-                AccumColor.xyz *= KelvinToRgb(min(100000.0 * FreqRatio,100000.0)) * min(pow(FreqRatio, JetRedShiftIntensityExponent), JetShiftMax) * JetBrightmut; AccumColor.xyz *= g_iDiskColor; AccumColor.a *= 0.0; 
+                AccumColor.xyz *= KelvinToRgb(min(100000.0 * FreqRatio,100000.0)) * min(pow(FreqRatio, JetRedShiftIntensityExponent), JetShiftMax) * JetBrightmut; AccumColor.xyz *= g_iDiskColor * DopplerTint(FreqRatio); AccumColor.a *= 0.0; 
                 
                 if (E_emit <= 0.0) AccumColor.rgb = vec3(max(max(AccumColor.r, AccumColor.g), AccumColor.b) + min(min(AccumColor.r, AccumColor.g), AccumColor.b)) - AccumColor.rgb;
 
@@ -1799,6 +1808,122 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
 }
 
 // ---------------------------------------------------------------------------
+// Пространство за горизонтом: фрактал, освещённый трассировкой путей (path marching),
+// по образцу "Path marching experimental" (michael0884, shadertoy.com/view/tdGSRd).
+// Свет приходит снаружи: всё, что падало в дыру следом, догоняет нас сверху,
+// поэтому небо здесь - звёздная карта, сжатая и посиневшая от падения.
+#define INT_STEPS    110
+#define INT_BOUNCES  3
+#define INT_FAR      60.0
+
+mat2 IntRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+
+float IntHash(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
+vec3 IntRand3(float s) { return vec3(IntHash(s), IntHash(s + 17.13), IntHash(s + 41.7)); }
+
+// Псевдоклейновский фрактал (Knighty): бесконечные залы и арки, сквозь них можно лететь.
+// В .xyz - цвет из ловушки орбиты, в .w - расстояние.
+#define INT_WORLD 3.0
+vec4 IntMap(vec3 pw) {
+    float T = g_tessTime * g_tessTwist;
+    vec3 p = pw / INT_WORLD;
+    vec3 cs = vec3(0.92436, 0.90756, 0.92436) + vec3(0.0, 0.015 * sin(0.09 * T), 0.0);
+    float de = 1.0;
+    vec3 trap = vec3(1e3);
+    for (int i = 0; i < 9; i++) {
+        p = 2.0 * clamp(p, -cs, cs) - p;
+        float k = max(0.70968 / dot(p, p), 1.0);
+        p *= k;
+        de *= k;
+        trap = min(trap, abs(p));
+    }
+    float rxy = length(p.xy);
+    float d = max(rxy - 0.92784, abs(rxy * p.z) / length(p)) / de * INT_WORLD;
+    // камень тёплый, прожилки - синие и зелёные, они и светятся
+    vec3 col = mix(vec3(0.72, 0.62, 0.5), vec3(0.55, 0.58, 0.62), smoothstep(0.1, 0.6, trap.x));
+    col = mix(col, vec3(0.2, 0.3, 0.75), smoothstep(0.004, 0.0, trap.z) * smoothstep(0.25, 0.05, trap.x));
+    // зелёные прожилки исходника здесь вытягиваются в нитки на весь зал - не берём
+    return vec4(col, d);
+}
+
+vec3 IntNormal(vec3 p, float h) {
+    vec2 e = vec2(1.0, -1.0) * max(h, 1e-4);
+    return normalize(e.xyy * IntMap(p + e.xyy).w + e.yyx * IntMap(p + e.yyx).w +
+                     e.yxy * IntMap(p + e.yxy).w + e.xxx * IntMap(p + e.xxx).w);
+}
+
+// Шагаем по сфере, точность падает с расстоянием (конус пикселя).
+bool IntTrace(vec3 ro, vec3 rd, float cone, out vec3 hit, out float t, int steps) {
+    t = 0.0;
+    for (int i = 0; i < INT_STEPS; i++) {
+        if (i >= steps) break;
+        vec3 p = ro + rd * t;
+        float h = IntMap(p).w;
+        if (h < cone * t + 1e-4) { hit = p; return true; }
+        t += h * 0.9;
+        if (t > INT_FAR) break;
+    }
+    hit = ro + rd * t;
+    return false;
+}
+
+// Свет снаружи: звёздное небо, стянутое вверх по ходу падения и посиневшее.
+vec3 IntSky(vec3 rd) {
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    float c = dot(rd, up);
+    // аберрация при падении: всё внешнее небо собирается в конус над головой
+    vec3 d = normalize(mix(rd, up, 0.45 * (1.0 - c) * 0.5));
+    vec4 s = g_skyMode == 1 ? SampleSkyTexture(d, 1.12, SkyUv(d), vec2(0.0), vec2(0.0)) : SampleBackground(d, 1.12, 1.0);
+    // сверху - светлое пятно, куда стянулось всё внешнее небо, снизу темно
+    vec3 glow = vec3(0.45, 0.62, 1.0) * (pow(max(c, 0.0), 4.0) * 1.1 + 0.08 * max(c + 0.3, 0.0));
+    return s.rgb * 0.22 * smoothstep(-0.6, 0.6, c) + glow;
+}
+
+vec3 IntCosDir(vec3 n, float seed) {
+    vec3 r = IntRand3(seed);
+    float a = 6.2831853 * r.x, z = 2.0 * r.y - 1.0;
+    vec3 s = vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z);
+    return normalize(n + s);
+}
+
+vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
+    float seed = fract(sin(dot(uv, vec2(12.9898, 78.233)) + iTime * 7.13) * 43758.5453) * 100.0;
+    float cone = 0.6 / iResolution.y;
+    vec3 throughput = vec3(1.0), light = vec3(0.0);
+    vec3 p = ro, d = rd;
+    vec3 lampPos = ro + vec3(0.0, 0.12, 0.0);
+    for (int b = 0; b <= INT_BOUNCES; b++) {
+        vec3 hit; float t;
+        bool ok = IntTrace(p, d, cone, hit, t, b == 0 ? INT_STEPS : INT_STEPS / 2);
+        if (!ok) { light += throughput * IntSky(d); break; }
+        vec4 m = IntMap(hit);
+        vec3 n = IntNormal(hit, cone * t);
+        // светятся участки определённого цвета, как в исходнике
+        float e1 = exp(-300.0 * dot(m.rgb - vec3(0.2, 0.3, 0.75), m.rgb - vec3(0.2, 0.3, 0.75)));
+        float e2 = exp(-300.0 * dot(m.rgb - vec3(0.3, 0.8, 0.3), m.rgb - vec3(0.3, 0.8, 0.3)));
+        e1 *= e1; e2 *= e2;
+        light += throughput * (vec3(0.55, 0.75, 1.3) * e1 * 2.5 + vec3(0.6, 1.0, 0.55) * e2 * 1.5);
+        throughput *= m.rgb;
+        p = hit + n * (2.0 * cone * t + 2e-4);
+        // фонарь у камеры (как шар света в исходнике): прямой свет с проверкой тени
+        vec3 toL = lampPos - p;
+        float dl = length(toL);
+        vec3 ld = toL / dl;
+        float ndl = dot(n, ld);
+        if (ndl > 0.0) {
+            vec3 sh; float ts;
+            if (!IntTrace(p, ld, cone, sh, ts, 40) || ts > dl)
+                light += throughput * vec3(1.0, 0.86, 0.7) * 1.6 * ndl / (1.0 + dl * dl * 0.6);
+        }
+        seed += 1.618;
+        if (IntHash(seed * 1.41) < 0.15) d = normalize(reflect(d, n) + 0.08 * (IntRand3(seed) - 0.5));
+        else d = IntCosDir(n, seed);
+        cone *= 1.6;
+        if (dot(throughput, vec3(1.0)) < 0.02) break;
+    }
+    return light;
+}
+
 // Тессеракт: срез 10-мерной кубической решётки (оси и сдвиги считает Tesseract.h).
 // Для точки p координата по i-й оси 10D: x_i = dot(U_i, p) + O_i. Расстояние до
 // ближайшей грани x_i = целое в нашем срезе равно |x_i - round(x_i)| / |U_i|.
@@ -1936,156 +2061,6 @@ vec3 RenderTesseract(vec3 ro, vec3 rd, float T) {
     return c / (1.0 + c);    // мягкое сжатие, без пересвета
 }
 
-float sdLineTopMap(vec2 p, vec2 a, vec2 b) {
-    vec2 pa = p - a, ba = b - a;
-    float h = clamp(dot(pa, ba)/max(dot(ba, ba), 1e-6), 0.0, 1.0);
-    return length(pa - ba * h);
-}
-vec4 RenderTopologyMap(vec2 uv, vec3 camPos, vec3 camDir) {
-    vec2 canvas_sz = vec2(300.0, 150.0);
-    vec2 canvas_rel_sz = canvas_sz / iResolution.xy;
-    vec2 canvas_rel_p0 = vec2(0.98) - canvas_rel_sz;
-    
-    if (uv.x < canvas_rel_p0.x || uv.x > canvas_rel_p0.x + canvas_rel_sz.x ||
-        uv.y < canvas_rel_p0.y || uv.y > canvas_rel_p0.y + canvas_rel_sz.y) {
-        return vec4(0.0);
-    }
-
-    
-    vec2 fragCoord = (uv - canvas_rel_p0) / canvas_rel_sz * canvas_sz;
-    vec2 canvas_p0 = vec2(0.0);
-
-    
-    float M = CONST_M;
-    float a = iSpin*CONST_M;
-    float Q = iQ*CONST_M;
-    float a2 = a * a;
-    float Q2 = Q * Q;
-
-    float camDist = length(camPos);
-    float displayRadius = max(1.5 * M, camDist * 1.2);
-    float halfWidth = canvas_sz.x * 0.5;
-    float scale = min(halfWidth, canvas_sz.y) / (2.0 * displayRadius);
-
-    vec2 centerSide = canvas_p0 + vec2(0.0, canvas_sz.y * 0.5); 
-    vec2 centerTop = canvas_p0 + vec2(halfWidth * 1.5, canvas_sz.y * 0.5);
-
-    
-    vec4 color = vec4(15.0/255.0, 20.0/255.0, 30.0/255.0, 0.9);
-
-    
-    vec4 axisColor = vec4(100.0/255.0, 100.0/255.0, 100.0/255.0, 0.6);
-    if (abs(fragCoord.y - centerSide.y) < 1.0 && fragCoord.x > centerSide.x && fragCoord.x < canvas_p0.x + halfWidth) color = mix(color, axisColor, axisColor.a);
-    if (abs(fragCoord.x - centerSide.x) < 1.0) color = mix(color, axisColor, axisColor.a);
-    if (abs(fragCoord.y - centerTop.y) < 1.0 && fragCoord.x > canvas_p0.x + halfWidth) color = mix(color, axisColor, axisColor.a);
-    if (abs(fragCoord.x - centerTop.x) < 1.0) color = mix(color, axisColor, axisColor.a);
-    if (abs(fragCoord.x - (canvas_p0.x + halfWidth)) < 1.5) color = mix(color, vec4(0.8, 0.8, 0.8, 1.0), 1.0); 
-
-    
-    float delta_disc = M*M - a2 - Q2;
-    bool isNaked = (delta_disc < 0.0);
-    float r_out = isNaked ? 0.0 : M + sqrt(delta_disc);
-    float r_in  = isNaked ? 0.0 : M - sqrt(delta_disc);
-
-    
-    if (fragCoord.x > centerSide.x && fragCoord.x < canvas_p0.x + halfWidth) {
-        vec2 localP = (vec2(fragCoord.x, fragCoord.y) - centerSide) / vec2(scale, -scale);
-        float X = localP.x; 
-        float Y = localP.y; 
-        
-        
-        float rho2 = X * X;
-        float y2 = Y * Y;
-        float b_ks = rho2 + y2 - a2;
-        float det = sqrt(b_ks * b_ks + 4.0 * a2 * y2);
-        float r2 = (b_ks >= 0.0) ? 0.5 * (b_ks + det) : (2.0 * a2 * y2) / max(1e-20, det - b_ks);
-        float r_px = sqrt(max(0.0, r2));
-
-        float cosT = Y / max(1e-9, r_px);
-        float cosT2 = cosT * cosT;
-        float sinT2 = max(0.0, 1.0 - cosT2);
-
-        
-        float ergo_disc = M*M - a2*cosT2 - Q2;
-        if (ergo_disc >= 0.0) {
-            float r_ergo_out = M + sqrt(ergo_disc);
-            float r_ergo_in  = M - sqrt(ergo_disc);
-            float dr_out = abs(r_px - r_ergo_out) * scale;
-            float dr_in  = abs(r_px - r_ergo_in) * scale;
-            if (dr_out < 1.5) color = mix(color, vec4(150.0/255.0, 1.0, 150.0/255.0, 0.8), 1.0 - smoothstep(0.5, 1.5, dr_out));
-            if (dr_in < 1.5)  color = mix(color, vec4(1.0, 200.0/255.0, 50.0/255.0, 0.8), 1.0 - smoothstep(0.5, 1.5, dr_in));
-        }
-
-        
-        if (!isNaked) {
-            float dr_out = abs(r_px - r_out) * scale;
-            float dr_in  = abs(r_px - r_in) * scale;
-            if (dr_out < 2.0) color = mix(color, vec4(1.0, 80.0/255.0, 80.0/255.0, 1.0), 1.0 - smoothstep(1.0, 2.0, dr_out));
-            if (dr_in < 2.0)  color = mix(color, vec4(80.0/255.0, 125.0/255.0, 1.0, 1.0), 1.0 - smoothstep(1.0, 2.0, dr_in));
-        }
-
-        
-        float G = (r2 + a2) * (r2 + a2*cosT2) + a2*sinT2*(2.0*M*r_px - Q2);
-        float dGdr = 2.0*r_px*(r2+a2*cosT2) + (r2+a2)*2.0*r_px + a2*sinT2*2.0*M; 
-        float dr_ctc = abs(G / max(1e-5, dGdr)) * scale;
-        if (dr_ctc < 1.5) color = mix(color, vec4(200.0/255.0, 100.0/255.0, 1.0, 0.1), 1.0 - smoothstep(0.5, 1.5, dr_ctc));
-
-        
-        if (length(localP - vec2(abs(a), 0.0)) * scale < 4.0) color = mix(color, vec4(1.0, 0.0, 1.0, 1.0), 1.0);
-    }
-
-    
-    if (fragCoord.x > canvas_p0.x + halfWidth) {
-        vec2 localP = (vec2(fragCoord.x, fragCoord.y) - centerTop) / vec2(scale, -scale);
-        float rho = length(localP);
-        
-        float eq_disc = M*M - Q2;
-        if (eq_disc >= 0.0) {
-            float R_ergo_out = sqrt(pow(M + sqrt(eq_disc), 2.0) + a2);
-            float R_ergo_in  = sqrt(pow(M - sqrt(eq_disc), 2.0) + a2);
-            if (abs(rho - R_ergo_out)*scale < 1.5) color = mix(color, vec4(150.0/255.0, 1.0, 150.0/255.0, 0.8), 1.0 - smoothstep(0.5, 1.5, abs(rho - R_ergo_out)*scale));
-            if (abs(rho - R_ergo_in)*scale < 1.5)  color = mix(color, vec4(1.0, 200.0/255.0, 50.0/255.0, 0.8), 1.0 - smoothstep(0.5, 1.5, abs(rho - R_ergo_in)*scale));
-        }
-
-        if (!isNaked) {
-            float R_out = sqrt(r_out*r_out + a2);
-            float R_in  = sqrt(r_in*r_in + a2);
-            if (abs(rho - R_out)*scale < 2.0) color = mix(color, vec4(1.0, 100.0/255.0, 100.0/255.0, 1.0), 1.0 - smoothstep(1.0, 2.0, abs(rho - R_out)*scale));
-            if (abs(rho - R_in)*scale < 2.0)  color = mix(color, vec4(100.0/255.0, 150.0/255.0, 1.0, 1.0), 1.0 - smoothstep(1.0, 2.0, abs(rho - R_in)*scale));
-        }
-
-        
-        if (abs(rho - abs(a))*scale < 2.0) color = mix(color, vec4(1.0, 0.0, 1.0, 1.0), 1.0 - smoothstep(1.0, 2.0, abs(rho - abs(a))*scale));
-    }
-
-    
-    vec4 camColor = vec4(1.0, 1.0, 1.0, 1.0);
-    float rho_cam = sqrt(camPos.x*camPos.x + camPos.z*camPos.z);
-    float drho = (rho_cam > 1e-6) ? ((camPos.x*camDir.x + camPos.z*camDir.z)/rho_cam) : length(camDir.xz);
-    float camLineLen = max(1.5 * M, camDist * 0.15);
-
-    
-    vec2 ptCamS = centerSide + vec2(rho_cam, -camPos.y) * scale;
-    vec2 ptDirS = centerSide + vec2(rho_cam + drho*camLineLen, -(camPos.y + camDir.y*camLineLen)) * scale;
-    if (fragCoord.x < canvas_p0.x + halfWidth && fragCoord.x > centerSide.x) {
-        if (sdLineTopMap(fragCoord, ptCamS, ptDirS) < 2.0) color = mix(color, camColor, 1.0);
-        if (length(fragCoord - ptCamS) < 4.0) color = mix(color, camColor, 1.0);
-    }
-
-    
-    vec2 ptCamT = centerTop + vec2(camPos.x, camPos.z) * scale;
-    vec2 ptDirT = centerTop + vec2(camPos.x + camDir.x*camLineLen, camPos.z + camDir.z*camLineLen) * scale;
-    if (fragCoord.x > canvas_p0.x + halfWidth) {
-        if (sdLineTopMap(fragCoord, ptCamT, ptDirT) < 2.0) color = mix(color, camColor, 1.0);
-        if (length(fragCoord - ptCamT) < 4.0) color = mix(color, camColor, 1.0);
-    }
-
-    return color;
-}
-
-
-
-
 bool BadFloat4(vec4 v) {
     uvec4 b = floatBitsToUint(v) & uvec4(0x7F800000u);
     return any(equal(b, uvec4(0x7F800000u)));
@@ -2180,7 +2155,12 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     }
     if (TessMix > 0.001) {
         vec3 rdT = normalize(CamRotMat * FragUvToDir(Uv + 0.5 * Jitter, tan(iFovRadians / 2.0), iResolution));
-        vec3 Tess = RenderTesseract(CamPosWorld, rdT, g_tessTime);
+        vec3 Tess;
+        if (g_interior == 1) {
+            // путь света даёт яркость без верхней границы, а тонмаппинг ниже ждёт 0..1
+            Tess = RenderFractalInterior(CamPosWorld, rdT, Uv);
+            Tess = 0.8 * Tess / (1.0 + Tess);
+        } else Tess = RenderTesseract(CamPosWorld, rdT, g_tessTime);
         // проявляется от центра кадра к краям
         float reveal = smoothstep(0.0, 1.0, TessMix * 1.6 - length(Uv - 0.5) * 0.9);
         FinalColor = mix(FinalColor, vec4(Tess, 1.0), clamp(reveal, 0.0, 1.0));
@@ -2194,17 +2174,6 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     FinalColor = max(FinalColor, vec4(0.0));
     FinalColor = ApplyToneMapping(FinalColor, CurrentShift);
     FinalColor = max(FinalColor, vec4(0.0));
-    vec3 mapCamDir = normalize((iInverseCamRot * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
-
-    vec2 screenUV = Uv;
-
-    vec4 mapCol = vec4(0.0);
-    if (g_showMap > 0) {
-        mapCol = RenderTopologyMap(screenUV, vec3(CamPosBH.x,-CamPosBH.y,-CamPosBH.z), vec3(mapCamDir.x,-mapCamDir.y,-mapCamDir.z));
-    }
-
-    FinalColor.rgb = mix(FinalColor.rgb, mapCol.rgb, mapCol.a);
-    FinalColor.a = mix(FinalColor.a, 1.0, mapCol.a);
     vec4 PrevColor = vec4(0.0);
     if(iFrame > 0) {
         PrevColor = texelFetch(iHistoryTex, ivec2(FragCoord.xy), 0);
@@ -2214,5 +2183,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     // проверка по битам: isnan драйвер может выкинуть при оптимизации
     if (BadFloat4(FinalColor)) FinalColor = vec4(0.0, 0.0, 0.0, 1.0);
     if (BadFloat4(PrevColor)) PrevColor = FinalColor;
-    FragColor = (iBlendWeight) * FinalColor + (1.0 - iBlendWeight) * PrevColor;
+    // внутри фрактала один луч на пиксель шумит - копим кадры дольше
+    float bw = (g_interior == 1 && TessMix > 0.99) ? 0.12 : iBlendWeight;
+    FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

@@ -91,7 +91,10 @@ struct SimulationState {
     float gwOmega = 0.0f;        // угловая частота волны, 1/ед. времени
 
     // Тессеракт за горизонтом.
-    bool  tessEnabled = false;
+    bool  tessEnabled = true;
+    int   interiorMode = 1;      // что за сингулярностью: 0 - тессеракт, 1 - фрактал
+    bool  dopplerColor = false;  // доплер цветом: к нам - синее, от нас - краснее
+    float dopplerStrength = 0.8f;
     bool  tessForce = false;     // включить сразу, без падения (кнопка в панели / --tess)
     float tessBlend = 0.0f;      // 0 снаружи, 1 полностью внутри
     float tessTime = 0.0f;       // время внутри

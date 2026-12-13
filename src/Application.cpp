@@ -139,6 +139,8 @@ bool Application::ApplySet(const char* kv) {
     if (k == "grid") { state.gridMode = (int)v; return true; }
     if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
     if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }
+    if (k == "doppler") { state.dopplerColor = v > 0.0f; if (v > 0.0f) state.dopplerStrength = v; return true; }
+    if (k == "interior") { state.interiorMode = (int)v; return true; }
     if (k == "m87view") { state.ehtViewRequest = v > 0.5f; return true; }
     if (k == "ehtroll") { state.ehtRoll = v; return true; }
     if (k == "freefall") { state.ffRequest = v > 1.5f ? 2 : (v > 0.5f ? 1 : 0); return true; }

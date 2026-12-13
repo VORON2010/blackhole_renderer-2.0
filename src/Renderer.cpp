@@ -224,10 +224,11 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_iBhSize"), state.bhSize);
     glUniform1f(glGetUniformLocation(prog, "g_diskRotSpeed"), state.diskRotSpeed);
 
-    glUniform1i(glGetUniformLocation(prog, "g_showMap"), state.showMap ? 1 : 0);
     glUniform1i(glGetUniformLocation(prog, "g_showBackground"), (state.showBackground && !state.ehtMode) ? 1 : 0);
     glUniform1f(glGetUniformLocation(prog, "g_stopBackground"), state.stopBackground);
     glUniform3f(glGetUniformLocation(prog, "g_iDiskColor"), state.diskColor[0], state.diskColor[1], state.diskColor[2]);
+    glUniform1f(glGetUniformLocation(prog, "g_dopplerColor"), state.dopplerColor ? state.dopplerStrength : 0.0f);
+    glUniform1i(glGetUniformLocation(prog, "g_interior"), state.interiorMode);
 
     glUniform1f(glGetUniformLocation(prog, "g_moveSpeed"), state.moveSpeed);
     glUniform1f(glGetUniformLocation(prog, "g_chromAb"), state.chromAb);

@@ -108,6 +108,154 @@ static void DrawClocks(SimulationState& s) {
     ImGui::End();
 }
 
+// Карта: вид сверху и сбоку. Расстояние по логарифму, иначе горизонт и камера
+// вдали не помещаются вместе. Центр - центр масс пары (или сама дыра).
+namespace {
+struct MapView {
+    ImVec2 c;       // центр на экране
+    float R;        // радиус области, px
+    float r0, rMax; // масштаб логарифма
+    float Map(float r) const { return R * std::log1p(std::fmax(r, 0.0f) / r0) / std::log1p(rMax / r0); }
+    ImVec2 P(float x, float y) const {
+        float r = std::sqrt(x * x + y * y);
+        if (r < 1e-6f) return c;
+        float k = Map(r) / r;
+        return ImVec2(c.x + x * k, c.y + y * k);
+    }
+};
+
+void DashedCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 col, float th = 1.0f) {
+    const int n = 48;
+    for (int i = 0; i < n; i += 2) {
+        float a0 = 6.2831853f * i / n, a1 = 6.2831853f * (i + 1) / n;
+        dl->AddLine(ImVec2(c.x + r * std::cos(a0), c.y + r * std::sin(a0)), ImVec2(c.x + r * std::cos(a1), c.y + r * std::sin(a1)), col, th);
+    }
+}
+
+// Радиус фотонной орбиты Керра в экваторе: прямая и обратная.
+float PhotonOrbit(float m, float a, bool prograde) {
+    float x = std::fmin(std::fabs(a) / m, 1.0f);
+    return 2.0f * m * (1.0f + std::cos(2.0f / 3.0f * std::acos(prograde ? -x : x)));
+}
+}
+
+static void DrawMap(SimulationState& s) {
+    if (!s.showMap || s.tessBlend > 0.5f) return;
+    ImGuiIO& io = ImGui::GetIO();
+    const float W = 540.0f, H = 290.0f;
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16, io.DisplaySize.y - 16), ImGuiCond_Always, ImVec2(1, 1));
+    ImGui::SetNextWindowSize(ImVec2(W, H));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    ImGui::Begin("map", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 o = ImGui::GetWindowPos();
+
+    binary::Derived bd = binary::Compute(s);
+    float m1 = 0.5f * s.bhSize, a1 = s.spin * m1;
+    float h1[3] = {0, 0, 0}, h2[3] = {0, 0, 0};
+    if (s.binary) for (int i = 0; i < 3; i++) { h1[i] = bd.r1[i]; h2[i] = bd.r2[i]; }
+    const float* cam = s.camPos;
+    float camR = std::sqrt(cam[0] * cam[0] + cam[1] * cam[1] + cam[2] * cam[2]);
+    float rMax = std::fmax(std::fmax(camR * 1.25f, s.outerRadiusRs * 1.15f), s.binary ? s.bh2Dist * 1.2f : 0.0f);
+    rMax = std::fmax(rMax, 6.0f * m1);
+
+    const ImU32 cGrid = IM_COL32(255, 255, 255, 28), cText = IM_COL32(200, 205, 215, 200);
+    const ImU32 cDisk = IM_COL32(255, 170, 80, 110), cDisk2 = IM_COL32(255, 140, 60, 110);
+    const ImU32 cHor = IM_COL32(255, 90, 80, 255), cErgo = IM_COL32(140, 230, 150, 170);
+    const ImU32 cPh = IM_COL32(250, 220, 110, 150), cIsco = IM_COL32(110, 200, 255, 170);
+    const ImU32 cJet = IM_COL32(150, 190, 255, 120), cCam = IM_COL32(255, 255, 255, 255);
+
+    for (int side = 0; side < 2; side++) {
+        MapView v;
+        v.R = H * 0.5f - 26.0f;
+        v.c = ImVec2(o.x + W * (side == 0 ? 0.27f : 0.73f), o.y + H * 0.5f + 6.0f);
+        v.r0 = m1; v.rMax = rMax;
+        dl->AddText(ImVec2(v.c.x - 24, o.y + 6), cText, side == 0 ? u8"сверху" : u8"сбоку");
+
+        // кольца масштаба: 1, 10, 100 Rs
+        for (float rs = 1.0f; rs <= rMax / s.bhSize * 1.01f; rs *= 10.0f) {
+            float rp = v.Map(rs * s.bhSize);
+            dl->AddCircle(v.c, rp, cGrid, 64, 1.0f);
+            char t[16]; std::snprintf(t, sizeof(t), "%g", rs);
+            dl->AddText(ImVec2(v.c.x + rp * 0.707f + 2, v.c.y - rp * 0.707f - 14), cGrid | IM_COL32(0, 0, 0, 120), t);
+        }
+
+        // точка на карте: сверху (x, z), сбоку (x, -y)
+        auto at = [&](const float* p) { return side == 0 ? v.P(p[0], p[2]) : v.P(p[0], -p[1]); };
+        auto hole = [&](const float* hp, float m, float spin, float rin, float rout, ImU32 dc, bool main) {
+            float a = spin * m;
+            float rp = m + std::sqrt(std::fmax(m * m - a * a, 0.0f));
+            ImVec2 hc = at(hp);
+            float d = std::sqrt(hp[0] * hp[0] + hp[1] * hp[1] + hp[2] * hp[2]);
+            float base = v.Map(d);
+            auto rad = [&](float r) { return std::fmax(v.Map(d + r) - base, 1.5f); };
+            if (side == 0) {
+                float ri = rad(rin), ro = rad(rout);
+                dl->AddCircle(hc, 0.5f * (ri + ro), dc, 64, ro - ri);
+            } else {
+                float ri = rad(rin), ro = rad(rout);
+                dl->AddLine(ImVec2(hc.x - ro, hc.y), ImVec2(hc.x - ri, hc.y), dc, 3.0f);
+                dl->AddLine(ImVec2(hc.x + ri, hc.y), ImVec2(hc.x + ro, hc.y), dc, 3.0f);
+                if (main ? s.jetBrightmut > 0.0f : s.bh2Jets) {
+                    float jl = rad(3.0f * rout * s.jetLength);
+                    dl->AddLine(ImVec2(hc.x, hc.y - rad(rp)), ImVec2(hc.x, hc.y - jl), cJet, 2.0f);
+                    dl->AddLine(ImVec2(hc.x, hc.y + rad(rp)), ImVec2(hc.x, hc.y + jl), cJet, 2.0f);
+                }
+            }
+            DashedCircle(dl, hc, rad(PhotonOrbit(m, a, true)), cPh);
+            DashedCircle(dl, hc, rad(PhotonOrbit(m, a, false)), cPh);
+            dl->AddCircle(hc, rad(binary::Isco(m, spin)), cIsco, 48, 1.0f);
+            dl->AddCircle(hc, rad(2.0f * m), cErgo, 48, 1.0f);
+            dl->AddCircleFilled(hc, rad(rp), IM_COL32(0, 0, 0, 255), 32);
+            dl->AddCircle(hc, rad(rp), cHor, 32, 1.5f);
+        };
+
+        if (s.binary) {
+            // орбиты обеих дыр вокруг центра масс
+            float r1 = std::sqrt(h1[0] * h1[0] + h1[2] * h1[2]), r2 = std::sqrt(h2[0] * h2[0] + h2[2] * h2[2]);
+            if (side == 0) { DashedCircle(dl, v.c, v.Map(r1), cGrid); DashedCircle(dl, v.c, v.Map(r2), cGrid); }
+            else dl->AddLine(ImVec2(v.c.x - v.Map(r2), v.c.y), ImVec2(v.c.x + v.Map(r2), v.c.y), cGrid, 1.0f);
+            if (s.bh2Disk) hole(h2, bd.m2, s.bh2Spin, 2.0f * s.bhSize * bd.m2 / m1, bd.disk2Outer, cDisk2, false);
+            else hole(h2, bd.m2, s.bh2Spin, 0.0f, 0.0f, 0, false);
+            hole(h1, m1, s.spin, 2.0f * s.bhSize, std::fmax(bd.disk1Outer, 3.0f * s.bhSize), cDisk, true);
+        } else {
+            hole(h1, m1, s.spin, 2.0f * s.bhSize, s.outerRadiusRs, cDisk, true);
+        }
+
+        // камера и её поле зрения (60 градусов)
+        ImVec2 pc = at(cam);
+        float fx = side == 0 ? s.camFwd[0] : s.camFwd[0], fy = side == 0 ? s.camFwd[2] : -s.camFwd[1];
+        float fl = std::sqrt(fx * fx + fy * fy);
+        if (fl > 1e-3f) {
+            fx /= fl; fy /= fl;
+            float L = 26.0f, ca = std::cos(0.5236f), sa = std::sin(0.5236f);
+            ImVec2 l(pc.x + L * (fx * ca - fy * sa), pc.y + L * (fx * sa + fy * ca));
+            ImVec2 r(pc.x + L * (fx * ca + fy * sa), pc.y + L * (-fx * sa + fy * ca));
+            dl->AddTriangleFilled(pc, l, r, IM_COL32(255, 255, 255, 40));
+            dl->AddLine(pc, l, IM_COL32(255, 255, 255, 120));
+            dl->AddLine(pc, r, IM_COL32(255, 255, 255, 120));
+        }
+        dl->AddCircleFilled(pc, 4.0f, cCam, 12);
+    }
+
+    // подписи
+    char t[96];
+    std::snprintf(t, sizeof(t), u8"камера: r = %.1f Rs", s.readR / (2.0f * m1));
+    dl->AddText(ImVec2(o.x + 10, o.y + H - 20), cText, t);
+    const char* names[] = {u8"горизонт", u8"эрго", u8"фотоны", "ISCO"};
+    float lw = 0.0f;
+    for (const char* n : names) lw += 22 + ImGui::CalcTextSize(n).x;
+    float lx = o.x + W - 10 - lw, ly = o.y + H - 20;
+    auto key = [&](ImU32 c, const char* name) {
+        dl->AddRectFilled(ImVec2(lx, ly + 5), ImVec2(lx + 10, ly + 11), c);
+        dl->AddText(ImVec2(lx + 13, ly), cText, name);
+        lx += 14 + ImGui::CalcTextSize(name).x + 8;
+    };
+    key(cHor, names[0]); key(cErgo, names[1]); key(cPh, names[2]); key(cIsco, names[3]);
+    ImGui::End();
+}
+
 void UIManager::Render(SimulationState& state, float fps, float ramMB, float screenshotTimer, int currentFrame, unsigned int fboB_id, int renderW) {
     if (state.showSettings) {
         ImGui::Begin(u8"Панель Управления", &state.showSettings, ImGuiWindowFlags_AlwaysAutoResize);
@@ -126,6 +274,8 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::SliderFloat(u8"Ширина джетов", &state.jetWidth, 0.1f, 5.0f);
             ImGui::SliderFloat(u8"Плотность (Тьма)", &state.darkmut, 0.0f, 2.0f);
             ImGui::SliderFloat(u8"Доплеровское покраснение", &state.reddening, 0.0f, 1.0f);
+            ImGui::Checkbox(u8"Доплер цветом (к нам синее, от нас краснее)", &state.dopplerColor);
+            if (state.dopplerColor) ImGui::SliderFloat(u8"Сила доплера", &state.dopplerStrength, 0.1f, 1.0f);
             ImGui::SliderFloat(u8"Насыщенность цвета", &state.saturation, 0.0f, 2.0f);
             ImGui::ColorEdit3(u8"Цвет плазмы", state.diskColor);
             ImGui::SliderFloat(u8"Скорость вращения диска", &state.diskRotSpeed, 0.0f, 30.0f);
@@ -200,19 +350,22 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             if (ImGui::SmallButton(u8"обнулить часы")) { state.clockTau = 0; state.clockFar = 0; }
         }
 
-        if (ImGui::CollapsingHeader(u8"Тессеракт", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(u8"За сингулярностью - тессеракт", &state.tessEnabled);
+        if (ImGui::CollapsingHeader(u8"За сингулярностью", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox(u8"Проваливаться за сингулярность", &state.tessEnabled);
+            ImGui::RadioButton(u8"Фрактал", &state.interiorMode, 1); ImGui::SameLine();
+            ImGui::RadioButton(u8"Тессеракт", &state.interiorMode, 0);
             ImGui::Checkbox(u8"Выход через белую дыру (в r < 0)", &state.exitOtherUniverse);
             if (state.tessBlend < 0.5f) { if (ImGui::Button(u8"Войти сейчас (T)")) state.tessRequest = 1; }
             else { if (ImGui::Button(u8"Выбраться наружу (T)")) state.tessRequest = -1; }
-            ImGui::SliderInt(u8"Измерений", &state.tessDims, 3, 10);
-            ImGui::SliderFloat(u8"Поворот в высших измерениях", &state.tessTwist, 0.0f, 5.0f);
+            if (state.interiorMode == 0) ImGui::SliderInt(u8"Измерений", &state.tessDims, 3, 10);
+            ImGui::SliderFloat(state.interiorMode == 0 ? u8"Поворот в высших измерениях" : u8"Скорость изменения фрактала", &state.tessTwist, 0.0f, 5.0f);
             ImGui::SliderFloat(u8"Запоминать кадр раз в, с", &state.snapInterval, 1.0f, 20.0f, "%.0f");
             ImGui::Checkbox(u8"Карта сингулярности (K)", &state.showSingMap);
         }
 
         if (ImGui::CollapsingHeader(u8"Камера", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat(u8"Скорость камеры", &state.moveSpeed, 0.1f, 50.0f);
+            ImGui::Checkbox(u8"Карта (M)", &state.showMap);
 
             ImGui::Separator();
             ImGui::Text(u8"Кинематографическая камера");
@@ -297,6 +450,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
         ImGui::End();
     }
     DrawClocks(state);
+    DrawMap(state);
 
     if (state.showMonitor) {
         ImGui::Begin(u8"Монитор ресурсов");
