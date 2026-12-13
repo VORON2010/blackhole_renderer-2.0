@@ -54,7 +54,7 @@ struct SimulationState {
     char lastSavedVideo[256] = "";
     float videoSavedTimer = 0.0f;
     float bhSize = 1.0f;
-    float diskRotSpeed = 4.0f;
+    float diskRotSpeed = 7.0f;
     float stopBackground = 0.0f;
 
     // Двойная система: вторая ЧД без вращения кружит в плоскости диска главной.
@@ -69,6 +69,9 @@ struct SimulationState {
     bool  inspiral = false;    // сближение из-за гравитационных волн
     float gwBoost = 30.0f;     // ускорение сближения (иначе слияние ждать годы)
     float bh2DistStart = 26.0f;
+    bool  cbDisk = true;       // общий диск вокруг пары с полостью и потоками к дырам
+    float cbBright = 1.0f;
+    float bh2Tint[3] = {1.35f, 0.82f, 0.52f}; // оттенок диска второй (меньше дыра - другой цвет)
     struct Merge { bool happened = false; float mass = 0, spin = 0, radiated = 0, timer = 0;
                    float ringOmega = 0, ringTau = 0, ringAmp = 0, ringT = 0; } merged;
     // гравитационные волны: видимость на небе и звук
@@ -76,6 +79,7 @@ struct SimulationState {
     bool  ehtMode = false;       // как видит Event Horizon Telescope
     bool  ehtCompare = true;     // окно со снимком M87*
     bool  ehtViewRequest = false;
+    bool  binViewRequest = false;   // поставить камеру сбоку от пары
     float ehtSigmaPx = 8.0f;     // ширина луча телескопа на экране (считается в Application)
     bool  gwShow = true;
     float gwVisBoost = 40.0f;    // во сколько раз усилить смещение звёзд (настоящее ~1e-21)
@@ -87,7 +91,7 @@ struct SimulationState {
     float gwOmega = 0.0f;        // угловая частота волны, 1/ед. времени
 
     // Тессеракт за горизонтом.
-    bool  tessEnabled = true;
+    bool  tessEnabled = false;
     bool  tessForce = false;     // включить сразу, без падения (кнопка в панели / --tess)
     float tessBlend = 0.0f;      // 0 снаружи, 1 полностью внутри
     float tessTime = 0.0f;       // время внутри

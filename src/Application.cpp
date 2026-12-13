@@ -125,18 +125,20 @@ bool Application::ApplySet(const char* kv) {
         {"bright", &state.brightmut}, {"dark", &state.darkmut}, {"jet", &state.jetBrightmut},
         {"radius", &state.outerRadiusRs}, {"size", &state.bhSize}, {"rot", &state.diskRotSpeed},
         {"quality", &state.quality}, {"bh2mass", &state.bh2Mass}, {"bh2dist", &state.bh2Dist},
-        {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase},
+        {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase}, {"cbbright", &state.cbBright},
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
     if (k == "binary") { state.binary = v > 0.5f; return true; }
+    if (k == "cb") { state.cbDisk = v > 0.5f; return true; }
     if (k == "inspiral") { state.inspiral = v > 0.5f; return true; }
     if (k == "enter") { enterAtFrame = (int)v; return true; }
     if (k == "snapint") { state.snapInterval = v; return true; }
     if (k == "reset") { state.resetRequest = v > 0.5f; return true; }
     if (k == "grid") { state.gridMode = (int)v; return true; }
     if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
+    if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }
     if (k == "freefall") { state.ffRequest = v > 1.5f ? 2 : (v > 0.5f ? 1 : 0); return true; }
     if (k == "map") { state.showMap = v > 0.5f; return true; }
     if (k == "singmap") { state.showSingMap = v > 0.5f; return true; }
@@ -401,6 +403,12 @@ void Application::Run() {
             state.ehtViewRequest = false;
             float inc = 17.0f * 3.14159265f / 180.0f, R = 28.0f;
             float p[3] = {0.0f, R * std::cos(inc), R * std::sin(inc)}, t[3] = {0, 0, 0};
+            PlaceCamera(p, t); releaseFrames = 3;
+        }
+        if (state.binViewRequest) {
+            state.binViewRequest = false;
+            float a = state.bh2Dist;
+            float p[3] = {-0.75f * a, 0.23f * a, 4.2f * a}, t[3] = {0, 0, 0};
             PlaceCamera(p, t); releaseFrames = 3;
         }
         if (state.ehtMode) {

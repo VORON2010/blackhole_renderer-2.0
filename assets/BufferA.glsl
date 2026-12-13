@@ -158,7 +158,7 @@ vec2 RotateXZ(vec2 p, float ang) {
 
 // Длина цикла смены слоёв (в единицах времени диска). Чем больше, тем дольше живёт
 // один и тот же рисунок, но тем сильнее его успевает закрутить сдвиг по радиусу.
-#define DISK_ROT_CYCLE   14.0
+#define DISK_ROT_CYCLE   18.0
 // Медленный снос вещества к центру (настоящая аккреция идёт в сотни раз медленнее вращения).
 #define DISK_INFLOW      0.035
 
@@ -937,6 +937,7 @@ vec3 GetHazeForce(vec3 pos_Rg, float time, float PhysicalSpinA, float PhysicalQ,
 // Множитель времени диска. У второй дыры её диск считается в её собственных единицах
 // (координаты делятся на отношение масс), там и время идёт быстрее во столько же раз.
 float gDiskTimeMul = 1.0;
+vec3 gDiskTint = vec3(1.0);
 
 vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 lastiP_cov, float iE_obs,
                float InterRadius, float OuterRadius, float Thin, float Hopper, float Brightmut, float Darkmut, float Reddening, float Saturation, float DiskTemperatureArgument,
@@ -1055,7 +1056,7 @@ vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 l
                          // Узор плазмы вращается с кеплеровой скоростью своего радиуса (внутри быстрее).
                          // Два слоя со сдвигом фазы на полцикла: пока один закручивается, второй
                          // проявляется заново, поэтому спираль не наматывается в полосы.
-                         SampleColor = vec4(DiskRotatingNoise(SamplePos.xz, PosR, PosY, SpiralTheta, AngularVelocity, EmissionTime, OuterRadius, NoiseLevel, Levelmut, Conmut));
+                         SampleColor = vec4(DiskRotatingNoise(SamplePos.xz, PosR, PosY, SpiralTheta, AngularVelocity * pow(max(PosR / InterRadius, 1.0), 0.3), EmissionTime, OuterRadius, NoiseLevel, Levelmut, Conmut));
                          if(PosR > max(0.15379 * OuterRadius, 0.15379 * 64.0)) {
                              float TimeShiftedRadiusTerm = PosR * (4.65114e-6) - 0.1 / 3.0 * EmissionTime;
                              float Spir = (GenerateAccretionDiskNoise(vec3(0.1 * (TimeShiftedRadiusTerm - 0.08 * OuterRadius * PosLogarithmicTheta), 0.1 * PosY, 0.02 * pow(OuterRadius, 0.7) * PosLogarithmicTheta), NoiseLevel + 2.0 - Levelmut, NoiseLevel + 3.0 - Levelmut, 80.0 - Conmut)); 
@@ -1076,7 +1077,7 @@ vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 l
                          if (DustIntensity > 0.0) SampleColor += 0.02 * vec4(vec3(DustIntensity * GenerateAccretionDiskNoise(vec3(1.5 * fract((1.5 * Vec2ToTheta(SamplePos.zx, vec2(cos(0.666666 * InnerCloudTimePhase), sin(0.666666 * InnerCloudTimePhase))) + InnerCloudTimePhase) / 2.0 / kPi) * 2.0 * kPi, PosR, PosY), 0.0, 6.0, 80.0)), 0.2 * DustIntensity * GenerateAccretionDiskNoise(vec3(1.5 * fract((1.5 * Vec2ToTheta(SamplePos.zx, vec2(cos(0.666666 * InnerCloudTimePhase), sin(0.666666 * InnerCloudTimePhase))) + InnerCloudTimePhase) / 2.0 / kPi) * 2.0 * kPi, PosR, PosY), 0.0, 6.0, 80.0)) * sqrt(max(0.0, 1.0001 - local_Dir.y * local_Dir.y));
                      }
 
-                     SampleColor.xyz *= BrightWithoutRedshift * KelvinToRgb(VisionTemperature) * min(pow(FreqRatio, RedShiftIntensityExponent), ShiftMax) * min(1.0, 1.3 * (OuterRadius - PosR) / (OuterRadius - InterRadius)); SampleColor.xyz *= g_iDiskColor; SampleColor.a *= 0.125;
+                     SampleColor.xyz *= BrightWithoutRedshift * KelvinToRgb(VisionTemperature) * min(pow(FreqRatio, RedShiftIntensityExponent), ShiftMax) * min(1.0, 1.3 * (OuterRadius - PosR) / (OuterRadius - InterRadius)); SampleColor.xyz *= g_iDiskColor * gDiskTint; SampleColor.a *= 0.125;
                      float DilutionOuterRadius = mix(min(OuterRadius, 25.0), OuterRadius, smoothstep(6.0, max(0.05*OuterRadius,12.0), PosR));
                      SampleColor *= max(mix(vec4(5.0 / (max(Thin, 0.2) + (Hopper * 0.5) * DilutionOuterRadius)), vec4(vec3(0.3 + 0.7 * 5.0 / (Thin + (Hopper * 0.5) * DilutionOuterRadius)), 1.0), 0.0), mix(vec4(100.0 / DilutionOuterRadius), vec4(vec3(0.3 + 0.7 * 100.0 / DilutionOuterRadius), 1.0), exp(-pow(20.0 * PosR / DilutionOuterRadius, 2.0))));
 
@@ -1143,6 +1144,141 @@ vec4 PlaneGrid(vec4 Base, vec4 X, vec4 LastX, float Rh) {
     return Base;
 }
 
+// Джет. Воронка расширяется как sqrt(z) (так выглядит основание джета M87 в радио),
+// край ярче середины (оболочка светит сильнее хребта), поле у основания вращается
+// вместе с диском, поэтому нити закручены в спираль, а сгустки (внутренние ударные
+// волны) вылетают из основания и уходят наружу со скоростью ~0.8c.
+float JetHalfWidth(float z, float Rin) {
+    return iJetWidth * 0.8 * Rin * sqrt(1.0 + z / (1.0 * Rin));
+}
+
+float JetDensity(vec3 p, float t, float Rin, float L, float OmF) {
+    float z = abs(p.y);
+    if (z > L) return 0.0;
+    float side = p.y >= 0.0 ? 1.0 : -1.0;
+    float tr = t - z / 0.8;                       // когда вещество на этой высоте вылетело
+    // ось медленно прецессирует, отсюда лёгкий изгиб, который растёт с высотой
+    float pa = 0.013 * tr + side * 2.1;
+    vec2 q = p.xz - z * 0.035 * vec2(cos(pa), sin(pa));
+    float w = JetHalfWidth(z, Rin);
+    float s = length(q) / w;
+    if (s > 1.35) return 0.0;
+
+    float u = atan(q.y, q.x) + side * OmF * tr;  // угол вдоль закрученной силовой линии
+    float rr = 1.3 * (0.55 + s);
+    vec3 c = vec3(rr * cos(u), rr * sin(u), 0.11 * tr + side * 13.7);
+    float f = 0.62 * PerlinNoise(c) + 0.38 * PerlinNoise(2.7 * c + vec3(3.1, 7.7, 1.3));
+    float fil = smoothstep(0.36, 0.6, f);
+
+    float sh0 = (s - 0.72) / 0.24; float sheath = exp(-sh0 * sh0);
+    float spine = exp(-s * s / 0.06);
+    float edge = 1.0 - smoothstep(1.0, 1.35, s);
+    float dens = (sheath * (0.35 + 1.4 * fil) + 0.6 * spine * (0.55 + 0.8 * fil)) * edge;
+
+    // сгустки: каждый вылетает из основания и уходит вверх вместе с газом
+    float kp = 0.42 * tr + 2.5 * PerlinNoise1D(0.05 * tr + side * 7.3);
+    float knot = pow(0.5 + 0.5 * cos(kp), 6.0);
+    dens *= 0.6 + 2.2 * knot * (0.5 + 0.5 * fil);
+
+    float base = smoothstep(0.4 * Rin, 3.0 * Rin, z);
+    float fade = exp(-1.1 * z / L) * (1.0 - smoothstep(0.7 * L, L, z));
+    return dens * base * fade / w;
+}
+
+// Общий диск вокруг пары. Тонкий, поэтому считается в точке, где луч пересекает
+// плоскость орбиты. Двойная выедает в нём полость радиусом ~2a, край полости
+// вытянут и на нём крутится сгусток; из края к каждой дыре тянутся потоки газа,
+// которые подпитывают их собственные диски (как в расчётах Д'Орацио, Фаррис и др.).
+float CbWrap(float x) { return x - 6.2831853 * floor(x / 6.2831853 + 0.5); }
+
+float CbStream(vec2 c, float R, float psi, vec2 hole, float Rc, float a, float diskR) {
+    float Ri = length(hole);
+    float s = (Rc - R) / max(Rc - Ri, 1e-3);
+    if (s < -0.15 || s > 1.05) return 0.0;
+    float sc = clamp(s, 0.0, 1.0);
+    float psiH = atan(-hole.y, hole.x);
+    // поток отстаёт от дыры: газ с края полости медленнее, дыра тащит его за собой
+    float psiS = psiH - 1.55 * pow(1.0 - sc, 1.25) - 0.12;
+    float d = R * abs(CbWrap(psi - psiS));
+    float w = mix(0.2 * a, 0.045 * a, sc);
+    float st = exp(-d * d / (w * w));
+    // вблизи дыры поток уходит в её диск
+    float dh = length(c - hole);
+    st *= smoothstep(0.7 * diskR, 1.6 * diskR, dh);
+    st *= smoothstep(-0.15, 0.1, s);
+    float n = PerlinNoise(vec3(4.0 * sc - 0.9 * g_bh2Phase, d / w, psiH * 3.0));
+    return st * mix(0.45, 1.5, sc) * (0.55 + 0.9 * n);
+}
+
+vec4 CircumbinaryColor(vec4 Base, vec4 X, vec4 LastX, vec4 P_cov, float E_obs) {
+    if (Base.a > 0.99) return Base;
+    float t = LastX.y / (LastX.y - X.y);
+    vec3 hp = mix(LastX.xyz, X.xyz, t);
+    vec2 c = hp.xz + g_bh1Pos.xz;             // относительно центра масс
+    float a = g_binSep;
+    float R = length(c);
+    if (R > 7.5 * a) return Base;
+    float psi = atan(-c.y, c.x);              // азимут по ходу орбиты
+    float ph = g_bh2Phase;
+
+    // эксцентричная полость: край дальше там, где сгусток
+    float psiLump = ph * 0.3125 + 1.0;
+    float Rc = 2.05 * a * (1.0 + 0.13 * cos(psi - psiLump));
+    float la = CbWrap(psi - psiLump) / 0.55, lr = (R - Rc * 1.08) / (0.35 * a);
+    float lump = exp(-la * la - lr * lr);
+
+    // узор диска: два слоя со сменой, как у основного диска, чтобы не наматывался
+    const float cycLen = 12.566371;           // два оборота пары
+    float cyc = ph / cycLen;
+    float om = pow(R / a, -1.5);
+    float w0 = 1.0 - smoothstep(0.32, 0.5, abs(fract(cyc) - 0.5));
+    float n = 0.0, ws = 0.0;
+    for (int k = 0; k < 2; k++) {
+        float sh = cyc + 0.5 * float(k);
+        float wk = (k == 0) ? w0 : 1.0 - w0;
+        if (wk < 0.001) continue;
+        float tk = (fract(sh) - 0.5) * cycLen;
+        float seed = mod(floor(sh), 32.0) * 5.3 + float(k) * 11.0;
+        float pr = psi - om * tk;
+        vec3 q = vec3(2.3 * cos(pr), 2.3 * sin(pr), 3.6 * R / a + seed);
+        float v = 0.55 * PerlinNoise(q) + 0.3 * PerlinNoise(2.3 * q + 1.7) + 0.15 * PerlinNoise(5.1 * q + 4.2);
+        n += wk * v; ws += wk;
+    }
+    n /= max(ws, 1e-4);
+
+    float inner = smoothstep(Rc * 0.86, Rc * 1.06, R);
+    float outer = 1.0 - smoothstep(4.2 * a, 7.5 * a, R);
+    float rr0 = (R - Rc * 1.05) / (0.3 * a); float rim = exp(-rr0 * rr0);
+    float tex = smoothstep(0.3, 0.62, n);
+    float disk = inner * outer * (0.22 + 1.4 * tex) * pow(Rc / max(R, Rc), 1.1);
+    disk *= 1.0 + rim * (1.0 + 2.0 * tex) + 2.0 * lump;
+
+    vec2 p1 = g_bh1Pos.xz, p2 = g_bh1Pos.xz + g_bh2Pos.xz;
+    float strm = CbStream(c, R, psi, p1, Rc, a, iOuterRadiusRs) + CbStream(c, R, psi, p2, Rc, a, g_bh2DiskOuter);
+
+    float dens = disk + strm;
+    if (dens < 1e-3) return Base;
+
+    // кеплерово движение вокруг центра масс (поток падает внутрь, у него есть радиальная скорость)
+    float M = CONST_M + g_bh2Mass;
+    float vk = sqrt(M / max(R, 1.0));
+    vec2 tang = vec2(-sin(psi), -cos(psi));
+    vec2 radial = c / max(R, 1e-3);
+    float fs = strm / dens;
+    vec2 v = vk * mix(tang, 0.75 * tang - 0.6 * radial, fs);
+    float gam = inversesqrt(max(1.0 - 3.0 * vk * vk, 0.05));
+    float E_emit = gam * (E_obs - dot(v, P_cov.xz));
+    float g = 1.0 / max(E_emit, 1e-3);
+
+    float Tk = mix(3300.0, 5200.0, rim + 0.6 * lump) * pow(Rc / max(R, Rc), 0.6);
+    Tk = mix(Tk, 7000.0, clamp(strm, 0.0, 1.0) * 0.6);
+    vec3 col = KelvinToRgb(Tk * g) * min(pow(g, 3.0), 5.0) * dens * 1.1 * g_cbBright * g_iDiskColor;
+    float al = clamp(1.3 * dens, 0.0, 0.95);
+    Base.rgb += col * (1.0 - Base.a);
+    Base.a += al * (1.0 - Base.a);
+    return Base;
+}
+
 vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 lastiP_cov, float iE_obs, float InterRadius, float OuterRadius, float JetRedShiftIntensityExponent, float JetBrightmut, float JetReddening, float JetSaturation, float AccretionRate, float JetShiftMax, float PhysicalSpinA, float PhysicalQ, bool isoutgoing, inout float RayMarchPhase) 
 {
     vec4 CurrentResult = BaseColor;
@@ -1170,6 +1306,11 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
         else StepSize *= min(1.0 + 0.25 * max(DistanceToBlackHole - 12.0, 0.0), DistanceToBlackHole);
         // шаг выборки в объёме: x1.8 почти не меняет картинку (фаза шага случайная и
         // кадры накапливаются), а стоит вдвое дешевле; ползунок качества его уменьшает
+        {
+            float zc = abs(CurrentPos.y), wc = JetHalfWidth(zc, InterRadius);
+            if (zc < 3.0 * OuterRadius * iJetLength + 2.0 && length(CurrentPos.xz) < 1.6 * wc + 0.05 * zc + 1.0)
+                StepSize = min(StepSize, max(0.18 * wc, 0.2));
+        }
         StepSize = max(0.01, StepSize * VOLUME_STEP_SCALE); 
 
         float DistToNextSample = RayMarchPhase * StepSize;
@@ -1189,17 +1330,10 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
             float PosR = KerrSchildRadius(SamplePos, PhysicalSpinA, 1.0); float PosY = SamplePos.y; float RhoSq = dot(SamplePos.xz, SamplePos.xz); float Rho = sqrt(RhoSq);
             vec4 AccumColor = vec4(0.0); bool InJet = false;
 
-            if (RhoSq < 2.0 * InterRadius * InterRadius + pow(0.03 * iJetWidth, 2.0) * PosY * PosY && PosR < sqrt(2.0) * OuterRadius * iJetLength) {
-                InJet = true; float ShapeVal = 1.0 / sqrt(max(1e-9, InterRadius * InterRadius + pow(0.02 * iJetWidth, 2.0) * PosY * PosY));
-                AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 5.0 * ShapeVal * abs(1.0 - pow(Rho * ShapeVal, 2.0))) * ShapeVal * mix(0.7 + 0.3 * PerlinNoise1D(0.3 * (EmissionTime - 1.0 / 0.8 * abs(abs(PosY) + 100.0 * (RhoSq / max(0.1, PosR)))) / max(1e-6, (OuterRadius / 100.0)) / (1.0 / 0.8)), 1.0, exp(-0.01 * 0.01 * PosY * PosY)) * max(0.0, 1.0 - 1.0 * exp(-0.0001 * PosY / max(1e-6, InterRadius) * PosY / max(1e-6, InterRadius))) * exp(-4.0 / (2.0) * PosR / max(1e-6, OuterRadius * iJetLength) * PosR / max(1e-6, OuterRadius * iJetLength)) * 0.5 * StepSize; 
-            }
-
-            float Wid = abs(PosY);
-            if (Rho < (1.3 * InterRadius + 0.25 * Wid) * iJetWidth && Rho > (0.7 * InterRadius + 0.15 * Wid) * iJetWidth && PosR < 30.0 * InterRadius * iJetLength) {
-                InJet = true; float ShapeVal = 1.0 / max(1e-9, (InterRadius + 0.2 * Wid * iJetWidth));
-                vec2 TwistedPos = SamplePos.xz + 0.2 * iJetWidth * (1.1 - exp(-0.1 * 0.1 * PosY * PosY)) * (PerlinNoise1D(0.35 * (EmissionTime - 1.0 / 0.8 * abs(PosY)) / (1.0 / 0.8)) - 0.5) * vec2(cos(0.666666 * 2.0 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ) * (EmissionTime - 1.0 / 0.8 * abs(PosY))), -sin(0.666666 * 2.0 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ) * (EmissionTime - 1.0 / 0.8 * abs(PosY))));
-                AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 2.0 * abs(1.0 - pow(length(TwistedPos) * ShapeVal, 2.0))) * ShapeVal * (1.0 - exp(-PosY / max(1e-6, InterRadius) * PosY / max(1e-6, InterRadius))) * exp(-0.005 * PosY / max(1e-6, InterRadius * iJetLength) * PosY / max(1e-6, InterRadius * iJetLength)) * 0.5 * StepSize; 
-            }
+            float JetL = 3.0 * OuterRadius * iJetLength;
+            float OmF = 0.5 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ);
+            float dJ = JetDensity(SamplePos, EmissionTime, InterRadius, JetL, OmF);
+            if (dJ > 1e-5) { InJet = true; AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * dJ * 3.0 * StepSize; }
 
             if (InJet) {
                 KerrGeometry geo_sample; ComputeGeometryScalars(SamplePos, PhysicalSpinA, PhysicalQ, 1.0, 1.0, false, geo_sample);
@@ -1695,14 +1829,18 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
                float a2 = g_bh2Spin / k;
                float outer2 = g_bh2DiskOuter / k;
                gDiskTimeMul = 1.0 / k;
+               gDiskTint = g_bh2Tint;
                if (IsAccretionDiskVisible(iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut))
                    Result = DiskColor(Result, X2, L2, P_cov, LastP_cov, E_conserved, iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, a2, 0.0, false, 0.0, RayMarchPhase2, WP_CamX, WP_CamY, StokesQU);
                if (IsJetVisible(iAccretionRate, iJetBrightmut))
                    Result = JetColor(Result, X2, L2, P_cov, LastP_cov, E_conserved, iInterRadiusRs, outer2, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(a2, -0.049, 0.049), 0.0, false, RayMarchPhase2);
                gDiskTimeMul = 1.0;
+               gDiskTint = vec3(1.0);
            }
         }
 
+        if (BH2_ON && g_cbDisk == 1 && CurrentUniverseSign > 0.0 && LastX.y * X.y < 0.0 && Result.a < 0.99)
+            Result = CircumbinaryColor(Result, X, LastX, P_cov, E_conserved);
         if (g_grid == 2 && LastX.y * X.y < 0.0 && Result.a < 0.99) Result = PlaneGrid(Result, X, LastX, EventHorizonR);
         if(iGrid==1) Result = GridColor(Result, X, LastX, P_cov, E_conserved, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);
         else if(iGrid==2) Result = GridColorSimple(Result, X, LastX, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);
