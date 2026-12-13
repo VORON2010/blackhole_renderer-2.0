@@ -69,7 +69,7 @@ struct SimulationState {
     bool  inspiral = false;    // сближение из-за гравитационных волн
     float gwBoost = 30.0f;     // ускорение сближения (иначе слияние ждать годы)
     float bh2DistStart = 26.0f;
-    bool  cbDisk = true;       // общий диск вокруг пары с полостью и потоками к дырам
+    bool  cbDisk = false;      // общий диск вокруг пары с полостью и потоками к дырам
     float cbBright = 1.0f;
     float bh2Tint[3] = {1.35f, 0.82f, 0.52f}; // оттенок диска второй (меньше дыра - другой цвет)
     struct Merge { bool happened = false; float mass = 0, spin = 0, radiated = 0, timer = 0;
