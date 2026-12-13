@@ -1144,47 +1144,6 @@ vec4 PlaneGrid(vec4 Base, vec4 X, vec4 LastX, float Rh) {
     return Base;
 }
 
-// Джет. Воронка расширяется как sqrt(z) (так выглядит основание джета M87 в радио),
-// край ярче середины (оболочка светит сильнее хребта), поле у основания вращается
-// вместе с диском, поэтому нити закручены в спираль, а сгустки (внутренние ударные
-// волны) вылетают из основания и уходят наружу со скоростью ~0.8c.
-float JetHalfWidth(float z, float Rin) {
-    return iJetWidth * 0.8 * Rin * sqrt(1.0 + z / (1.0 * Rin));
-}
-
-float JetDensity(vec3 p, float t, float Rin, float L, float OmF) {
-    float z = abs(p.y);
-    if (z > L) return 0.0;
-    float side = p.y >= 0.0 ? 1.0 : -1.0;
-    float tr = t - z / 0.8;                       // когда вещество на этой высоте вылетело
-    // ось медленно прецессирует, отсюда лёгкий изгиб, который растёт с высотой
-    float pa = 0.013 * tr + side * 2.1;
-    vec2 q = p.xz - z * 0.035 * vec2(cos(pa), sin(pa));
-    float w = JetHalfWidth(z, Rin);
-    float s = length(q) / w;
-    if (s > 1.35) return 0.0;
-
-    float u = atan(q.y, q.x) + side * OmF * tr;  // угол вдоль закрученной силовой линии
-    float rr = 1.3 * (0.55 + s);
-    vec3 c = vec3(rr * cos(u), rr * sin(u), 0.11 * tr + side * 13.7);
-    float f = 0.62 * PerlinNoise(c) + 0.38 * PerlinNoise(2.7 * c + vec3(3.1, 7.7, 1.3));
-    float fil = smoothstep(0.36, 0.6, f);
-
-    float sh0 = (s - 0.72) / 0.24; float sheath = exp(-sh0 * sh0);
-    float spine = exp(-s * s / 0.06);
-    float edge = 1.0 - smoothstep(1.0, 1.35, s);
-    float dens = (sheath * (0.35 + 1.4 * fil) + 0.6 * spine * (0.55 + 0.8 * fil)) * edge;
-
-    // сгустки: каждый вылетает из основания и уходит вверх вместе с газом
-    float kp = 0.42 * tr + 2.5 * PerlinNoise1D(0.05 * tr + side * 7.3);
-    float knot = pow(0.5 + 0.5 * cos(kp), 6.0);
-    dens *= 0.6 + 2.2 * knot * (0.5 + 0.5 * fil);
-
-    float base = smoothstep(0.4 * Rin, 3.0 * Rin, z);
-    float fade = exp(-1.1 * z / L) * (1.0 - smoothstep(0.7 * L, L, z));
-    return dens * base * fade / w;
-}
-
 // Общий диск вокруг пары. Тонкий, поэтому считается в точке, где луч пересекает
 // плоскость орбиты. Двойная выедает в нём полость радиусом ~2a, край полости
 // вытянут и на нём крутится сгусток; из края к каждой дыре тянутся потоки газа,
@@ -1306,11 +1265,6 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
         else StepSize *= min(1.0 + 0.25 * max(DistanceToBlackHole - 12.0, 0.0), DistanceToBlackHole);
         // шаг выборки в объёме: x1.8 почти не меняет картинку (фаза шага случайная и
         // кадры накапливаются), а стоит вдвое дешевле; ползунок качества его уменьшает
-        {
-            float zc = abs(CurrentPos.y), wc = JetHalfWidth(zc, InterRadius);
-            if (zc < 3.0 * OuterRadius * iJetLength + 2.0 && length(CurrentPos.xz) < 1.6 * wc + 0.05 * zc + 1.0)
-                StepSize = min(StepSize, max(0.18 * wc, 0.2));
-        }
         StepSize = max(0.01, StepSize * VOLUME_STEP_SCALE); 
 
         float DistToNextSample = RayMarchPhase * StepSize;
@@ -1330,10 +1284,17 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
             float PosR = KerrSchildRadius(SamplePos, PhysicalSpinA, 1.0); float PosY = SamplePos.y; float RhoSq = dot(SamplePos.xz, SamplePos.xz); float Rho = sqrt(RhoSq);
             vec4 AccumColor = vec4(0.0); bool InJet = false;
 
-            float JetL = 3.0 * OuterRadius * iJetLength;
-            float OmF = 0.5 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ);
-            float dJ = JetDensity(SamplePos, EmissionTime, InterRadius, JetL, OmF);
-            if (dJ > 1e-5) { InJet = true; AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * dJ * 3.0 * StepSize; }
+            if (RhoSq < 2.0 * InterRadius * InterRadius + pow(0.03 * iJetWidth, 2.0) * PosY * PosY && PosR < sqrt(2.0) * OuterRadius * iJetLength) {
+                InJet = true; float ShapeVal = 1.0 / sqrt(max(1e-9, InterRadius * InterRadius + pow(0.02 * iJetWidth, 2.0) * PosY * PosY));
+                AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 5.0 * ShapeVal * abs(1.0 - pow(Rho * ShapeVal, 2.0))) * ShapeVal * mix(0.7 + 0.3 * PerlinNoise1D(0.3 * (EmissionTime - 1.0 / 0.8 * abs(abs(PosY) + 100.0 * (RhoSq / max(0.1, PosR)))) / max(1e-6, (OuterRadius / 100.0)) / (1.0 / 0.8)), 1.0, exp(-0.01 * 0.01 * PosY * PosY)) * max(0.0, 1.0 - 1.0 * exp(-0.0001 * PosY / max(1e-6, InterRadius) * PosY / max(1e-6, InterRadius))) * exp(-4.0 / (2.0) * PosR / max(1e-6, OuterRadius * iJetLength) * PosR / max(1e-6, OuterRadius * iJetLength)) * 0.5 * StepSize; 
+            }
+
+            float Wid = abs(PosY);
+            if (Rho < (1.3 * InterRadius + 0.25 * Wid) * iJetWidth && Rho > (0.7 * InterRadius + 0.15 * Wid) * iJetWidth && PosR < 30.0 * InterRadius * iJetLength) {
+                InJet = true; float ShapeVal = 1.0 / max(1e-9, (InterRadius + 0.2 * Wid * iJetWidth));
+                vec2 TwistedPos = SamplePos.xz + 0.2 * iJetWidth * (1.1 - exp(-0.1 * 0.1 * PosY * PosY)) * (PerlinNoise1D(0.35 * (EmissionTime - 1.0 / 0.8 * abs(PosY)) / (1.0 / 0.8)) - 0.5) * vec2(cos(0.666666 * 2.0 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ) * (EmissionTime - 1.0 / 0.8 * abs(PosY))), -sin(0.666666 * 2.0 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ) * (EmissionTime - 1.0 / 0.8 * abs(PosY))));
+                AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 2.0 * abs(1.0 - pow(length(TwistedPos) * ShapeVal, 2.0))) * ShapeVal * (1.0 - exp(-PosY / max(1e-6, InterRadius) * PosY / max(1e-6, InterRadius))) * exp(-0.005 * PosY / max(1e-6, InterRadius * iJetLength) * PosY / max(1e-6, InterRadius * iJetLength)) * 0.5 * StepSize; 
+            }
 
             if (InJet) {
                 KerrGeometry geo_sample; ComputeGeometryScalars(SamplePos, PhysicalSpinA, PhysicalQ, 1.0, 1.0, false, geo_sample);
