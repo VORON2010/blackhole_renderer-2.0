@@ -134,6 +134,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "bh2jets") { state.bh2Jets = v > 0.5f; return true; }
     if (k == "inspiral") { state.inspiral = v > 0.5f; return true; }
     if (k == "enter") { enterAtFrame = (int)v; return true; }
+    if (k == "holdw") { holdKeyFrom = (int)v; return true; }
     if (k == "snapint") { state.snapInterval = v; return true; }
     if (k == "reset") { state.resetRequest = v > 0.5f; return true; }
     if (k == "grid") { state.gridMode = (int)v; return true; }
@@ -314,7 +315,7 @@ void Application::UpdateTesseract(float dt) {
         state.uniSignRequest = state.exitOtherUniverse ? -1.0f : 1.0f;
         tessTeleported = false; releaseFrames = 2;
     }
-    if (releaseFrames > 0 && --releaseFrames == 0 && !state.playCinematic && shotPath.empty()) state.forceCamPos = false;
+    if (releaseFrames > 0 && --releaseFrames == 0 && !state.playCinematic && (shotPath.empty() || holdKeyFrom > 0)) state.forceCamPos = false;
 
     if (state.tessBlend > 0.0f) state.tessTime += dt;
     tess::ComputeFrame(state);
@@ -461,6 +462,7 @@ void Application::Run() {
         for (int i=0; i<350; i++) {
             if (glfwGetKey(window, i) == GLFW_PRESS) keys[i] = 255;
         }
+        if (holdKeyFrom > 0 && frame >= holdKeyFrom) keys[GLFW_KEY_W] = 255;
         
         ui.NewFrame();
         

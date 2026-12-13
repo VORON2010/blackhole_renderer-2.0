@@ -71,6 +71,15 @@ void Renderer::loadShaders() {
     std::string imageCode = readFile("assets/Image.glsl");
     if (imageCode.empty()) imageCode = readFile("../assets/Image.glsl");
 
+    // общая форма пространства за сингулярностью - в оба шейдера
+    {
+        std::string interiorMap = readFile("assets/InteriorMap.glsl");
+        if (interiorMap.empty()) interiorMap = readFile("../assets/InteriorMap.glsl");
+        for (std::string* code : {&bufferACode, &bufferBCode}) {
+            size_t at = code->find("//@interior_map");
+            if (at != std::string::npos) code->replace(at, 15, interiorMap);
+        }
+    }
     removeDefines(bufferACode);
     removeDefines(bufferBCode);
     removeDefines(bufferCCode);
@@ -230,19 +239,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_dopplerColor"), state.dopplerColor ? state.dopplerStrength : 0.0f);
     glUniform1i(glGetUniformLocation(prog, "g_interior"), state.interiorMode);
     glUniform1i(glGetUniformLocation(prog, "g_fracDims"), state.fracDims);
-    {
-        // насколько сдвинулась камера с прошлого кадра: пока летим, старые кадры не копим
-        static float lastPos[3] = {0, 0, 0}, lastFwd[3] = {0, 0, -1}, moving = 1.0f;
-        float dp = 0, df = 0;
-        for (int i = 0; i < 3; i++) {
-            dp += (state.camPos[i] - lastPos[i]) * (state.camPos[i] - lastPos[i]);
-            df += (state.camFwd[i] - lastFwd[i]) * (state.camFwd[i] - lastFwd[i]);
-            lastPos[i] = state.camPos[i]; lastFwd[i] = state.camFwd[i];
-        }
-        float m = (dp > 1e-8f || df > 1e-8f) ? 1.0f : 0.0f;
-        moving = m > moving ? m : moving * 0.85f;   // после остановки - плавно к накоплению
-        glUniform1f(glGetUniformLocation(prog, "g_camMoving"), moving);
-    }
+    glUniform1f(glGetUniformLocation(prog, "g_camMoving"), state.camMoving);
 
     glUniform1f(glGetUniformLocation(prog, "g_moveSpeed"), state.moveSpeed);
     glUniform1f(glGetUniformLocation(prog, "g_chromAb"), state.chromAb);
@@ -305,6 +302,18 @@ void Renderer::bindTexture(GLuint prog, int channel, GLuint tex, int w, int h) {
 }
 
 void Renderer::RenderFrame(SimulationState& state, float time, float dt, int frame, uint8_t* keyboardKeys) {
+    {
+        // насколько сдвинулась камера с прошлого кадра: пока летим, старые кадры не копим
+        static float lastPos[3] = {0, 0, 0}, lastFwd[3] = {0, 0, -1};
+        float dp = 0, df = 0;
+        for (int i = 0; i < 3; i++) {
+            dp += (state.camPos[i] - lastPos[i]) * (state.camPos[i] - lastPos[i]);
+            df += (state.camFwd[i] - lastFwd[i]) * (state.camFwd[i] - lastFwd[i]);
+            lastPos[i] = state.camPos[i]; lastFwd[i] = state.camFwd[i];
+        }
+        float m = (dp > 1e-8f || df > 1e-8f) ? 1.0f : 0.0f;
+        state.camMoving = m > state.camMoving ? m : state.camMoving * 0.85f;   // после остановки - плавно к накоплению
+    }
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glActiveTexture(GL_TEXTURE0 + 3);
     glBindTexture(GL_TEXTURE_2D, keyboardTex);

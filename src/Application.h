@@ -55,4 +55,5 @@ private:
     bool panelArg = false;
     float snapTimer = 0.0f;
     int enterAtFrame = 0;
+    int holdKeyFrom = 0;   // тест: с этого кадра держим W (проверка стен за сингулярностью)
 };

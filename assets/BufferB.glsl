@@ -24,6 +24,11 @@ const int KEY_R = 82;
 const int KEY_F = 70;
 
 
+//@interior_map
+
+// расстояние до твёрдой стены; светящиеся нити тессеракта - это свет, сквозь них летим
+float CamWall(vec3 p) { vec4 m = IntMap(p); return m.r < 0.0 ? 1.0 : m.w; }
+
 // const float g_moveSpeed = 2.5; 
 const float MOUSE_SENSITIVITY = 0.003;
 const float ROLL_SPEED = 2.0;
@@ -219,6 +224,27 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
     // в тессеракте торможения у центра нет, решётка мелкая - летим помедленнее
     if (g_tessBlend > 0.99) nearSlow = 0.12;
     pos += moveDir * g_moveSpeed * iTimeDelta * nearSlow;
+
+    // За сингулярностью стены твёрдые: держимся на расстоянии CAM_R и скользим вдоль них.
+    if (g_tessBlend > 0.99 && g_interior <= 1 && g_forceCamPos == 0) {
+        const float CAM_R = 0.05;
+        vec3 delta = pos - oldPos;
+        for (int i = 0; i < 6; i++) {
+            float d = CamWall(oldPos + delta);
+            if (d >= CAM_R) break;
+            vec3 q = oldPos + delta;
+            vec2 e = vec2(2e-3, -2e-3);
+            vec3 n = e.xyy * CamWall(q + e.xyy) + e.yyx * CamWall(q + e.yyx) +
+                     e.yxy * CamWall(q + e.yxy) + e.xxx * CamWall(q + e.xxx);
+            if (dot(n, n) < 1e-14) break;
+            n = normalize(n);
+            // убираем часть шага, идущую в стену, и отодвигаемся на CAM_R
+            delta -= n * min(dot(delta, n), 0.0);
+            delta += n * (CAM_R - d) * 0.5;
+        }
+        pos = oldPos + delta;
+        if (CamWall(pos) < 0.3 * CAM_R && CamWall(oldPos) >= 0.3 * CAM_R) pos = oldPos;   // упёрлись в угол
+    }
     
     
     if (g_forceCamAngles > 0.5) {
