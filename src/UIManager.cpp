@@ -142,7 +142,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::SameLine();
             if (ImGui::Button(u8"Лёгкая спутница")) preset(0.25f, 0.95f, 0.3f, 24.0f, false, 30.0f);
             ImGui::SameLine();
-            if (ImGui::Button(u8"Слияние")) preset(0.8f, 0.6f, 0.5f, 22.0f, true, 40.0f);
+            if (ImGui::Button(u8"Тесная пара")) preset(0.8f, 0.6f, 0.5f, 16.0f, false, 30.0f);
             ImGui::SameLine();
             if (ImGui::Button(u8"Широкая пара")) preset(0.5f, 0.9f, 0.9f, 60.0f, false, 30.0f);
 
@@ -150,14 +150,14 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             if (state.binary) {
                 ImGui::SliderFloat(u8"Масса второй (доля)", &state.bh2Mass, 0.05f, 1.0f);
                 ImGui::SliderFloat(u8"Спин второй", &state.bh2Spin, 0.0f, 0.99f);
-                ImGui::SliderFloat(u8"Расстояние, Rs", &state.bh2Dist, 6.0f, 80.0f);
+                ImGui::SliderFloat(u8"Расстояние, Rs", &state.bh2Dist, binary::MinDist(state), 80.0f);
                 ImGui::SliderFloat(u8"Скорость орбиты", &state.orbitSpeed, 0.0f, 6.0f);
                 ImGui::Checkbox(u8"Диск и джеты у второй", &state.bh2Disk);
                 if (state.bh2Disk) ImGui::ColorEdit3(u8"Цвет диска второй", state.bh2Tint, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
                 if (ImGui::Button(u8"Вид на пару сбоку")) state.binViewRequest = true;
                 ImGui::Checkbox(u8"Общий диск вокруг пары", &state.cbDisk);
                 if (state.cbDisk) ImGui::SliderFloat(u8"Яркость общего диска", &state.cbBright, 0.0f, 4.0f);
-                ImGui::Checkbox(u8"Сближение (гравитационные волны)", &state.inspiral);
+                ImGui::Checkbox(u8"Сближение (гравитационные волны, до упора без слияния)", &state.inspiral);
                 if (state.inspiral)
                     ImGui::SliderFloat(u8"Ускорение сближения", &state.gwBoost, 1.0f, 100000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
 
@@ -165,7 +165,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                 float ts = binary::TimeScale(state);
                 ImGui::TextDisabled(u8"период орбиты: %.1f с   гравволны: %.4f /M", 6.2831853f / (bd.omega * ts), bd.fGw);
                 ImGui::TextDisabled(u8"диски обрезаны полостью Роша: %.1f и %.1f Rs", bd.disk1Outer, bd.disk2Outer);
-                if (state.inspiral) ImGui::TextDisabled(u8"до слияния: %.0f с", bd.tMergeSec);
+                if (state.inspiral) ImGui::TextDisabled(u8"сближаются, остановятся на %.1f Rs", binary::MinDist(state));
             }
             if (state.binary || state.gwAmp > 0.0f) {
                 ImGui::Separator();
