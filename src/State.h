@@ -84,6 +84,9 @@ struct SimulationState {
     bool  gwShow = true;
     float gwVisBoost = 40.0f;    // во сколько раз усилить смещение звёзд (настоящее ~1e-21)
     bool  gwSound = true;
+    bool  droneSound = true;     // гул: тон по физике (как идёт время снаружи для тебя)
+    float droneVolume = 0.5f;
+    float droneShift = 1.0f;     // во сколько раз выше/ниже звучит сейчас (для панели)
     float gwPitch = 12000.0f;    // множитель частоты волны до слышимой
     float gwVolume = 0.25f;
     float gwAmp = 0.0f;          // амплитуда h * R (без усиления), для шейдера и звука

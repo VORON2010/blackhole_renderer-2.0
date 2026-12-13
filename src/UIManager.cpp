@@ -357,6 +357,12 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::Checkbox(u8"Часы на экране", &state.showClocks);
             ImGui::SameLine();
             if (ImGui::SmallButton(u8"обнулить часы")) { state.clockTau = 0; state.clockFar = 0; }
+            ImGui::Checkbox(u8"Гул по физике", &state.droneSound);
+            if (state.droneSound) {
+                ImGui::SameLine();
+                ImGui::TextDisabled(u8"тон x%.2f", state.droneShift);
+                ImGui::SliderFloat(u8"Громкость гула", &state.droneVolume, 0.0f, 1.0f);
+            }
         }
 
         if (ImGui::CollapsingHeader(u8"За сингулярностью", ImGuiTreeNodeFlags_DefaultOpen)) {
