@@ -22,6 +22,13 @@ vec4 TessMap(vec3 p) {
     vec2 qb = vec2(d1, d2) - 0.04;
     float beam = mainPair ? length(max(qb, 0.0)) + min(max(qb.x, qb.y), 0.0) - 0.012
                           : length(vec2(d1, d2)) - 0.007;
+    if (!mainPair) {
+        // почти параллельные семейства граней пересекаются густо и сливаются в светящийся
+        // лист - такие нити не рисуем
+        vec3 u1 = g_tessU[i1], u2 = g_tessU[i2];
+        float sinA = length(cross(u1, u2)) / max(length(u1) * length(u2), 1e-6);
+        if (sinA < 0.45) beam = 0.25;
+    }
     float node = mainPair ? length(vec3(d1, d2, d3)) - 0.075 : 1e9;
     float d = min(beam, node);
     vec3 col;

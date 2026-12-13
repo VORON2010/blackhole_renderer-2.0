@@ -1870,6 +1870,51 @@ vec3 IntCosDir(vec3 n, float seed) {
     return normalize(n + s);
 }
 
+float TessPanel(vec3 ro, vec3 rd, float T, out vec3 panelCol) {
+    // Окна в прошлое: в части комнат на грани третьей оси висит кадр, который камера
+    // видела снаружи. Ищем ближайшее по лучу пересечение с такой гранью.
+    float tPanel = 1e9; panelCol = vec3(0.0);
+    {
+        vec3 U2 = g_tessU[2];
+        float d2 = dot(U2, rd);
+        if (abs(d2) > 1e-4) {
+            float x2o = dot(U2, ro) + g_tessO[2];
+            float sgn = sign(d2);
+            float k = (sgn > 0.0) ? floor(x2o - 0.5) + 1.0 : ceil(x2o - 0.5) - 1.0;
+            for (int i = 0; i < 14; i++, k += sgn) {
+                float tt = (k + 0.5 - x2o) / d2;
+                if (tt < 0.03) continue;
+                if (tt > 40.0) break;
+                vec3 p = ro + rd * tt;
+                float x0 = dot(g_tessU[0], p) + g_tessO[0];
+                float x1 = dot(g_tessU[1], p) + g_tessO[1];
+                vec2 c = floor(vec2(x0, x1));
+                float h = fract(sin(dot(vec3(c, k), vec3(12.9898, 78.233, 45.164))) * 43758.5453);
+                if (h > 0.09) continue;
+                vec2 f = vec2(x0, x1) - c - 0.5;
+                vec2 half_ = vec2(0.34, 0.2);
+                if (abs(f.x) > half_.x || abs(f.y) > half_.y) continue;
+                vec2 uv = f / (2.0 * half_) + 0.5;
+                vec3 img;
+                if (g_snapCount > 0) {
+                    float layer = floor(fract(h * 157.31) * float(g_snapCount));
+                    img = texture(g_snaps, vec3(uv, layer)).rgb;
+                    img = mix(img, img * vec3(1.08, 0.92, 0.74), 0.45);     // тёплая плёнка
+                    img *= 0.85 + 0.15 * sin(uv.y * 360.0 + T * 3.0);          // строки, как на старом экране
+                } else {
+                    img = vec3(0.05, 0.035, 0.025);                          // пока нечего вспомнить
+                }
+                float edge = max(abs(f.x) / half_.x, abs(f.y) / half_.y);
+                img += vec3(1.0, 0.62, 0.3) * smoothstep(0.88, 1.0, edge) * 0.7; // рамка
+                tPanel = tt; panelCol = img;
+                break;
+            }
+        }
+    }
+
+    return tPanel;
+}
+
 vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
     float seed = fract(sin(dot(uv, vec2(12.9898, 78.233)) + iTime * 7.13) * 43758.5453) * 100.0;
     float cone = 0.6 / iResolution.y;
@@ -1938,6 +1983,12 @@ vec3 RenderFractalInterior(vec3 ro, vec3 rd, vec2 uv) {
         if (dot(throughput, vec3(1.0)) < 0.02) break;
     }
     light = min(light, vec3(4.0));   // редкие яркие отскоки дают белые точки - срезаем
+    if (g_interior == 0) {
+        // окна в прошлое: кадры, которые камера видела снаружи, висят на гранях комнат
+        vec3 pc;
+        float tp = TessPanel(ro, rd, g_tessTime, pc);
+        if (tp < firstT) { light = pc * 1.15; firstT = tp; }
+    }
     if (g_interior == 0) light = mix(light, TessHaze(rd), 1.0 - exp(-firstT * 0.11));   // дымка вдаль
     return light;
 }
@@ -2202,6 +2253,8 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     if (BadFloat4(FinalColor)) FinalColor = vec4(0.0, 0.0, 0.0, 1.0);
     if (BadFloat4(PrevColor)) PrevColor = FinalColor;
     // внутри фрактала один луч на пиксель шумит - копим кадры дольше
-    float bw = (TessMix > 0.99) ? mix(g_interior == 1 ? 0.06 : 0.3, 0.75, g_camMoving) : iBlendWeight;   // в полёте старые кадры не копим, иначе смаз
+    // тессеракт поворачивается со временем: чем быстрее, тем меньше копим, иначе нити смазываются
+    float bwStill = g_interior == 1 ? 0.06 : mix(0.25, 0.55, clamp(g_tessTwist, 0.0, 1.0));
+    float bw = (TessMix > 0.99) ? mix(bwStill, 0.8, g_camMoving) : iBlendWeight;   // в полёте старые кадры не копим, иначе смаз
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

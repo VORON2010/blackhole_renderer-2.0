@@ -15,7 +15,7 @@ namespace tess {
 inline void ComputeFrame(SimulationState& s) {
     const int N = 10;
     int dims = s.tessDims < 3 ? 3 : (s.tessDims > N ? N : s.tessDims);
-    float t = s.tessTime * s.tessTwist;
+    float t = 0.35f * s.tessTime * s.tessTwist;   // медленно: быстрый поворот гонит ближние нити полосами через кадр
 
     // Начальная матрица 10x3: единичная сверху, плавающие наклоны снизу.
     double M[N][3] = {};
