@@ -54,7 +54,7 @@ struct SimulationState {
     char lastSavedVideo[256] = "";
     float videoSavedTimer = 0.0f;
     float bhSize = 1.0f;
-    float diskRotSpeed = 7.0f;
+    float diskRotSpeed = 14.0f;
     float stopBackground = 0.0f;
 
     // Двойная система: вторая ЧД без вращения кружит в плоскости диска главной.
