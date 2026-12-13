@@ -297,8 +297,8 @@ void Application::UpdateTesseract(float dt) {
     }
     // На входе: когда картинка снаружи уже не видна, переносим камеру в начало решётки.
     if (state.tessBlend >= 1.0f && !tessTeleported && !state.playCinematic && !shotCam) {
-        if (state.interiorMode == 1) {   // фрактал: снаружи куба, чтобы он был виден целиком
-            float p[3] = {9.0f, 7.0f, 14.0f}, t[3] = {0.0f, 0.0f, 0.0f};
+        if (state.interiorMode == 1) {   // фрактал: сразу в пещере внутри губки
+            float p[3] = {1.5f, 1.4f, 1.3f}, t[3] = {0.0f, 0.3f, -1.0f};
             PlaceCamera(p, t);
         } else {
             float p[3] = {0.31f, 0.17f, 0.23f}, t[3] = {0.31f, 0.17f, -1.0f};

@@ -1813,7 +1813,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
 // Свет приходит снаружи: всё, что падало в дыру следом, догоняет нас сверху,
 // поэтому небо здесь - звёздная карта, сжатая и посиневшая от падения.
 #define INT_STEPS    110
-#define INT_BOUNCES  3
+#define INT_BOUNCES  2
 #define INT_FAR      60.0
 
 mat2 IntRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
@@ -1859,37 +1859,50 @@ vec4 TessMap(vec3 p) {
     return vec4(col, d * 0.8);
 }
 
-// Кубический KIFS: губка Менгера с небольшими поворотами между складками.
-// Снаружи - куб, внутри - сквозные коридоры. В .xyz - цвет, в .w - расстояние.
+// Губка Менгера в пяти измерениях. Наше пространство - трёхмерный срез, который
+// медленно поворачивается в плоскостях с двумя лишними осями (w, v), поэтому стены
+// перетекают и коридоры открываются там, где их не было.
+// В .xyz - цвет, в .w - расстояние (5D-оценка не больше настоящей, шагать по ней можно).
 #define INT_WORLD 4.0
+// упорядочить пару по убыванию
+#define INT_CS(a, b) { float hi_ = max(a, b); b = min(a, b); a = hi_; }
+vec2 IntR2(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
 vec4 IntMap(vec3 pw) {
     if (g_interior == 0) return TessMap(pw);
     float T = g_tessTime * g_tessTwist;
-    vec3 p = pw / INT_WORLD;
+    vec3 p3 = pw / INT_WORLD;
+    float x = p3.x, y = p3.y, z = p3.z, w = 0.43, v = -0.57;
+    vec2 t;
+    // срез наклонён к лишним осям и плывёт со временем
+    t = IntR2(vec2(x, w), 0.31 + 0.06 * sin(0.031 * T)); x = t.x; w = t.y;
+    t = IntR2(vec2(y, v), -0.27 + 0.05 * cos(0.027 * T)); y = t.x; v = t.y;
+    t = IntR2(vec2(z, w), 0.19 + 0.04 * sin(0.023 * T + 1.0)); z = t.x; w = t.y;
+    t = IntR2(vec2(w, v), 0.4); w = t.x; v = t.y;
     float scale = 1.0;
-    vec3 trap = vec3(1e3);
+    float trapA = 1e3, trapB = 1e3;
     float glowB = 0.0, glowG = 0.0;
-    mat2 r1 = IntRot(0.07 + 0.05 * sin(0.05 * T));
-    mat2 r2 = IntRot(-0.05 + 0.04 * cos(0.04 * T));
-    float d = 1e3;
-    for (int i = 0; i < 5; i++) {
-        p = abs(p);
-        if (p.x < p.y) p.xy = p.yx;
-        if (p.x < p.z) p.xz = p.zx;
-        if (p.y < p.z) p.yz = p.zy;
-        p = 3.0 * p - vec3(2.0);
-        if (p.z < -1.0) p.z += 2.0;
+    for (int it = 0; it < 5; it++) {
+        x = abs(x); y = abs(y); z = abs(z); w = abs(w); v = abs(v);
+        // сеть сортировки на 5 элементов, по убыванию
+        INT_CS(x, y) INT_CS(w, v) INT_CS(z, v) INT_CS(z, w) INT_CS(y, v)
+        INT_CS(x, w) INT_CS(x, z) INT_CS(y, w) INT_CS(y, z)
+        // остаются подкубы, у которых по центру не больше одной оси
+        x = 3.0 * x - 2.0; y = 3.0 * y - 2.0; z = 3.0 * z - 2.0; w = 3.0 * w - 2.0; v = 3.0 * v - 2.0;
+        if (v < -1.0) v += 2.0;
         scale *= 3.0;
-        if (i > 0) { p.xy = r1 * p.xy; p.yz = r2 * p.yz; }
-        trap = min(trap, abs(p));
-        // светящиеся вставки на отдельных уровнях: синие на 2-м, зелёные на 4-м
-        if (i == 2) glowB = smoothstep(0.12, 0.0, abs(abs(p.x) - 0.8)) * step(abs(p.y), 0.5);
-        if (i == 4) glowG = smoothstep(0.1, 0.0, abs(abs(p.y) - 0.85)) * step(abs(p.z), 0.3);
+        trapA = min(trapA, abs(y));
+        trapB = min(trapB, abs(v));
+        if (it == 2) glowB = smoothstep(0.12, 0.0, abs(abs(x) - 0.8)) * step(abs(w), 0.5);
+        if (it == 4) glowG = smoothstep(0.1, 0.0, abs(abs(y) - 0.85)) * step(abs(v), 0.3);
     }
-    vec3 bx = abs(p) - vec3(1.0);
-    d = (length(max(bx, 0.0)) + min(max(bx.x, max(bx.y, bx.z)), 0.0)) / scale * INT_WORLD;
-    vec3 col = mix(vec3(0.62, 0.6, 0.58), vec3(0.78, 0.74, 0.68), smoothstep(0.0, 0.6, trap.y));
-    col *= 0.75 + 0.25 * smoothstep(0.0, 0.3, trap.z);
+    // расстояние до 5-мерного куба
+    vec4 b4 = abs(vec4(x, y, z, w)) - 1.0;
+    float b5 = abs(v) - 1.0;
+    float o = dot(max(b4, 0.0), max(b4, 0.0)) + max(b5, 0.0) * max(b5, 0.0);
+    float m = max(max(max(b4.x, b4.y), max(b4.z, b4.w)), b5);
+    float d = (sqrt(o) + min(m, 0.0)) / scale * INT_WORLD;
+    vec3 col = mix(vec3(0.62, 0.6, 0.58), vec3(0.78, 0.74, 0.68), smoothstep(0.0, 0.6, trapA));
+    col *= 0.75 + 0.25 * smoothstep(0.0, 0.3, trapB);
     col = mix(col, vec3(0.2, 0.3, 0.75), glowB);
     col = mix(col, vec3(0.3, 0.8, 0.3), glowG * (1.0 - glowB));
     return vec4(col, d);
