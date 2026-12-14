@@ -1,0 +1,3 @@
+Текстуры планет: Solar System Scope, solarsystemscope.com/textures/ (CC BY 4.0).
+Взяты карты 2k: moon, mars, earth_daymap, earth_clouds, earth_nightmap, jupiter, saturn,
+saturn_ring_alpha, neptune, uranus, venus_atmosphere. Облака Земли при загрузке кладутся в альфу дневной карты.

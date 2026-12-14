@@ -2294,6 +2294,8 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     
     vec3 RayPosLocal = WorldToLocalRot * RayPosWorld;
     vec3 CamLocal = RayPosLocal;
+    gCamPos = CamLocal;
+    gPixAng = 2.0 * Fov / Resolution.x;
     vec3 RayDirWorld_Geo = WorldToLocalRot * normalize((iInverseCamRot * vec4(ViewDirLocal, 0.0)).xyz);
 
     vec4 Result = vec4(0.0); bool bShouldContinueMarchRay = true; bool bWaitCalBack = false;

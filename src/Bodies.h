@@ -44,7 +44,7 @@ inline Body Make(int type) {
             b.mass = 0.08f; b.radius = 0.5f; b.temp = 3.0e6f; b.period = 5.0f; b.magTilt = 20.0f;
             b.beamLen = 16.0f; b.beamWidth = 1.4f; b.magneto = 1.0f; b.nebula = 0.0f; break;
         default:
-            b.mass = 0.002f; b.radius = 1.1f; b.temp = 0.0f; b.period = 20.0f; b.corona = 0.0f; break;
+            b.mass = 0.002f; b.radius = 1.1f; b.temp = 0.0f; b.period = 30.0f; b.corona = 0.0f; b.look = 2; b.axisTilt = 23.0f; break;
     }
     std::snprintf(b.name, sizeof(b.name), "%s", TypeName(type));
     return b;
@@ -301,10 +301,11 @@ inline void Preset(SimulationState& s, int id) {
             Body st = Make(Star); st.mass = 0.3f; st.radius = 3.2f; st.temp = 5600.0f;
             std::snprintf(st.name, sizeof(st.name), u8"Солнце");
             s.bodies.push_back(st);
-            Body p1 = Make(Planet); p1.look = 0; p1.radius = 0.7f; std::snprintf(p1.name, sizeof(p1.name), u8"Каменная");
-            Body p2 = Make(Planet); p2.look = 1; p2.radius = 1.0f; std::snprintf(p2.name, sizeof(p2.name), u8"Голубая");
-            Body p3 = Make(Planet); p3.look = 2; p3.radius = 2.2f; p3.mass = 0.01f; std::snprintf(p3.name, sizeof(p3.name), u8"Газовый гигант");
-            orbit(p1, 9.0f, 0.3f, 0.02f); orbit(p2, 15.0f, 2.4f, -0.03f); orbit(p3, 26.0f, 4.4f, 0.04f);
+            Body p1 = Make(Planet); p1.look = 1; p1.radius = 0.6f; p1.axisTilt = 25.0f; std::snprintf(p1.name, sizeof(p1.name), u8"Красная");
+            Body p2 = Make(Planet); p2.look = 2; p2.radius = 0.9f; std::snprintf(p2.name, sizeof(p2.name), u8"Голубая");
+            Body p3 = Make(Planet); p3.look = 3; p3.radius = 2.0f; p3.mass = 0.01f; p3.axisTilt = 3.0f; p3.period = 12.0f; std::snprintf(p3.name, sizeof(p3.name), u8"Газовый гигант");
+            Body p4 = Make(Planet); p4.look = 4; p4.radius = 1.6f; p4.mass = 0.006f; p4.axisTilt = 27.0f; p4.period = 14.0f; std::snprintf(p4.name, sizeof(p4.name), u8"С кольцами");
+            orbit(p1, 8.0f, 0.3f, 0.02f); orbit(p2, 13.0f, 2.4f, -0.03f); orbit(p3, 22.0f, 4.4f, 0.04f); orbit(p4, 33.0f, 1.2f, -0.02f);
             break;
         }
         case 5: {   // звёзды у дыры (как S-звёзды у Стрельца A*)
@@ -324,6 +325,38 @@ inline void Preset(SimulationState& s, int id) {
         }
     }
     for (Body& b : s.bodies) { b.trailN = 0; b.trailHead = 0; }
+}
+
+inline const char* LookName(int l) {
+    static const char* n[] = {u8"как Луна", u8"как Марс", u8"как Земля", u8"как Юпитер", u8"как Сатурн (кольца)",
+                              u8"как Нептун", u8"как Уран", u8"как Венера"};
+    return (l >= 0 && l < 8) ? n[l] : "";
+}
+static const int kLooks = 8;
+
+// Для шейдера: период, вспышка маяка (луч направлен на камеру), запаздывание луча.
+inline void PulsarExtra(const Body& b, const float cam[3], float out[4]) {
+    out[0] = b.period; out[1] = 0.0f; out[2] = 0.0f; out[3] = 0.0f;
+    if (b.type != Pulsar && b.type != Magnetar) return;
+    // свет летит со скоростью ~220 единиц за секунду экрана: на расстоянии r ось
+    // уже повернулась на Omega * r / c
+    out[2] = b.bend * 6.2831853f / std::fmax(b.period, 0.01f) / 220.0f;
+    float sp[3], mg[3];
+    Axes(b, sp, mg);
+    float d[3] = {cam[0] - b.pos[0], cam[1] - b.pos[1], cam[2] - b.pos[2]};
+    float D = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-4f;
+    for (float& x : d) x /= D;
+    // ось в момент, когда ушёл свет, который сейчас у камеры
+    float a = -out[2] * D, c = std::cos(a), s = std::sin(a);
+    float kd = sp[0] * mg[0] + sp[1] * mg[1] + sp[2] * mg[2];
+    float kx[3] = {sp[1] * mg[2] - sp[2] * mg[1], sp[2] * mg[0] - sp[0] * mg[2], sp[0] * mg[1] - sp[1] * mg[0]};
+    float m2[3];
+    for (int k = 0; k < 3; k++) m2[k] = mg[k] * c + kx[k] * s + sp[k] * kd * (1.0f - c);
+    float al = std::fabs(m2[0] * d[0] + m2[1] * d[1] + m2[2] * d[2]);
+    float th = std::acos(std::fmin(al, 1.0f));
+    float w = (0.55f * b.radius + D * 0.06f * b.beamWidth) / D;
+    float fast = std::fmin(std::fmax((0.3f - b.period) / 0.2f, 0.0f), 1.0f);
+    out[1] = std::exp(-(th / w) * (th / w)) * (1.0f - fast);
 }
 
 inline const char* PresetName(int id) {

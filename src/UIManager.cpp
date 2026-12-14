@@ -134,8 +134,11 @@ ImU32 BodyCol(const Body& b, int alpha) {
     switch (b.type) {
         case bodies::Pulsar: return IM_COL32(170, 205, 255, alpha);
         case bodies::Magnetar: return IM_COL32(200, 170, 255, alpha);
-        case bodies::Planet:
-            return b.look == 2 ? IM_COL32(215, 185, 140, alpha) : (b.look == 1 ? IM_COL32(90, 140, 210, alpha) : IM_COL32(150, 135, 120, alpha));
+        case bodies::Planet: {
+            static const int c[8][3] = {{150, 148, 145}, {200, 110, 70}, {80, 130, 210}, {215, 185, 140}, {225, 205, 150}, {80, 120, 230}, {150, 210, 220}, {230, 205, 150}};
+            int l = b.look < 0 ? 0 : (b.look > 7 ? 7 : b.look);
+            return IM_COL32(c[l][0], c[l][1], c[l][2], alpha);
+        }
         default: return KelvinCol(b.temp, alpha);
     }
 }
@@ -396,7 +399,14 @@ static void DrawBodiesPanel(SimulationState& state) {
         ImGui::SliderFloat(u8"Корона##b", &b.corona, 0.0f, 2.0f);
     }
     if (compact) {
-        ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 0.1f, 12.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 0.0016f, 12.0f, "%.4f", ImGuiSliderFlags_Logarithmic);
+        if (ImGui::SmallButton(u8"медленный, 2 с")) b.period = 2.0f;
+        ImGui::SameLine();
+        if (ImGui::SmallButton(u8"Краб, 33 мс")) b.period = 0.0335f;
+        ImGui::SameLine();
+        if (ImGui::SmallButton(u8"миллисекундный, 1.6 мс")) b.period = 0.0016f;
+        if (b.period < 0.3f) ImGui::TextDisabled(u8"вращается быстрее, чем видит глаз: луч размазан в конус");
+        ImGui::SliderFloat(u8"Изгиб лучей (запаздывание света)##b", &b.bend, 0.0f, 4.0f);
         ImGui::SliderFloat(u8"Угол магнитной оси, °##b", &b.magTilt, 0.0f, 90.0f, "%.0f");
         ImGui::SliderFloat(u8"Длина лучей##b", &b.beamLen, 3.0f, 80.0f, "%.0f");
         ImGui::SliderFloat(u8"Ширина лучей##b", &b.beamWidth, 0.2f, 4.0f);
@@ -406,8 +416,10 @@ static void DrawBodiesPanel(SimulationState& state) {
         ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 1.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
     }
     if (b.type == bodies::Planet) {
-        const char* looks[] = {u8"каменная", u8"с океаном", u8"газовый гигант"};
-        ImGui::Combo(u8"Вид##b", &b.look, looks, 3);
+        if (ImGui::BeginCombo(u8"Вид##b", bodies::LookName(b.look))) {
+            for (int l = 0; l < bodies::kLooks; l++) if (ImGui::Selectable(bodies::LookName(l), b.look == l)) b.look = l;
+            ImGui::EndCombo();
+        }
     }
     ImGui::SliderFloat(u8"Наклон оси, °##b", &b.axisTilt, 0.0f, 90.0f, "%.0f");
     ImGui::SliderFloat(u8"Поворот оси, °##b", &b.axisYaw, -180.0f, 180.0f, "%.0f");

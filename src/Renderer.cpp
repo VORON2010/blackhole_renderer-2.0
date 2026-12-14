@@ -1,4 +1,6 @@
 #include "Renderer.h"
+#include <vector>
+#include <string>
 #include "Shader.h"
 #include <iostream>
 #include <filesystem>
@@ -130,6 +132,68 @@ void Renderer::Init() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    {
+        // Карты планет: Solar System Scope (CC BY 4.0), 2048x1024. Слои:
+        // 0 луна, 1 марс, 2 земля днём (в альфе облака), 3 земля ночью, 4 юпитер,
+        // 5 сатурн, 6 нептун, 7 уран, 8 венера, 9 кольцо сатурна (строка по радиусу).
+        const int W = 2048, H = 1024, L = 10;
+        std::vector<unsigned char> buf((size_t)W * H * 4 * L, 0);
+        auto load = [&](const char* name, int comp, int& w, int& h) -> unsigned char* {
+            std::string a = std::string("assets/planets/") + name, b = "../" + a;
+            int n = 0;
+            unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, comp);
+            if (!px) px = stbi_load(b.c_str(), &w, &h, &n, comp);
+            if (!px) std::cerr << "planet texture not found: " << name << "\n";
+            return px;
+        };
+        const char* rgb[] = {"moon.jpg", "mars.jpg", "earth_daymap.jpg", "earth_nightmap.jpg", "jupiter.jpg",
+                             "saturn.jpg", "neptune.jpg", "uranus.jpg", "venus_atmosphere.jpg"};
+        for (int l = 0; l < 9; l++) {
+            int w, h;
+            unsigned char* px = load(rgb[l], 3, w, h);
+            if (!px) continue;
+            unsigned char* dst = &buf[(size_t)W * H * 4 * l];
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+                const unsigned char* s = px + ((size_t)(y * h / H) * w + (x * w / W)) * 3;
+                unsigned char* d = dst + ((size_t)y * W + x) * 4;
+                d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+            }
+            stbi_image_free(px);
+        }
+        {
+            int w, h;
+            unsigned char* px = load("earth_clouds.jpg", 1, w, h);
+            if (px) {
+                unsigned char* dst = &buf[(size_t)W * H * 4 * 2];
+                for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                    dst[((size_t)y * W + x) * 4 + 3] = px[(size_t)(y * h / H) * w + (x * w / W)];
+                stbi_image_free(px);
+            }
+            px = load("saturn_ring.png", 4, w, h);
+            if (px) {
+                // по высоте картинки кольца одно и то же - берём среднее по столбцу
+                unsigned char* dst = &buf[(size_t)W * H * 4 * 9];
+                for (int x = 0; x < W; x++) {
+                    float acc[4] = {0, 0, 0, 0};
+                    int sx = x * w / W;
+                    for (int y = 0; y < h; y++) for (int c = 0; c < 4; c++) acc[c] += px[((size_t)y * w + sx) * 4 + c];
+                    for (int y = 0; y < H; y++) for (int c = 0; c < 4; c++) dst[((size_t)y * W + x) * 4 + c] = (unsigned char)(acc[c] / h);
+                }
+                stbi_image_free(px);
+            }
+        }
+        glGenTextures(1, &planetArr);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, planetArr);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, W, H, L, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE /*GL_TEXTURE_MAX_ANISOTROPY*/, 8.0f);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
     }
     {
         // 3D-текстура значений шума для шейдера диска, джетов и марева (см. PerlinNoise)
@@ -341,7 +405,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             binary::Derived bd = binary::Compute(state);
             float c1[3] = {0, 0, 0};
             if (state.binary) for (int i = 0; i < 3; i++) c1[i] = bd.r1[i];
-            float P[bodies::kMax][4] = {}, M[bodies::kMax][4] = {}, S[bodies::kMax][4] = {}, G[bodies::kMax][4] = {}, V[bodies::kMax][4] = {}, F[bodies::kMax][4] = {};
+            float P[bodies::kMax][4] = {}, M[bodies::kMax][4] = {}, S[bodies::kMax][4] = {}, G[bodies::kMax][4] = {}, V[bodies::kMax][4] = {}, F[bodies::kMax][4] = {}, X[bodies::kMax][4] = {};
             int n = 0;
             for (const Body& b : state.bodies) {
                 if (n >= bodies::kMax) break;
@@ -352,6 +416,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
                 M[n][0] = b.mass; M[n][1] = (float)b.type; M[n][2] = b.temp; M[n][3] = b.bright;
                 S[n][3] = b.rotPhase; G[n][3] = b.beamLen; V[n][3] = b.beamWidth;
                 F[n][0] = b.magneto; F[n][1] = b.nebula; F[n][2] = b.corona; F[n][3] = (float)b.look;
+                bodies::PulsarExtra(b, state.camPos, X[n]);
                 n++;
             }
             glUniform1i(glGetUniformLocation(prog, "g_bodyN"), n);
@@ -361,6 +426,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4fv(glGetUniformLocation(prog, "g_bodyG"), bodies::kMax, &G[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyV"), bodies::kMax, &V[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyF"), bodies::kMax, &F[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyX"), bodies::kMax, &X[0][0]);
             glUniform1f(glGetUniformLocation(prog, "g_bhOn"), state.bhOn ? 1.0f : 0.0f);
             float edge = bodies::SheetEdge(state);
             glUniform4f(glGetUniformLocation(prog, "g_sheet"), state.sheetY * state.bhSize, state.sheetDepth, edge, state.sheetStep * state.bhSize);
@@ -436,6 +502,9 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glBindTexture(GL_TEXTURE_2D_ARRAY, snapArr);
     glUniform1i(glGetUniformLocation(progA, "g_snaps"), 6);
     glUniform1i(glGetUniformLocation(progA, "g_snapCount"), snapCount);
+    glActiveTexture(GL_TEXTURE0 + 8);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, planetArr);
+    glUniform1i(glGetUniformLocation(progA, "g_planets"), 8);
     {
         // куски газа разорванной звезды (Tde.h)
         if (!tdeTex) {

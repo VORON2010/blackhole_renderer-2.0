@@ -196,7 +196,7 @@ bool Application::ApplySet(const char* kv) {
         struct BF { const char* name; float* p; } bf[] = {
             {"mass", &b.mass}, {"radius", &b.radius}, {"temp", &b.temp}, {"bright", &b.bright}, {"period", &b.period},
             {"mag", &b.magTilt}, {"tilt", &b.axisTilt}, {"yaw", &b.axisYaw}, {"beam", &b.beamLen}, {"beamw", &b.beamWidth},
-            {"magneto", &b.magneto}, {"nebula", &b.nebula}, {"corona", &b.corona}, {"phase", &b.rotPhase},
+            {"bend", &b.bend}, {"magneto", &b.magneto}, {"nebula", &b.nebula}, {"corona", &b.corona}, {"phase", &b.rotPhase},
             {"x", &b.pos[0]}, {"y", &b.pos[1]}, {"z", &b.pos[2]},
         };
         for (auto& e : bf) if (f == e.name) { *e.p = v; return true; }
