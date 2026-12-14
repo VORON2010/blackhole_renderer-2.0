@@ -30,6 +30,8 @@ private:
     void UpdateFlight(float dt);
     void ResetScene();
     void ToggleFullscreen();
+    float tdeCamP[3] = {0, 0, 0}, tdeCamT[3] = {0, 0, 0}, tdeCamDir[3] = {0, 0, 1}; bool tdeCamInit = false;
+    void UpdateTdeCamera(float dt);
     void PlaceCamera(const float pos[3], const float target[3], float roll = 0.0f);
 
     GLFWwindow* window = nullptr;

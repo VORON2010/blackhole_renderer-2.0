@@ -9,6 +9,7 @@
 #include "SingularityMap.h"
 #include "Binary.h"
 #include "Star.h"
+#include "Tde.h"
 
 void UIManager::Init(GLFWwindow* window) {
     IMGUI_CHECKVERSION();
@@ -341,6 +342,28 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             if (state.merged.timer > 0.0f)
                 ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), u8"Слияние: масса %.3f, спин %.2f, ушло в гравволны %.1f%%",
                                    state.merged.mass, state.merged.spin, 100.0f * state.merged.radiated / (state.merged.mass + state.merged.radiated));
+        }
+
+        if (ImGui::CollapsingHeader(u8"Дыра ест звезду", state.tdeOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            const tde::Sim& ts = tde::G();
+            if (ImGui::Button(ts.active ? u8"Заново" : u8"Бросить звезду в дыру")) { state.tdeOn = true; state.tdeRequest = true; }
+            ImGui::SameLine();
+            if (ImGui::Button(u8"Вид")) state.tdeViewRequest = true;
+            if (state.tdeOn) { ImGui::SameLine(); if (ImGui::Button(u8"Убрать")) state.tdeOn = false; }
+            ImGui::Checkbox(u8"Камера следит", &state.tdeFollow);
+            ImGui::SliderFloat(u8"Скорость событий", &state.tdeSpeed, 5.0f, 300.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+            ImGui::SliderFloat(u8"Радиус звезды", &state.tdeStarR, 1.0f, 6.0f);
+            ImGui::SliderFloat(u8"Глубина пролёта", &state.tdeBeta, 1.0f, 2.5f);
+            ImGui::SliderFloat(u8"Наклон орбиты, °", &state.tdeIncl, 0.0f, 80.0f);
+            ImGui::SliderFloat(u8"Откуда летит, °", &state.tdeOmega, -180.0f, 180.0f);
+            ImGui::SliderFloat(u8"Закручивание в кольцо", &state.tdeCirc, 0.2f, 4.0f);
+            ImGui::SliderFloat(u8"Температура звезды, К", &state.starTemp, 3000.0f, 12000.0f, "%.0f");
+            ImGui::SliderFloat(u8"Яркость звезды", &state.starBright, 0.2f, 3.0f);
+            if (ts.active) {
+                if (!ts.disrupted) ImGui::TextDisabled(u8"звезда падает, до дыры %.0f Rs", std::sqrt(ts.sx[0]*ts.sx[0] + ts.sx[1]*ts.sx[1] + ts.sx[2]*ts.sx[2]) / state.bhSize);
+                else ImGui::TextDisabled(u8"звезда разорвана, у дыры ещё %d кусков газа из %d", ts.aliveBound, tde::N);
+            }
+            ImGui::TextDisabled(u8"Изменения орбиты - с кнопки «Заново»");
         }
 
         if (ImGui::CollapsingHeader(u8"Звезда рядом", state.starOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {

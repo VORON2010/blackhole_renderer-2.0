@@ -1490,26 +1490,50 @@ float StarFreqRatio(vec3 p, vec3 v, vec4 P, float E) {
 // Температура точки поверхности. n - направление от центра звезды (система звезды:
 // звезда повёрнута к дыре всегда одной стороной). gRatio - ускорение силы тяжести
 // относительно полюса: у острия L1 оно почти ноль, там звезда темнее и холоднее.
-float StarSurfaceT(vec3 n, float gRatio) {
-    float t = g_starD.y * 0.0035;
-    float neck = smoothstep(0.35, 0.97, -n.x);
-    // волокна плазмы: светлые нити вдоль магнитного поля, у горла тянутся к L1
-    vec3 et = vec3(-1.0, 0.0, 0.0) - (-n.x) * n;
-    et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
-    vec3 q = n * 4.2;
+// Ячейки (Ворлей): расстояния до ближайшей и второй точки. Края ячеек - тёмная сетка,
+// как хромосферная сеть на снимках Солнца.
+vec2 Worley3(vec3 p) {
+    vec3 ip = floor(p), fp = fract(p);
+    float F1 = 8.0, F2 = 8.0;
+    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec3 o = vec3(float(x), float(y), float(z));
+        vec3 r = o + Hash33(ip + o) - fp;
+        float d = dot(r, r);
+        if (d < F1) { F2 = F1; F1 = d; } else if (d < F2) F2 = d;
+    }
+    return sqrt(vec2(F1, F2));
+}
+
+// Температура точки поверхности. n - направление от центра (в осях звезды),
+// gRatio - сила тяжести относительно полюса (у острия L1 она почти ноль),
+// neckDir - куда тянутся волокна (к L1), 0 - никуда.
+float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
+    float t = g_starD.y * 0.0035 + iTime * 0.02;
+    float neck = length(neckDir) > 0.5 ? smoothstep(0.35, 0.97, dot(n, neckDir)) : 0.0;
+    vec3 q = n * 3.1;
     vec3 warp = vec3(PerlinNoise(q + vec3(t, 0.0, 0.0)), PerlinNoise(q + vec3(5.2, t, 1.3)), PerlinNoise(q + vec3(2.1, 7.7, t)));
-    vec3 qf = n * 19.0 + warp * 2.6;
+    // сеть: яркие ячейки в тёмных извилистых промежутках, два масштаба
+    vec3 pc = n * 11.0 + warp * 1.6;
+    vec2 F = Worley3(pc + vec3(0.0, 0.0, 0.3 * t));
+    vec2 F2 = Worley3(pc * 2.4 + 7.0 + vec3(0.5 * t, 0.0, 0.0));
+    float lane = smoothstep(0.02, 0.25, F.y - F.x);
+    float lane2 = smoothstep(0.02, 0.22, F2.y - F2.x);
+    float cell = 1.0 - smoothstep(0.05, 0.75, F2.x);
+    float mott = 0.45 * lane + 0.35 * lane2 + 0.2 * cell;
+    float fine = PerlinNoise(n * 70.0 + vec3(0.0, 2.0 * t, 0.0));
+    // тёмные завитки-волокна
+    float fil = 1.0 - smoothstep(0.0, 0.05, abs(PerlinNoise(n * 6.0 + warp * 3.0)));
+    // активные области: белые пятна с петлями поля
+    float act = smoothstep(0.22, 0.5, StarFbm(n * 1.9 + 11.0, 3));
+    vec3 et = length(neckDir) > 0.5 ? neckDir - dot(neckDir, n) * n : vec3(0.0);
+    et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
+    vec3 qf = n * 17.0 + warp * 2.6;
     qf -= et * dot(qf, et) * mix(0.25, 0.88, neck);
     float f1 = 1.0 - abs(PerlinNoise(qf));
-    float f2 = 1.0 - abs(PerlinNoise(qf * 2.17 + 3.0));
-    float fib = f1 * f1 * f1 * f1 * f1 * f1 * 0.8 + pow(f2, 9.0) * 0.45;
-    // грануляция: ячейки конвекции, медленно кипят
-    float gran = PerlinNoise(n * 64.0 + vec3(0.0, 2.5 * t, 0.0)) * 0.6 + PerlinNoise(n * 131.0 + vec3(4.0, 0.0, 3.0 * t)) * 0.35;
-    // крупные области: светлые факелы и редкие тёмные пятна
-    float act = StarFbm(n * 2.3 + vec3(0.3 * t, 0.0, 0.0), 3);
-    float plage = smoothstep(0.05, 0.4, act);
-    float spot = smoothstep(0.56, 0.66, StarFbm(n * 3.4 + 31.0, 3)) * (1.0 - neck);
-    float T = g_starC.y * (1.0 + 0.035 * gran + 0.06 * fib + 0.09 * plage - 0.12 * spot);
+    float fib = f1 * f1 * f1 * f1 * f1 * f1;
+    float speck = pow(cell, 5.0) * lane * lane2;
+    float T = g_starC.y * (0.86 + 0.2 * mott + 0.025 * fine - 0.07 * fil * (1.0 - act)
+                           + act * (0.1 + 0.12 * fib) + 0.08 * speck + 0.05 * fib * neck);
     return T * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
 }
 
@@ -1552,7 +1576,7 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
         float d = length(a + ab * s - mix(g_streamP[i].xyz, g_streamP[i + 1].xyz, t)) / w;
         if (d < best) { best = d; bs = s; bt = t; bi = i; }
     }
-    if (best > 3.2) return vec4(0.0);
+    if (best > 3.2 || bs <= 0.0) return vec4(0.0);   // s = 0 - это досчитал прошлый шаг луча
     vec3 P0 = g_streamP[bi].xyz, P1 = g_streamP[bi + 1].xyz;
     float w = mix(g_streamV[bi].w, g_streamV[bi + 1].w, bt);
     vec3 pc = mix(P0, P1, bt);
@@ -1596,7 +1620,7 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     vec3 ab = b - a;
     float s = clamp(dot(g_starHot.xyz - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
     float d = length(a + ab * s - g_starHot.xyz) / g_starHot.w;
-    if (d > 3.0) return vec4(0.0);
+    if (d > 3.0 || s <= 0.0) return vec4(0.0);
     float tauOpt = 0.6 * exp(-d * d) * g_starC.w;
     float alpha = 1.0 - exp(-tauOpt);
     vec3 pw = StarUnrot(g_starHot.xyz);
@@ -1662,6 +1686,32 @@ vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     return vec4(col * alpha, alpha);
 }
 
+// Цвет точки поверхности: потемнение и покраснение к краю, доплер и красное смещение.
+vec3 StarSurfaceColor(float T, float mu, float g) {
+    float lm = 1.0 - mu;
+    float limb = max(1.0 - 0.5 * lm - 0.2 * lm * lm, 0.0);
+    float Tseen = T * (0.74 + 0.26 * sqrt(mu));        // у края видны верхние, холодные слои
+    float I = pow(T / g_starC.y, 4.0) * limb;
+    return DonorColor(Tseen * g) * I * min(pow(g, 4.0), 4.0) * g_starC.z * 0.85;
+}
+
+// Свечение над поверхностью на единицу длины (в радиусах): хромосфера, рваная плазма
+// и редкие высокие выбросы (протуберанцы), сверху широкое красное сияние.
+vec3 StarHalo(vec3 n, float hs) {
+    float chromo = exp(-hs / 0.02) * 0.45;
+    float plasma = 0.0;
+    if (hs < 0.6) {
+        float tt = g_starD.y * 0.004 + iTime * 0.03;
+        float rn = StarFbm(n * 16.0 + vec3(0.0, tt, hs * 3.0), 3) * 0.5 + 0.5;
+        float tong = StarFbm(n * 5.0 + vec3(tt * 0.5, 0.0, 0.0), 2) * 0.5 + 0.5;
+        float prom = smoothstep(0.62, 0.8, StarFbm(n * 3.0 + vec3(3.0, tt * 0.3, 0.0), 3) * 0.5 + 0.5);
+        float H = 0.025 + 0.12 * rn * rn * tong + 0.28 * prom * rn;
+        plasma = exp(-hs / H) * (0.25 + 0.75 * rn) * 1.3;
+    }
+    float glow = 0.14 * exp(-hs / 0.3);
+    return (DonorColor(g_starC.y * 0.85) * (chromo + plasma) + DonorColor(g_starC.y * 0.62) * glow) * g_starC.z * 0.9;
+}
+
 vec4 StarBlend(vec4 R, vec4 c) {
     R.rgb += (1.0 - R.a) * c.rgb;
     R.a += (1.0 - R.a) * c.a;
@@ -1718,15 +1768,11 @@ vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
                 vec3 N = normalize(gs);
                 float mu = clamp(dot(N, -dir), 0.0, 1.0);
                 vec3 n = normalize(ps - S);
-                float T = StarSurfaceT(n, length(gs) / gS);
-                float lm = 1.0 - mu;
-                float limb = max(1.0 - 0.42 * lm - 0.18 * lm * lm, 0.0);   // потемнение к краю
+                float T = StarSurfaceT(n, length(gs) / gS, vec3(-1.0, 0.0, 0.0));
                 vec3 pw = StarUnrot(ps);
                 vec3 v = g_starA.z * vec3(pw.z, 0.0, -pw.x);               // звезда кружит как целое
                 float g = StarFreqRatio(pw, v, P, E);
-                float Tseen = T * (0.86 + 0.14 * sqrt(mu));                  // у края видны верхние, холодные слои
-                float I = pow(T / g_starC.y, 4.0) * limb;
-                vec3 col = DonorColor(Tseen * g) * I * min(pow(g, 4.0), 4.0) * g_starC.z * 0.85;
+                vec3 col = StarSurfaceColor(T, mu, g);
                 float sHit = (t0 + hi) / L;
                 Result.rgb += (1.0 - Result.a) * halo;
                 if (sStr < sHit) Result = StarBlend(Result, str);
@@ -1735,25 +1781,11 @@ vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
                 Result.a = 1.0;
                 return Result;
             }
-            // хромосфера: тонкий слой над поверхностью, у края диска звезды луч идёт по
-            // нему долго - отсюда светлый ободок; выше - спикулы и слабое сияние
             vec3 n = normalize(p - S);
             float hs = max(h, 0.0);
-            // тонкая хромосфера, над ней рваная плазма (спикулы, языки) и широкое сияние
-            float chromo = exp(-hs / 0.02) * 0.45;
-            float plasma = 0.0;
-            if (hs < 0.4) {
-                float tt = g_starD.y * 0.004;
-                float rn = StarFbm(n * 16.0 + vec3(0.0, tt, hs * 3.0), 3) * 0.5 + 0.5;
-                float tong = StarFbm(n * 5.0 + vec3(tt * 0.5, 0.0, 0.0), 2) * 0.5 + 0.5;
-                float H = 0.025 + 0.12 * rn * rn * tong;
-                plasma = exp(-hs / H) * (0.25 + 0.75 * rn) * 1.3;
-            }
-            float glow = 0.12 * exp(-hs / 0.35);
             float stp = clamp(hs * R0 * 0.4, 0.004 * R0, 0.08 * R0);
             float ds = min(stp, t1 - t + 1e-4);
-            vec3 cHot = DonorColor(g_starC.y * 0.88);
-            halo += (cHot * (chromo + plasma) + DonorColor(g_starC.y * 0.8) * glow) * (ds / R0) * g_starC.z * 0.9;
+            halo += StarHalo(n, hs) * (ds / R0);
             lastT = t;
             t += (i == 0) ? ds * phase : ds;
         }
@@ -1762,6 +1794,223 @@ vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
     if (sStr < 1.5) Result = StarBlend(Result, str);
     if (sHot < 1.5) Result = StarBlend(Result, hot);
     return Result;
+}
+
+
+// ---------------------------------------------------------------------------
+// Приливное разрушение (src/Tde.h). Звезда - эллипсоид, вытянутый к дыре, потом
+// растворяется в струе. Струя - цепочка кусков газа из текстуры g_tdeTex:
+// строка 0 - позиция и толщина (минус - разрыв), 1 - скорость и температура,
+// 2 - плотность и метка вещества, 3 - шары отсечения по 16 отрезков.
+vec4 TdeTex(int row, int i) { return texelFetch(g_tdeTex, ivec2(i, row), 0); }
+// У перицентра звезда летит ~0.3c: честный доплер g^4 делал одну сторону чёрной.
+// Сдвиг оставляем, но мягче (в логарифме вдвое).
+float TdeSoftG(float g) { return exp(0.45 * log(max(g, 1e-3))); }
+
+float TdeField(vec3 p, out vec3 N, out vec3 nUnit) {
+    vec3 c = g_tdeStar.xyz; float R = g_tdeStar.w;
+    vec3 e = g_tdeAxis.xyz; float s = max(g_tdeAxis.w, 1.0);
+    vec3 q = p - c; float al = dot(q, e); vec3 pe = q - al * e;
+    float sp = inversesqrt(s);                 // поперёк сжимается: объём тот же
+    vec3 u = e * (al / s) + pe / sp;
+    float rho = length(u);
+    nUnit = u / max(rho, 1e-6);
+    N = normalize(e * al / (s * s) + pe / (sp * sp) + 1e-7);
+    return rho - R;
+}
+
+vec4 TdeStarColor(vec4 Result, vec3 a, vec3 b, vec4 P, float E, float phase) {
+    float fade = g_tdeMisc.y;
+    if (fade <= 0.002) return Result;
+    float R0 = g_tdeStar.w, s = max(g_tdeAxis.w, 1.0);
+    vec3 ab = b - a; float L = length(ab);
+    if (L < 1e-6) return Result;
+    vec3 dir = ab / L;
+    float bound = R0 * s * 1.05 + 0.5 * R0;
+    vec3 oc = a - g_tdeStar.xyz;
+    float bb = dot(oc, dir), cc = dot(oc, oc) - bound * bound, disc = bb * bb - cc;
+    if (disc <= 0.0) return Result;
+    float sq = sqrt(disc);
+    float t0 = max(-bb - sq, 0.0), t1 = min(-bb + sq, L);
+    if (t1 <= t0) return Result;
+    vec3 halo = vec3(0.0);
+    float t = t0, lastT = t0;
+    for (int i = 0; i < 110; i++) {
+        if (t > t1) break;
+        vec3 p = a + dir * t;
+        vec3 N, nu; float F = TdeField(p, N, nu);
+        float h = F / R0;
+        if (h < 0.0) {
+            float lo = lastT, hi = t;
+            for (int k = 0; k < 6; k++) {
+                float m = 0.5 * (lo + hi); vec3 N2, n2;
+                if (TdeField(a + dir * m, N2, n2) < 0.0) hi = m; else lo = m;
+            }
+            vec3 ps = a + dir * hi;
+            TdeField(ps, N, nu);
+            float mu = clamp(dot(N, -dir), 0.0, 1.0);
+            float T = StarSurfaceT(nu, 1.0, vec3(0.0));
+            float g = TdeSoftG(StarFreqRatio(ps, g_tdeStarVel.xyz, P, E));
+            vec3 col = StarSurfaceColor(T, mu, g);
+            Result.rgb += (1.0 - Result.a) * halo * fade;
+            Result.rgb += (1.0 - Result.a) * col * fade;
+            Result.a += (1.0 - Result.a) * fade;
+            return Result;
+        }
+        float hs = max(h, 0.0);
+        float stp = clamp(hs * R0 * 0.4, 0.004 * R0, 0.08 * R0);
+        float ds = min(stp, t1 - t + 1e-4);
+        halo += StarHalo(nu, hs) * (ds / R0);
+        lastT = t;
+        t += (i == 0) ? ds * phase : ds;
+    }
+    Result.rgb += (1.0 - Result.a) * halo * fade;
+    return Result;
+}
+
+// Вклад одного отрезка струи (i -> i+1) в отрезок луча a->b.
+vec4 TdeSegContribution(vec3 a, vec3 b, int i, float s, float t, float dn) {
+    vec4 p0 = TdeTex(0, i), p1 = TdeTex(0, i + 1);
+    vec3 ab = b - a;
+    vec3 dr = normalize(ab);
+    float w = mix(p0.w, abs(p1.w), t);
+    vec3 pc = mix(p0.xyz, p1.xyz, t);
+    vec3 cp = a + ab * s;
+    vec3 tg = p1.xyz - p0.xyz; tg = length(tg) > 1e-6 ? normalize(tg) : dr;
+    float sinT = max(length(cross(dr, tg)), 0.2);
+    vec4 q0 = TdeTex(2, i), q1 = TdeTex(2, i + 1);
+    float sig = mix(q0.x, q1.x, t);
+    float lab = mix(q0.y, q1.y, t) * 512.0;
+    vec3 n1 = normalize(cross(tg, abs(tg.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 n2 = cross(tg, n1);
+    vec3 o = (cp - pc) / w;
+    float c1 = dot(o, n1), c2 = dot(o, n2);
+    // волокна вдоль струи: поперёк узор частый, вдоль - редкий
+    float nz = PerlinNoise(vec3(lab * 0.012, c1 * 2.2, c2 * 2.2)) + 0.6 * PerlinNoise(vec3(lab * 0.035 + 5.0, c1 * 5.0, c2 * 5.0))
+             + 0.3 * PerlinNoise(vec3(lab * 0.08 + 9.0, c1 * 9.0, c2 * 9.0));
+    float dens = 0.3 + 0.7 * smoothstep(-0.6, 0.8, nz);
+    float tj = sig * (dens * exp(-dn * dn) * 2.2 + 0.12 * exp(-dn * dn / 5.0)) / sinT;
+    vec4 v0 = TdeTex(1, i), v1 = TdeTex(1, i + 1);
+    return vec4(pc, tj);
+}
+
+vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E) {
+    float sf = g_tdeMisc.x;
+    if (sf <= 0.001) return vec4(0.0);
+    vec3 ab = b - a; float L2 = max(dot(ab, ab), 1e-12);
+    // Ищем ближайший к лучу отрезок и, если есть, второй - с другой петли струи.
+    // Если складывать все отрезки рядом, на изгибах стыки считались дважды (штриховка).
+    float d1 = 1e9, d2 = 1e9; int i1 = -1, i2 = -1; float s1 = 0.0, t1 = 0.0, s2 = 0.0, t2 = 0.0;
+    for (int sc = 0; sc < 8; sc++) {
+      vec4 ss = g_tdeSup[sc];
+      if (ss.w <= 0.0) continue;
+      float tq = clamp(dot(ss.xyz - a, ab) / L2, 0.0, 1.0);
+      if (length(a + ab * tq - ss.xyz) > ss.w) continue;
+      for (int cc = 0; cc < 8; cc++) {
+        int ch = sc * 8 + cc;
+        vec4 bs = TdeTex(3, ch);
+        if (bs.w <= 0.0) continue;
+        float tc = clamp(dot(bs.xyz - a, ab) / L2, 0.0, 1.0);
+        if (length(a + ab * tc - bs.xyz) > bs.w) continue;
+        for (int j = 0; j < 8; j++) {
+            int i = ch * 8 + j;
+            if (i >= 511) break;
+            vec4 p0 = TdeTex(0, i);
+            if (p0.w <= 0.0) continue;            // мёртвый кусок или разрыв к следующему
+            vec4 p1 = TdeTex(0, i + 1);
+            float s, t;
+            SegSegClosest(a, b, p0.xyz, p1.xyz, s, t);
+            vec3 pc = mix(p0.xyz, p1.xyz, t);
+            // пересечение принадлежит тому шагу луча, на который падает его проекция
+            float sl = dot(pc - a, ab) / L2;
+            if (sl < 0.0 || sl >= 1.0) continue;
+            float dn = length(a + ab * s - pc) / mix(p0.w, abs(p1.w), t);
+            if (dn > 3.0) continue;
+            if (dn < d1) {
+                if (i1 >= 0 && abs(i1 - i) > 6) { d2 = d1; i2 = i1; s2 = s1; t2 = t1; }
+                d1 = dn; i1 = i; s1 = s; t1 = t;
+            } else if (dn < d2 && abs(i1 - i) > 6) { d2 = dn; i2 = i; s2 = s; t2 = t; }
+        }
+      }
+    }
+    if (i1 < 0) return vec4(0.0);
+    float tau = 0.0; vec3 em = vec3(0.0);
+    for (int k = 0; k < 2; k++) {
+        int i = (k == 0) ? i1 : i2;
+        if (i < 0) continue;
+        float s = (k == 0) ? s1 : s2, t = (k == 0) ? t1 : t2, dn = (k == 0) ? d1 : d2;
+        vec4 c = TdeSegContribution(a, b, i, s, t, dn);
+        vec4 v0 = TdeTex(1, i), v1 = TdeTex(1, i + 1);
+        vec3 vel = mix(v0.xyz, v1.xyz, t);
+        float T = mix(v0.w, v1.w, t);
+        float g = TdeSoftG(StarFreqRatio(c.xyz, vel, P, E));
+        // свежая струя - раскалённое вещество звезды, ярче; в кольце газ разрежен
+        float heat = clamp(T / g_starC.y, 1.0, 2.0);
+        float bright = mix(0.85, 0.5, clamp(heat - 1.0, 0.0, 1.0));
+        vec3 col = DonorColor(T * g) * min(g * g * g, 2.0) * g_starC.z * bright;
+        tau += c.w; em += col * c.w;
+    }
+    tau *= sf; em *= sf;
+    if (tau < 1e-5) return vec4(0.0);
+    float alpha = 1.0 - exp(-tau);
+    return vec4(em / tau * alpha, alpha);
+}
+
+// Кольцо из газа, который ударился сам о себя: тонкий слой в плоскости диска.
+// Плотность по радиусу - из частиц (g_tdeRing), узор крутится по Кеплеру и
+// закручен в спираль, как у самого диска.
+float TdeRingAt(float r) {
+    float b = (r - g_tdeRingP.x) / (g_tdeRingP.y - g_tdeRingP.x) * 32.0 - 0.5;
+    int b0 = int(floor(b)); float f = b - float(b0);
+    float v0 = (b0 >= 0 && b0 < 32) ? g_tdeRing[b0] : 0.0;
+    float v1 = (b0 + 1 >= 0 && b0 + 1 < 32) ? g_tdeRing[b0 + 1] : 0.0;
+    return mix(v0, v1, f);
+}
+vec4 TdeRingSample(vec3 a, vec3 b, vec4 P, float E) {
+    if (a.y * b.y > 0.0) return vec4(0.0);
+    vec3 p = mix(a, b, a.y / (a.y - b.y));
+    float r = length(p.xz);
+    if (r < g_tdeRingP.x || r > g_tdeRingP.y) return vec4(0.0);
+    float rho = TdeRingAt(r);
+    if (rho < 1e-4) return vec4(0.0);
+    float Om = sqrt(CONST_M / (r * r * r));
+    float lr = log(r);
+    // Узор крутится вместе с газом (внутри быстрее). За долгое время он намотался бы
+    // в тонкие кольца, поэтому, как у диска, два слоя по очереди проявляются заново.
+    float Tc = 260.0;
+    float cyc = g_tdeRingP.z / Tc;
+    float w0 = 1.0 - smoothstep(0.32, 0.5, abs(fract(cyc) - 0.5));
+    float nz = 0.0;
+    for (int k = 0; k < 2; k++) {
+        float wk = (k == 0) ? w0 : 1.0 - w0;
+        if (wk < 0.001) continue;
+        float sh = cyc + 0.5 * float(k);
+        float tk = (fract(sh) - 0.5) * Tc;
+        float seed = mod(floor(sh) * 13.0 + float(k) * 29.0, 97.0);
+        float phi = atan(p.z, p.x) + Om * tk;
+        vec2 q = vec2(cos(phi), sin(phi));
+        float sp = phi + 3.0 * lr;                                // закрутка
+        float n = PerlinNoise(vec3(q * 2.2 + seed, lr * 4.0)) * 0.6 + PerlinNoise(vec3(cos(sp) * 3.0 + seed, sin(sp) * 3.0, lr * 7.0)) * 0.5
+                + PerlinNoise(vec3(cos(sp) * 8.0, sin(sp) * 8.0 + seed, lr * 12.0)) * 0.25;
+        nz += wk * n;
+    }
+    float dens = rho * (0.35 + 0.65 * smoothstep(-0.55, 0.75, nz));
+    vec3 dir = normalize(b - a);
+    float tau = dens * 0.55 / max(abs(dir.y), 0.1);
+    float alpha = 1.0 - exp(-tau);
+    int bi = clamp(int((r - g_tdeRingP.x) / (g_tdeRingP.y - g_tdeRingP.x) * 32.0), 0, 31);
+    float T = g_tdeRingT[bi];
+    vec3 v = Om * vec3(p.z, 0.0, -p.x);
+    float g = TdeSoftG(StarFreqRatio(p, v, P, E));
+    // внешний край мягкий: газ там редкий
+    alpha *= smoothstep(g_tdeRingP.y, g_tdeRingP.y * 0.6, r);
+    vec3 col = DonorColor(T * g) * min(g * g * g, 2.0) * g_starC.z * 0.42;
+    return vec4(col * alpha, alpha);
+}
+
+vec4 TdeColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
+    Result = StarBlend(Result, TdeStreamSample(A, B, P, E));
+    return TdeStarColor(Result, A, B, P, E, phase);
 }
 
 TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBlackHoleRelativePosRs, vec4 iBlackHoleRelativeDiskNormal, vec4 iBlackHoleRelativeDiskTangen, float iUniverseSign)
@@ -1992,6 +2241,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         LastX_ingoing = X_ingoing; LastP_cov_ingoing = P_cov_ingoing;
     }
 
+    vec3 TdeLast = X.xyz;
     while (bShouldContinueMarchRay) {
         DistanceToBlackHole = length(X.xyz);
         if (DistanceToBlackHole > RaymarchingBoundary) { bShouldContinueMarchRay = false; bWaitCalBack = true; break; }
@@ -2084,6 +2334,22 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
            }
         }
 
+        if (g_tdeOn == 1 && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99) {
+            // у дыры шаги луча крошечные; струя проверяется по хордам ~0.1 r - иначе
+            // сотни проверок на луч (кадр считался втрое дольше)
+            if (Count == 0) TdeLast = LastX_ingoing.xyz;
+            // кольцо - на каждом шаге: у дыры хорда пересекает плоскость не там, где луч
+            // кольцо лежит посреди диска; жёстко умножать на его непрозрачность нельзя -
+            // проступали ступеньки, которыми диск копит непрозрачность
+            vec4 rs = TdeRingSample(LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved);
+            float rk = pow(max(1.0 - Result.a, 0.0), 0.35);
+            Result.rgb += rs.rgb * rk;
+            Result.a += (1.0 - Result.a) * rs.a * 0.6;
+            if (length(X_ingoing.xyz - TdeLast) > max(1.0, 0.22 * length(X_ingoing.xyz))) {
+                Result = TdeColor(Result, TdeLast, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.61 * float(Count)));
+                TdeLast = X_ingoing.xyz;
+            }
+        }
         if ((g_starOn == 1 || g_spiralOn == 1) && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99)
             Result = StarColor(Result, LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.37 * float(Count)));
         if (g_grid == 2 && LastX.y * X.y < 0.0 && Result.a < 0.99) Result = PlaneGrid(Result, X, LastX, EventHorizonR);

@@ -11,6 +11,7 @@
 #include "Tesseract.h"
 #include "Binary.h"
 #include "Star.h"
+#include "Tde.h"
 #include "FreeFall.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -130,7 +131,7 @@ bool Application::ApplySet(const char* kv) {
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
         {"stardist", &state.starDist}, {"starq", &state.starQ}, {"starfill", &state.starFill}, {"startemp", &state.starTemp},
         {"starbright", &state.starBright}, {"starorbit", &state.starOrbitSpeed}, {"starphase", &state.starPhase}, {"starlife", &state.starLife},
-        {"startime", &state.starTime}, {"spiral", &state.spiralLeft}, {"feed", &state.feed}, {"consumespeed", &state.starConsumeSpeed},
+        {"startime", &state.starTime}, {"tdeskip", &state.tdeSkip}, {"tdespeed", &state.tdeSpeed}, {"tdeincl", &state.tdeIncl}, {"tdeomega", &state.tdeOmega}, {"tdebeta", &state.tdeBeta}, {"tdestar", &state.tdeStarR}, {"tdecirc", &state.tdeCirc}, {"spiral", &state.spiralLeft}, {"feed", &state.feed}, {"consumespeed", &state.starConsumeSpeed},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
@@ -143,6 +144,8 @@ bool Application::ApplySet(const char* kv) {
     if (k == "reset") { state.resetRequest = v > 0.5f; return true; }
     if (k == "grid") { state.gridMode = (int)v; return true; }
     if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
+    if (k == "tde") { state.tdeOn = v > 0.5f; state.tdeRequest = state.tdeOn; return true; }
+    if (k == "tdeview") { state.tdeViewRequest = v > 0.5f; return true; }
     if (k == "star") { state.starOn = v > 0.5f; return true; }
     if (k == "consume") { state.starConsume = v > 0.5f; return true; }
     if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
@@ -226,6 +229,40 @@ void Application::ApplyCamPath(float t) {
     float roll = k1.roll + (k2.roll - k1.roll) * s;
     if (k1.fov > 0 && k2.fov > 0) state.fovDeg = k1.fov + (k2.fov - k1.fov) * s;
     PlaceCamera(p, l, roll * 0.01745329f);
+}
+
+// Камера-оператор для разрыва звезды: до разрыва держит в кадре звезду и дыру,
+// после - плавно подъезжает к дыре, где газ закручивается. Направление взгляда
+// выбирается один раз на запуск: сбоку от орбиты и сверху.
+void Application::UpdateTdeCamera(float dt) {
+    const tde::Sim& g = tde::G();
+    if (!state.tdeOn || !state.tdeFollow || !g.active) { tdeCamInit = false; return; }
+    float sx = (float)g.sx[0], sy = (float)g.sx[1], sz = (float)g.sx[2];
+    float sr = std::sqrt(sx * sx + sy * sy + sz * sz) + 1e-3f;
+    if (!tdeCamInit) {
+        float h = std::sqrt(sx * sx + sz * sz) + 1e-3f;
+        float dx = sx / h, dz = sz / h;
+        float d[3] = {-dz - 0.25f * dx, 0.5f, dx - 0.25f * dz};
+        float l = std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+        for (int i = 0; i < 3; i++) tdeCamDir[i] = d[i] / l;
+    }
+    float tgt[3], D;
+    float B = state.bhSize;
+    if (!g.disrupted) {
+        for (int i = 0; i < 3; i++) tgt[i] = 0.42f * (float)g.sx[i];
+        D = std::fmax(0.8f * sr + 22.0f * B, 42.0f * B);
+    } else {
+        float age = (float)(g.t - g.tDis);
+        float k = std::fmin(1.0f, age / 500.0f); k = k * k * (3 - 2 * k);
+        for (int i = 0; i < 3; i++) tgt[i] = (1.0f - k) * 0.3f * (float)g.sx[i];
+        D = (1.0f - k) * 40.0f * B + k * 48.0f * B;
+    }
+    float pos[3];
+    for (int i = 0; i < 3; i++) pos[i] = tgt[i] + tdeCamDir[i] * D;
+    float a = tdeCamInit ? std::fmin(1.0f, 1.6f * dt) : 1.0f;
+    for (int i = 0; i < 3; i++) { tdeCamP[i] += (pos[i] - tdeCamP[i]) * a; tdeCamT[i] += (tgt[i] - tdeCamT[i]) * a; }
+    tdeCamInit = true;
+    PlaceCamera(tdeCamP, tdeCamT); releaseFrames = 2;
 }
 
 void Application::PlaceCamera(const float pos[3], const float target[3], float roll) {
@@ -491,6 +528,7 @@ void Application::Run() {
             audio.SetDrone(base * g, state.droneSound ? state.droneVolume * (0.35f + 0.65f * closeK) : 0.0f);
         }
         star::Step(state, dt);
+        tde::Step(state, dt);
         if (binary::Step(state, dt))
             std::cerr << "merge: mass " << state.merged.mass << " spin " << state.merged.spin
                       << " radiated " << state.merged.radiated << " at frame " << frame << "\n";
@@ -507,6 +545,23 @@ void Application::Run() {
             state.binViewRequest = false;
             float a = state.bh2Dist;
             float p[3] = {-0.75f * a, 0.23f * a, 4.2f * a}, t[3] = {0, 0, 0};
+            PlaceCamera(p, t); releaseFrames = 3;
+        }
+        UpdateTdeCamera(dt);
+        if (state.tdeViewRequest) {
+            // спереди и сверху: дыра в центре, звезда прилетает сбоку
+            state.tdeViewRequest = false;
+            // откуда прилетит звезда: та же парабола, что в tde::Start
+            const tde::Sim& ts = tde::G();
+            double sp[3];
+            if (ts.active && !ts.disrupted) { for (int i = 0; i < 3; i++) sp[i] = ts.sx[i]; }
+            else { tde::Sim keep = tde::G(); tde::Start(state); for (int i = 0; i < 3; i++) sp[i] = tde::G().sx[i]; tde::G() = keep; }
+            float sr = (float)std::sqrt(sp[0]*sp[0] + sp[2]*sp[2]) + 1e-3f;
+            float dx = (float)sp[0] / sr, dz = (float)sp[2] / sr;     // к звезде по горизонтали
+            float px = -dz, pz = dx;                                    // поперёк
+            float t[3] = {0.3f * (float)sp[0], 0.0f, 0.3f * (float)sp[2]};
+            float D = 0.95f * sr + 25.0f * state.bhSize;
+            float p[3] = {t[0] + px * D - dx * 0.2f * D, 0.38f * D, t[2] + pz * D - dz * 0.2f * D};
             PlaceCamera(p, t); releaseFrames = 3;
         }
         if (state.starViewRequest) {

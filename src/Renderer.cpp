@@ -6,6 +6,7 @@
 #include <cmath>
 #include "Binary.h"
 #include "Star.h"
+#include "Tde.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../extern/glfw/deps/stb_image_write.h"
@@ -238,7 +239,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_stopBackground"), state.stopBackground);
     {
         // съеденная звезда питает диск: он плавно разгорается (до +45%)
-        float fb = state.starOn ? 1.0f + 0.45f * state.feed : 1.0f;
+        float fb = (state.starOn || state.tdeOn) ? 1.0f + 0.25f * state.feed : 1.0f;
         glUniform3f(glGetUniformLocation(prog, "g_iDiskColor"), state.diskColor[0] * fb, state.diskColor[1] * fb, state.diskColor[2] * fb);
     }
     glUniform1f(glGetUniformLocation(prog, "g_dopplerColor"), state.dopplerColor ? state.dopplerStrength : 0.0f);
@@ -289,6 +290,21 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4fv(glGetUniformLocation(prog, "g_spiral"), 1, sd.spiral);
             glUniform4fv(glGetUniformLocation(prog, "g_spiral2"), 1, sd.spiral2);
             glUniform1i(glGetUniformLocation(prog, "g_spiralOn"), state.starOn && state.spiralLeft > 0.003f ? 1 : 0);
+            if (!state.starOn) {
+                // температура и яркость нужны и звезде, которую рвёт дыра
+                glUniform4f(glGetUniformLocation(prog, "g_starC"), 0.0f, state.starTemp, state.starBright, 0.0f);
+            }
+            const tde::Sim& ts = tde::G();
+            bool tdeOn = state.tdeOn && ts.active;
+            glUniform1i(glGetUniformLocation(prog, "g_tdeOn"), tdeOn ? 1 : 0);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeStar"), (float)ts.sx[0], (float)ts.sx[1], (float)ts.sx[2], (float)ts.Rstar);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeAxis"), ts.axis[0], ts.axis[1], ts.axis[2], ts.stretch);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeStarVel"), (float)ts.sv[0], (float)ts.sv[1], (float)ts.sv[2], 0.0f);
+            glUniform4fv(glGetUniformLocation(prog, "g_tdeSup"), 8, &ts.sup[0][0]);
+            glUniform1fv(glGetUniformLocation(prog, "g_tdeRing"), tde::Sim::RB, ts.ring);
+            glUniform1fv(glGetUniformLocation(prog, "g_tdeRingT"), tde::Sim::RB, ts.ringT);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeRingP"), ts.ringR0, ts.ringR1, (float)std::fmod(ts.t, 100000.0), 0.0f);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeMisc"), ts.disrupted ? ts.streamFade : 0.0f, ts.starFade, 0.0f, 0.0f);
         }
         // диск главной обрезан приливом второй
         if (state.binary) glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), std::fmax(bd.disk1Outer, 3.0f * state.bhSize));
@@ -367,6 +383,20 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glBindTexture(GL_TEXTURE_2D_ARRAY, snapArr);
     glUniform1i(glGetUniformLocation(progA, "g_snaps"), 6);
     glUniform1i(glGetUniformLocation(progA, "g_snapCount"), snapCount);
+    {
+        // куски газа разорванной звезды (Tde.h)
+        if (!tdeTex) {
+            glGenTextures(1, &tdeTex);
+            glBindTexture(GL_TEXTURE_2D, tdeTex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, tde::N, 4, 0, GL_RGBA, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        }
+        glActiveTexture(GL_TEXTURE0 + 7);
+        glBindTexture(GL_TEXTURE_2D, tdeTex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tde::N, 4, GL_RGBA, GL_FLOAT, &tde::G().tex[0][0][0]);
+        glUniform1i(glGetUniformLocation(progA, "g_tdeTex"), 7);
+    }
     glUniform1i(glGetUniformLocation(progA, "g_skyMode"), (state.skyMode == 1 && skyLoaded) ? 1 : 0);
     glUniform1f(glGetUniformLocation(progA, "g_skyExposure"), state.skyExposure);
     {

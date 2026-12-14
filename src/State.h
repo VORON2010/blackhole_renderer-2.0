@@ -88,6 +88,20 @@ struct SimulationState {
     bool  starConsume = false;   // поглощение: орбита сжимается, звезда перетекает в диск
     float starConsumeSpeed = 1.0f;
     bool  starViewRequest = false;
+    // Разрыв звезды дырой (Tde.h)
+    bool  tdeOn = false;
+    bool  tdeRequest = false;    // начать заново
+    float tdeSkip = 0.0f;        // для тестов: сразу промотать столько ед. времени
+    float tdeSpeed = 60.0f;      // ед. M в секунду
+    float tdeStarR = 3.0f;       // радиус звезды, Rs
+    float tdeTidalR = 15.0f;     // приливный радиус, Rs
+    float tdeBeta = 1.3f;        // во сколько раз перицентр глубже приливного радиуса
+    float tdeStartR = 90.0f;
+    float tdeIncl = 22.0f;       // наклон орбиты к диску, градусы
+    float tdeOmega = 40.0f;      // поворот орбиты вокруг оси
+    float tdeCirc = 1.0f;        // как быстро газ закручивается в кольцо
+    bool  tdeViewRequest = false;
+    bool  tdeFollow = true;      // камера сама следит за событием
     float spiralLeft = 0.0f;     // сколько газа ещё наматывается на диск (после звезды докручивается)
     float feed = 0.0f;           // сколько уже съедено: диск понемногу разгорается
     // гравитационные волны: видимость на небе и звук

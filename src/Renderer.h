@@ -56,6 +56,7 @@ private:
     GLuint VAO, VBO;
     GLuint timerQuery[2] = {0, 0};
     GLuint noiseTex = 0;
+    GLuint tdeTex = 0;
     GLuint skyTex = 0;
     GLuint ehtTex = 0;
     GLuint snapArr = 0, snapFbo = 0, snapTex = 0;
