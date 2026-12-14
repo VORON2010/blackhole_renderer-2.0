@@ -231,22 +231,23 @@ vec3 PulsarSurface(int i, vec3 n, float mu, float g) {
     float f = GFbm(flow * 2.2, 6);
     // яркие жгуты - токи вдоль силовых линий
     float vein = 1.0 - abs(GNoise(GWarp(q * 4.5 + vec3(t * 0.2, 0.0, 0.0), 0.7)));
-    vein = pow(vein, 5.0);
-    float vein2 = pow(1.0 - abs(GNoise(flow * 7.0 + 3.0)), 7.0);
+    vein = pow(vein, 9.0);
+    float vein2 = pow(1.0 - abs(GNoise(flow * 7.0 + 3.0)), 12.0);
     // ячейки конвекции в плазме
     vec2 wc = Worley3(flow * 5.0);
     float cell = smoothstep(0.0, 0.3, wc.y - wc.x);
-    float I = Tm * (0.55 + 0.3 * f + 0.12 * cell) + (mag ? 0.35 : 0.55) * vein + (mag ? 0.15 : 0.3) * vein2;
+    // основа - сама плазма (перепады мягкие), жгуты - тонкие и не ярче шапок
+    float I = Tm * (0.5 + 0.22 * f + 0.08 * cell) + (mag ? 0.07 : 0.22) * vein + (mag ? 0.03 : 0.1) * vein2;
     if (mag) {
         // у магнетара поле закручено: жгуты вытянуты вдоль широт
         vec3 e1 = normalize(cross(S, abs(S.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
         float la = asin(clamp(dot(q, S), -1.0, 1.0)), lo = atan(dot(q, cross(S, e1)), dot(q, e1));
         float tw = la * 5.0 + 0.9 * sin(lo + la * 2.0);
         float twist = pow(1.0 - abs(GNoise(vec3(cos(lo) * 1.2, sin(lo) * 1.2, tw * 3.0) + vec3(0.0, 0.0, t * 0.15))), 6.0);
-        I += 0.35 * twist;
+        I += 0.04 * twist;
     }
     // горячие шапки там, где в кору бьют частицы из магнитосферы
-    I += 1.1 * exp(-th * th / 0.025) * (0.8 + 0.2 * GNoise(q * 20.0 + t));
+    I += 0.6 * exp(-th * th / 0.025) * (0.8 + 0.2 * GNoise(q * 20.0 + t));
     // плотная атмосфера светится и с краю: мягкое потемнение, центр ярче
     I *= 0.62 + 0.38 * pow(max(mu, 0.0), 0.5);
     // маяк: когда луч смотрит на нас, звезда вспыхивает
@@ -255,10 +256,10 @@ vec3 PulsarSurface(int i, vec3 n, float mu, float g) {
     vec3 c1 = mag ? vec3(0.45, 0.2, 1.0) : vec3(0.05, 0.38, 0.95);
     vec3 c2c = mag ? vec3(0.85, 0.6, 1.0) : vec3(0.3, 0.85, 1.0);
     vec3 c3 = vec3(0.92, 0.97, 1.0);
-    vec3 col = mix(c0, c1, smoothstep(0.1, 0.55, I));
-    col = mix(col, c2c, smoothstep(0.5, 0.95, I));
-    col = mix(col, c3, smoothstep(0.95, 1.6, I));
-    col *= 0.35 + 0.7 * min(I, 1.8);
+    vec3 col = mix(c0, c1, smoothstep(0.15, 0.6, I));
+    col = mix(col, c2c, smoothstep(0.6, 1.0, I));
+    col = mix(col, c3, smoothstep(1.0, 1.5, I));
+    col *= (0.25 + 0.5 * min(I, 1.6)) * 0.7;
     return col * pow(g, 1.5) * g_bodyM[i].w * g_bodyC[i].rgb;
 }
 

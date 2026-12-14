@@ -26,36 +26,81 @@ void UIManager::Init(GLFWwindow* window) {
     static const ImWchar extra[] = {0x0370, 0x03FF, 0x2000, 0x209F, 0x2190, 0x22FF, 0};
     rb.AddRanges(extra);
     rb.BuildRanges(&ranges);
-    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\Arial.ttf", 16.0f, NULL, ranges.Data);
+    // Segoe UI - системный шрифт Windows, ровнее Arial на мелком кегле; нет - Arial
+    FILE* f = std::fopen("C:\\Windows\\Fonts\\segoeui.ttf", "rb");
+    if (f) { std::fclose(f); io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 17.0f, NULL, ranges.Data); }
+    else io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\Arial.ttf", 16.0f, NULL, ranges.Data);
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
+    // Тёмно-серая тема в духе Blender: ровные плоскости, тонкие границы, один
+    // приглушённый синий для активного - без свечения и ярких акцентов.
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 8.0f;
-    style.FrameRounding = 6.0f;
-    style.PopupRounding = 6.0f;
-    style.ScrollbarRounding = 6.0f;
-    style.GrabRounding = 6.0f;
-    style.TabRounding = 6.0f;
-    style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+    style.WindowRounding = 4.0f;
+    style.ChildRounding = 3.0f;
+    style.FrameRounding = 3.0f;
+    style.PopupRounding = 3.0f;
+    style.ScrollbarRounding = 3.0f;
+    style.GrabRounding = 3.0f;
+    style.TabRounding = 3.0f;
+    style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
+    style.WindowPadding = ImVec2(12, 10);
+    style.FramePadding = ImVec2(8, 4);
+    style.ItemSpacing = ImVec2(8, 6);
+    style.ItemInnerSpacing = ImVec2(6, 4);
+    style.IndentSpacing = 14.0f;
+    style.ScrollbarSize = 12.0f;
+    style.GrabMinSize = 10.0f;
+    style.WindowBorderSize = 1.0f;
+    style.FrameBorderSize = 0.0f;
+    style.TabBorderSize = 0.0f;
 
-    ImVec4* colors = style.Colors;
-    colors[ImGuiCol_WindowBg] = ImVec4(0.06f, 0.06f, 0.06f, 0.94f);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.16f, 0.17f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.23f, 0.23f, 0.25f, 1.00f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.28f, 0.28f, 0.30f, 1.00f);
-    colors[ImGuiCol_TitleBg] = ImVec4(0.04f, 0.04f, 0.04f, 1.00f);
-    colors[ImGuiCol_TitleBgActive] = ImVec4(0.04f, 0.04f, 0.04f, 1.00f);
-    colors[ImGuiCol_CheckMark] = ImVec4(0.90f, 0.90f, 0.90f, 1.00f);
-    colors[ImGuiCol_SliderGrab] = ImVec4(0.70f, 0.70f, 0.70f, 1.00f);
-    colors[ImGuiCol_SliderGrabActive] = ImVec4(0.90f, 0.90f, 0.90f, 1.00f);
-    colors[ImGuiCol_Button] = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.27f, 0.27f, 0.29f, 1.00f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.33f, 0.33f, 0.35f, 1.00f);
-    colors[ImGuiCol_Header] = ImVec4(0.18f, 0.18f, 0.19f, 1.00f);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.23f, 0.23f, 0.25f, 1.00f);
-    colors[ImGuiCol_HeaderActive] = ImVec4(0.27f, 0.27f, 0.29f, 1.00f);
+    ImVec4* c = style.Colors;
+    auto g = [](float v, float a = 1.0f) { return ImVec4(v, v, v * 1.04f, a); };
+    const ImVec4 acc(0.30f, 0.45f, 0.64f, 1.0f), accHi(0.38f, 0.54f, 0.74f, 1.0f);
+    c[ImGuiCol_Text] = g(0.87f);
+    c[ImGuiCol_TextDisabled] = g(0.53f);
+    c[ImGuiCol_WindowBg] = g(0.115f, 0.96f);
+    c[ImGuiCol_ChildBg] = g(0.10f, 0.0f);
+    c[ImGuiCol_PopupBg] = g(0.10f, 0.98f);
+    c[ImGuiCol_Border] = g(0.21f, 1.0f);
+    c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_FrameBg] = g(0.175f);
+    c[ImGuiCol_FrameBgHovered] = g(0.215f);
+    c[ImGuiCol_FrameBgActive] = g(0.245f);
+    c[ImGuiCol_TitleBg] = g(0.085f);
+    c[ImGuiCol_TitleBgActive] = g(0.095f);
+    c[ImGuiCol_TitleBgCollapsed] = g(0.085f, 0.8f);
+    c[ImGuiCol_MenuBarBg] = g(0.10f);
+    c[ImGuiCol_ScrollbarBg] = g(0.10f, 0.0f);
+    c[ImGuiCol_ScrollbarGrab] = g(0.25f);
+    c[ImGuiCol_ScrollbarGrabHovered] = g(0.31f);
+    c[ImGuiCol_ScrollbarGrabActive] = g(0.36f);
+    c[ImGuiCol_CheckMark] = ImVec4(0.62f, 0.75f, 0.92f, 1.0f);
+    c[ImGuiCol_SliderGrab] = acc;
+    c[ImGuiCol_SliderGrabActive] = accHi;
+    c[ImGuiCol_Button] = g(0.22f);
+    c[ImGuiCol_ButtonHovered] = g(0.28f);
+    c[ImGuiCol_ButtonActive] = acc;
+    c[ImGuiCol_Header] = g(0.165f);
+    c[ImGuiCol_HeaderHovered] = g(0.21f);
+    c[ImGuiCol_HeaderActive] = g(0.24f);
+    c[ImGuiCol_Separator] = g(0.22f);
+    c[ImGuiCol_SeparatorHovered] = acc;
+    c[ImGuiCol_SeparatorActive] = accHi;
+    c[ImGuiCol_ResizeGrip] = g(0.25f, 0.4f);
+    c[ImGuiCol_ResizeGripHovered] = acc;
+    c[ImGuiCol_ResizeGripActive] = accHi;
+    c[ImGuiCol_Tab] = g(0.14f);
+    c[ImGuiCol_TabHovered] = g(0.24f);
+    c[ImGuiCol_TabActive] = g(0.205f);
+    c[ImGuiCol_TabUnfocused] = g(0.13f);
+    c[ImGuiCol_TabUnfocusedActive] = g(0.18f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(0.30f, 0.45f, 0.64f, 0.45f);
+    c[ImGuiCol_NavHighlight] = acc;
+    c[ImGuiCol_PlotLines] = g(0.6f);
+    c[ImGuiCol_PlotHistogram] = acc;
 }
 
 void UIManager::Shutdown() {
@@ -310,7 +355,13 @@ static void DrawMap(SimulationState& s) {
     std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.depth > b.depth; });
     struct Dot { ImVec2 c; int idx; float r; };
     std::vector<Dot> mapDots;
-    std::vector<ImVec2> labels;
+    std::vector<ImVec4> labels;   // занятые подписями прямоугольники
+    // место под подпись выбранного тела занято заранее - остальные её обходят
+    if (real && s.bodySel >= 0 && s.bodySel < (int)s.bodies.size()) {
+        ImVec2 c = pr.P(s.bodies[s.bodySel].pos);
+        ImVec2 ts = ImGui::CalcTextSize(s.bodies[s.bodySel].name);
+        labels.push_back(ImVec4(c.x + 8, c.y - 8, c.x + 8 + ts.x, c.y - 8 + ts.y));
+    }
 
     auto dropLine = [&](const auto* p) {
         float ys = real ? (float)pr.o3[1] : std::fmax(bodies::SheetHeight(s, (float)p[0], (float)p[2], edge), floorY);
@@ -391,8 +442,11 @@ static void DrawMap(SimulationState& s) {
             if (it.idx == s.bodySel) dl->AddCircle(c, rp + 4.0f, IM_COL32(255, 255, 255, 150), 24, 1.0f);
             mapDots.push_back({c, it.idx, rp});
             bool show = s.bodies.size() <= 5 || real;
-            if (show && real) for (const ImVec2& lp : labels) if (std::fabs(lp.x - c.x) < 40.0f && std::fabs(lp.y - c.y) < 12.0f) { show = it.idx == s.bodySel; break; }
-            if (show) { dl->AddText(ImVec2(c.x + rp + 4, c.y - 7), IM_COL32(205, 210, 218, 165), b.name); labels.push_back(c); }
+            ImVec2 ts = ImGui::CalcTextSize(b.name);
+            ImVec4 r(c.x + rp + 4, c.y - 8, c.x + rp + 4 + ts.x, c.y - 8 + ts.y);
+            if (show && real && it.idx != s.bodySel) for (const ImVec4& q : labels)
+                if (r.x < q.z && r.z > q.x && r.y < q.w && r.w > q.y) { show = it.idx == s.bodySel; break; }
+            if (show) { dl->AddText(ImVec2(r.x, r.y), IM_COL32(205, 210, 218, 165), b.name); labels.push_back(r); }
         } else {
             // камера и её обзор (по горизонтали)
             ImVec2 c = pr.P(s.camPos);
@@ -437,6 +491,11 @@ static void DrawMap(SimulationState& s) {
     char t[96];
     if (s.tessBlend > 0.5f) std::snprintf(t, sizeof(t), u8"камера: за сингулярностью");
     else if (s.bhOn) std::snprintf(t, sizeof(t), u8"камера: r = %.1f Rs", s.readR / (2.0f * m1));
+    else if (real) {
+        double au = camR / bodies::kAU;
+        if (au >= 0.01) std::snprintf(t, sizeof(t), u8"камера: %.2f а.е. от центра", au);
+        else std::snprintf(t, sizeof(t), u8"камера: %.0f тыс. км от центра", camR);
+    }
     else std::snprintf(t, sizeof(t), u8"камера: %.1f от центра", camR);
     dl->AddText(ImVec2(o.x + 10, o.y + H - 20), cText, t);
     const char* hint = s.mapFollow ? u8"тянуть - повернуть" : u8"двойной щелчок - за камерой";
@@ -670,11 +729,37 @@ static void DrawBodiesPanel(SimulationState& state) {
 
 void UIManager::Render(SimulationState& state, float fps, float ramMB, float screenshotTimer, int currentFrame, unsigned int fboB_id, int renderW) {
     if (state.showSettings) {
-        ImGui::Begin(u8"Панель Управления", &state.showSettings, ImGuiWindowFlags_AlwaysAutoResize);
+        // панель слева, фиксированной ширины, с прокруткой; разделы - вкладками
+        ImGuiIO& pio = ImGui::GetIO();
+        ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(460, std::fmin(pio.DisplaySize.y - 24.0f, 860.0f)), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(360, 200), ImVec2(900, pio.DisplaySize.y - 24.0f));
+        ImGui::Begin(u8"Панель Управления", &state.showSettings);
+        // пока сам не выбрал вкладку - открыта та, что подходит к сцене
+        static int uiTab = 0;
+        static bool tabPicked = false;
+        int forceTab = -1;
+        if (!tabPicked) { int want = state.bodies.empty() ? 0 : 1; if (want != uiTab) forceTab = want; }
+        if (ImGui::Button(u8"Сбросить сцену")) state.resetRequest = true;
+        ImGui::SameLine();
+        ImGui::TextDisabled("Ctrl+R");
+        ImGui::Spacing();
+        if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
+            static const char* tn[] = {u8"Дыра", u8"Звёзды и планеты", u8"Полёт", u8"Графика"};
+            for (int t = 0; t < 4; t++) {
+                ImGuiTabItemFlags fl = (forceTab == t) ? ImGuiTabItemFlags_SetSelected : 0;
+                if (ImGui::BeginTabItem(tn[t], nullptr, fl)) {
+                    if (t != uiTab && forceTab != t) tabPicked = true;
+                    uiTab = t;
+                    ImGui::EndTabItem();
+                }
+            }
+            ImGui::EndTabBar();
+        }
+        ImGui::BeginChild("tabbody", ImVec2(0, 0), false);
+        ImGui::PushItemWidth(-200.0f);
 
-        if (ImGui::Button(u8"Сбросить сцену (Ctrl+R)")) state.resetRequest = true;
-
-        if (ImGui::CollapsingHeader(u8"Физика Черной Дыры", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (uiTab == 0 && ImGui::CollapsingHeader(u8"Физика Черной Дыры", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat(u8"Масса ЧД (размер)", &state.bhSize, 0.1f, 5.0f);
             ImGui::SliderFloat(u8"Размер диска", &state.outerRadiusRs, 5.0f, 50.0f);
             ImGui::SliderFloat(u8"Спин (Вращение a)", &state.spin, 0.0f, 0.999f);
@@ -696,9 +781,9 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::SliderFloat(u8"Скорость вращения диска", &state.diskRotSpeed, 0.0f, 60.0f);
         }
 
-        DrawBodiesPanel(state);
+        if (uiTab == 1) DrawBodiesPanel(state);
 
-        if (ImGui::CollapsingHeader(u8"Двойная система", state.binary ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+        if (uiTab == 0 && ImGui::CollapsingHeader(u8"Двойная система", state.binary ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             // готовые пары: масса второй, спины, расстояние, сближение
             auto preset = [&](float q, float s1, float s2, float dist, bool insp, float boost) {
                 state.binary = true; state.bh2Mass = q; state.spin = s1; state.bh2Spin = s2;
@@ -750,7 +835,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                                    state.merged.mass, state.merged.spin, 100.0f * state.merged.radiated / (state.merged.mass + state.merged.radiated));
         }
 
-        if (ImGui::CollapsingHeader(u8"Дыра ест звезду", state.tdeOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+        if (uiTab == 0 && ImGui::CollapsingHeader(u8"Дыра ест звезду", state.tdeOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             const tde::Sim& ts = tde::G();
             {
                 const char* modes[] = {u8"Кинематографичный", u8"Реалистичный", u8"Статичный"};
@@ -780,7 +865,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::TextDisabled(u8"Изменения орбиты - с кнопки «Заново»");
         }
 
-        if (ImGui::CollapsingHeader(u8"Звезда рядом", state.starOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+        if (uiTab == 0 && ImGui::CollapsingHeader(u8"Звезда рядом", state.starOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             if (ImGui::Button(u8"Статичное поедание")) state.staticEatRequest = true;
             ImGui::SameLine(); ImGui::TextDisabled(u8"звезда без конца перетекает в диск");
             ImGui::Checkbox(u8"Звезда", &state.starOn);
@@ -807,7 +892,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             }
         }
 
-        if (ImGui::CollapsingHeader(u8"Полёт и часы", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (uiTab == 2 && ImGui::CollapsingHeader(u8"Полёт и часы", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (!state.ff.active) {
                 if (ImGui::Button(u8"Свободное падение (G)")) state.ffRequest = 1;
                 ImGui::SameLine();
@@ -830,7 +915,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             }
         }
 
-        if (ImGui::CollapsingHeader(u8"За сингулярностью", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (uiTab == 0 && ImGui::CollapsingHeader(u8"За сингулярностью", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::RadioButton(u8"По физике", &state.interiorMode, 2); ImGui::SameLine();
             ImGui::RadioButton(u8"Фрактал", &state.interiorMode, 1); ImGui::SameLine();
             ImGui::RadioButton(u8"Тессеракт", &state.interiorMode, 0);
@@ -850,7 +935,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::Checkbox(u8"Карта сингулярности (K)", &state.showSingMap);
         }
 
-        if (ImGui::CollapsingHeader(u8"Камера", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (uiTab == 2 && ImGui::CollapsingHeader(u8"Камера", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat(u8"Скорость камеры", &state.moveSpeed, 0.1f, 50.0f);
             ImGui::Checkbox(u8"Карта (M)", &state.showMap);
 
@@ -894,7 +979,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), u8"Хоткеи: F6 (добавить), F7 (старт/стоп)");
         }
 
-        if (ImGui::CollapsingHeader(u8"Эффекты и Графика", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (uiTab == 3 && ImGui::CollapsingHeader(u8"Эффекты и Графика", ImGuiTreeNodeFlags_DefaultOpen)) {
             {
                 const char* rl[] = {u8"Авто (без лагов)", "540p", "720p", "1080p", "1440p", u8"4K (2160p)", u8"Своё"};
                 const int rh[] = {0, 540, 720, 1080, 1440, 2160, 0};
@@ -961,6 +1046,8 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             if (ImGui::Checkbox(u8"Радиотелескоп (карта в децибелах)", &state.telescopeMode) && state.telescopeMode) state.ehtMode = false;
             ImGui::Checkbox(u8"Пикселизация (8-bit)", &state.pixelateMode);
         }
+        ImGui::PopItemWidth();
+        ImGui::EndChild();
         ImGui::End();
     }
 
