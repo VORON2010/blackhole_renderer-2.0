@@ -189,7 +189,9 @@ inline Derived Compute(const SimulationState& s, bool withStream = true) {
     // Пока звезда теряет массу, она заполняет полость, а полость сжимается вместе
     // с массой (R_L ~ q^1/3). Только самый остаток в конце тихо растворяется.
     float melt = s.starLife < 0.03f ? std::sqrt(s.starLife / 0.03f) : 1.0f;
-    d.rPole = rPoleCrit * fill * melt;
+    // ровно на пределе у поверхности острый конус в L1; чуть ниже - скруглённый нос,
+    // а газ всё равно уходит (поток считаем по starFill)
+    d.rPole = rPoleCrit * std::fmin(fill, 0.982f) * melt;
     double ps = Phi(d, {d.a, std::fmax(d.rPole, 1e-3f), 0});
     d.phiSurf = (float)std::fmin(ps, (double)d.phiL1 - 1e-7);
     d.gSurf = d.m2 / std::fmax(d.rPole * d.rPole, 1e-6f);
@@ -226,7 +228,8 @@ inline void Step(SimulationState& s, float dt) {
         float rate = 0.006f * s.starConsumeSpeed * (1.0f + 2.0f * (1.0f - s.starLife));
         s.starLife = std::fmax(0.0f, s.starLife - rate * dt);
         float aEnd = std::fmax(1.5f * s.outerRadiusRs, 12.0f * s.bhSize);
-        s.starDist = aEnd + (s.starDist0 - aEnd) * std::pow(s.starLife, 0.7f);
+        // в статичном поедании орбита стоит, звезда только худеет (полость Роша ~ m^(1/3))
+        if (!s.starStatic) s.starDist = aEnd + (s.starDist0 - aEnd) * std::pow(s.starLife, 0.7f);
     } else if (!s.starConsume) {
         s.starDist0 = s.starDist;
     }

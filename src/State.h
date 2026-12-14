@@ -91,7 +91,8 @@ struct SimulationState {
     bool  starConsume = false;   // поглощение: орбита сжимается, звезда перетекает в диск
     float starConsumeSpeed = 1.0f;
     bool  starViewRequest = false;
-    bool  staticEatRequest = false;  // статичное поедание: звезда у дыры постоянно отдаёт газ
+    bool  staticEatRequest = false;
+    bool  starStatic = false;        // поглощение без сжатия орбиты  // статичное поедание: звезда у дыры постоянно отдаёт газ
     // Разрыв звезды дырой (Tde.h)
     bool  tdeOn = false;
     bool  tdeRequest = false;    // начать заново

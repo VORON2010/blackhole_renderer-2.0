@@ -380,6 +380,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                 ImGui::SliderFloat(u8"Яркость звезды", &state.starBright, 0.2f, 3.0f);
                 ImGui::SliderFloat(u8"Скорость орбиты звезды", &state.starOrbitSpeed, 0.0f, 6.0f);
                 ImGui::Checkbox(u8"Поглощение (орбита сжимается, звезда перетекает в диск)", &state.starConsume);
+                if (state.starConsume) { ImGui::SameLine(); ImGui::Checkbox(u8"Орбита стоит", &state.starStatic); }
                 if (state.starConsume) ImGui::SliderFloat(u8"Скорость поглощения", &state.starConsumeSpeed, 0.1f, 10.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
                 if (state.starLife < 1.0f) {
                     ImGui::ProgressBar(state.starLife, ImVec2(-1, 0), u8"осталось звезды");

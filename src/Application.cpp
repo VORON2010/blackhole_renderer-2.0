@@ -153,6 +153,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "consume") { state.starConsume = v > 0.5f; return true; }
     if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
     if (k == "static") { state.staticEatRequest = v > 0.5f; return true; }
+    if (k == "starstatic") { state.starStatic = v > 0.5f; return true; }
     if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }
     if (k == "doppler") { state.dopplerColor = v > 0.0f; if (v > 0.0f) state.dopplerStrength = v; return true; }
     if (k == "interior") { state.interiorMode = (int)v; return true; }
@@ -573,7 +574,8 @@ void Application::Run() {
             // звезда заполнила полость Роша и без конца перетекает в диск; орбита не сжимается
             state.staticEatRequest = false;
             state.tdeOn = false;
-            state.starOn = true; state.starConsume = false;
+            state.starOn = true; state.starConsume = true; state.starStatic = true;
+            state.starConsumeSpeed = 0.35f;
             state.starFill = 1.0f; state.starLife = 1.0f;
             state.spiralLeft = 1.0f; state.feed = std::fmax(state.feed, 0.6f);
             state.starViewRequest = true;
