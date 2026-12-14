@@ -954,7 +954,7 @@ vec3 DopplerTint(float g);
 // тот же оттенок и доплер, что у диска. Яркость оставляем свою - меняется только цвет.
 vec3 GasToDisk(vec3 col, float r, float g) {
     if (gDiskArgG <= 0.0) return col;
-    float w = smoothstep(gDiskOutG * 1.6, gDiskOutG * 0.8, r);
+    float w = smoothstep(gDiskOutG * 1.25, gDiskOutG * 0.45, r);
     if (w <= 0.0) return col;
     float rr = max(r, gDiskInG * 1.05);
     float Td = pow(gDiskArgG * pow(1.0 / rr, 3.0) * max(1.0 - sqrt(gDiskInG / rr), 1e-6), 0.25) * pow(max(g, 1e-3), gDiskZExpG);
@@ -1509,6 +1509,9 @@ float LayerColumn(vec3 a, vec3 b, float H) {
     if (abs(dy) < 1e-3 * H) { float y = 0.5 * (a.y + b.y) / H; return exp(-y * y) * L; }
     return 0.8862269 * H * abs(LayerErf(b.y / H) - LayerErf(a.y / H)) * L / abs(dy);
 }
+// Где на куске шага брать узор: случайная точка (кадры копятся) - иначе на косом
+// взгляде шаги луча складывались в регулярную штриховку.
+float gLayerJit = 0.5;
 // Точка отрезка, ближайшая к плоскости: там берём узор и температуру.
 vec3 LayerPoint(vec3 a, vec3 b) {
     if (a.y * b.y <= 0.0 && abs(a.y - b.y) > 1e-9) return mix(a, b, a.y / (a.y - b.y));
@@ -1563,17 +1566,39 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     // активные области - белые пятна, в них волокна ярче; корональные дыры темнее
     float act = smoothstep(0.2, 0.48, StarFbm(n * 1.9 + 11.0, 3));
     float hole = smoothstep(0.18, 0.45, StarFbm(n * 1.3 + 31.0, 2));
-    float fil = 1.0 - smoothstep(0.0, 0.035, abs(PerlinNoise(n * 5.0 + warp * 2.5)));
+    float fil = 1.0 - smoothstep(0.0, 0.09, abs(PerlinNoise(n * 5.0 + warp * 2.5)));
     // у острия L1 волокна вытянуты к струе
     vec3 et = length(neckDir) > 0.5 ? neckDir - dot(neckDir, n) * n : vec3(0.0);
     et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
     vec3 qf = n * 17.0 + warp * 2.6;
     qf -= et * dot(qf, et) * mix(0.25, 0.88, neck);
     float fn = 1.0 - abs(PerlinNoise(qf)); fn = fn * fn * fn * fn;
-    float T = g_starC.y * (0.88 + 0.12 * gran + 0.06 * mot + 0.03 * net + 0.03 * fib
+    // Пятна: тёмная тень и волокнистая полутень, вокруг - яркие факелы.
+    // Сидят в поясах активности, как на Солнце (широты 10-35 градусов).
+    float spot = 1.0, fac = 0.0;
+    for (int k = 0; k < 9; k++) {
+        vec3 h = Hash33(vec3(float(k) * 5.13, 2.7, 9.1));
+        float lat = (0.17 + 0.42 * h.x) * (h.y > 0.5 ? 1.0 : -1.0);
+        float lon = h.z * 6.2831853 + t * 0.15;
+        vec3 c = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+        float rs = 0.025 + 0.05 * fract(h.x * 31.7);
+        float d = length(n - c);
+        if (d > rs * 4.0) continue;
+        fac += 0.6 * exp(-d * d / (rs * rs * 5.0));
+        if (d > rs * 1.2) continue;
+        vec3 e1 = normalize(cross(c, vec3(0.0, 1.0, 0.0)) + 1e-4), e2 = cross(c, e1);
+        float ang = atan(dot(n - c, e2), dot(n - c, e1));
+        float x = d / rs + 0.12 * PerlinNoise(vec3(ang * 3.0, float(k), 0.0));   // неровный край
+        float fl = 0.5 + 0.5 * PerlinNoise(vec3(ang * 22.0 / 6.2831853 * 6.0, d / rs * 1.5, float(k) * 7.0));
+        float pen = mix(0.62 + 0.16 * fl, 1.0, smoothstep(0.85, 1.05, x));       // полутень с волокнами
+        float umb = mix(0.5, 1.0, smoothstep(0.32, 0.5, x));                     // тень
+        spot = min(spot, min(pen, umb));
+    }
+    act = max(act, min(fac, 1.0));
+    float T = g_starC.y * (0.86 + 0.16 * gran + 0.06 * mot + 0.03 * net + 0.03 * fib
                            + act * (0.12 + 0.14 * fib + 0.05 * gran)
-                           - 0.05 * hole * (1.0 - act) - 0.05 * fil * (1.0 - act) + 0.05 * fn * neck);
-    return T * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
+                           - 0.05 * hole * (1.0 - act) - 0.035 * fil * (1.0 - act) + 0.05 * fn * neck);
+    return T * spot * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
 }
 
 // Цвет по температуре чуть насыщеннее: тонмаппинг потом съедает насыщенность,
@@ -1709,10 +1734,12 @@ float SpiralDensity(vec3 p, out float T, out vec3 v) {
     float edge = smoothstep(rE + 2.0 * wE, rE - wE, r);
     float merge = smoothstep(rIn, rIn + 0.35 * (rE - rIn), rr);
     // узор течёт вместе с газом; по высоте свой, чтобы край слоя был клочковатым
-    float label = (g_starD.y - tauR) * 0.035;
+    // метка газа: у края спирали она меняется по радиусу очень быстро - частота
+    // маленькая, иначе там вылезала «гребёнка» из полос
+    float label = (g_starD.y - tauR) * 0.012;
     float hz = p.y / (0.07 * rr + 0.3);
-    float nz = PerlinNoise(vec3(label, dn * 1.1, hz * 1.5)) + 0.6 * PerlinNoise(vec3(label * 2.7 + 9.0, dn * 2.6, hz * 3.0 + 1.7))
-             + 0.3 * PerlinNoise(vec3(p.x, p.y * 2.0, p.z) * (6.0 / rr) + label);
+    float nz = PerlinNoise(vec3(label, dn * 1.1, hz * 1.2)) + 0.6 * PerlinNoise(vec3(label * 1.7 + 9.0, dn * 2.4, hz * 2.4 + 1.7))
+             + 0.3 * PerlinNoise(vec3(p.x, p.y * 2.0, p.z) * (5.0 / rr) + label);
     float dens = 0.25 + 0.75 * smoothstep(-0.6, 0.75, nz);
     float arm = exp(-dn * dn * 0.8) * dens + 0.14 * exp(-dn * dn / 6.0) * (0.5 + 0.5 * dens);
     // между витками - разреженный газ: получается диск со спиралью, а не одна линия
@@ -1741,7 +1768,7 @@ vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     for (int k = 0; k < 4; k++) {
         if (k >= n) break;
         vec3 a2 = mix(a, b, float(k) / float(n)), b2 = mix(a, b, float(k + 1) / float(n));
-        vec3 pm = LayerPoint(a2, b2);
+        vec3 pm = mix(a2, b2, gLayerJit);
         float r = length(pm.xz);
         float H = 0.07 * r + 0.3;
         if (min(a2.y, b2.y) > 3.0 * H || max(a2.y, b2.y) < -3.0 * H) continue;
@@ -1751,10 +1778,13 @@ vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
         float dt = rho * 1.3 / H * LayerColumn(a2, b2, H);
         float g = StarFreqRatio(StarUnrot(pm), v, P, E);
         float gs = exp(0.6 * log(max(g, 1e-3)));     // доплер мягче: без белого пересвета
-        vec3 c = GasToDisk(DonorColor(T * gs) * min(gs * gs * gs, 1.8) * g_starC.z * 0.62, r, g);
-        // по кускам изнутри наружу: ближний к камере кусок заслоняет дальний
-        em += c * (1.0 - exp(-dt)) * exp(-tau);
-        tau += dt;
+        // над диском газ светится как диск и почти не заслоняет его - иначе ложился
+        // тёмной серой полосой поперёк яркого диска
+        float wd = smoothstep(gDiskOutG * 1.6, gDiskOutG * 0.8, r);
+        vec3 c = GasToDisk(DonorColor(T * gs) * min(gs * gs * gs, 1.8) * g_starC.z * 0.62 * (1.0 + 0.5 * wd), r, g);
+        float a = 1.0 - exp(-dt);
+        em += c * a * exp(-tau);
+        tau += dt * (1.0 - 0.75 * wd);
     }
     if (tau < 1e-5) return vec4(0.0);
     sOut = 0.5;
@@ -1767,7 +1797,11 @@ vec3 StarSurfaceColor(float T, float mu, float g) {
     float limb = max(1.0 - 0.32 * lm - 0.12 * lm * lm, 0.0);
     float Tseen = T * (0.82 + 0.18 * sqrt(mu));        // у края видны верхние, холодные слои
     float I = pow(T / g_starC.y, 4.0) * limb;
-    return DonorColor(Tseen * g) * I * min(pow(g, 4.0), 4.0) * g_starC.z * 1.0;
+    // своя насыщенность: звезда глубже оранжевая, светлые места уходят в жёлтый
+    vec3 kc = KelvinToRgb(Tseen * g);
+    float km = max(max(kc.r, kc.g), max(kc.b, 1e-4));
+    vec3 c = pow(kc / km, vec3(2.6)) * km;
+    return c * I * min(pow(g, 4.0), 4.0) * g_starC.z * 0.82;
 }
 
 // Свечение над поверхностью на единицу длины (в радиусах): хромосфера, рваная плазма
@@ -1783,7 +1817,7 @@ vec3 StarHalo(vec3 n, float hs) {
         float H = 0.02 + 0.06 * rn * rn * tong + 0.1 * prom * rn;
         plasma = exp(-hs / H) * (0.25 + 0.75 * rn) * 1.3;
     }
-    float glow = 0.13 * exp(-hs / 0.3) + 0.09 * exp(-hs / 0.08);
+    float glow = 0.07 * exp(-hs / 0.3) + 0.08 * exp(-hs / 0.07);
     return (DonorColor(g_starC.y * 0.85) * (chromo + plasma) + DonorColor(g_starC.y * 0.62) * glow) * g_starC.z * 0.9;
 }
 
@@ -1796,6 +1830,7 @@ vec4 StarBlend(vec4 R, vec4 c) {
 // Звезда, её хромосфера и поток на отрезке геодезической A->B (оси дыры, A ближе к камере).
 vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
     vec3 a = StarCorot(A), b = StarCorot(B);
+    gLayerJit = phase;
     float sStr, sHot;
     vec4 str = StreamSample(a, b, A, P, E, sStr);
     vec4 hot = HotSpotSample(a, b, P, E, sHot);
@@ -2114,7 +2149,7 @@ vec4 TdeRingSample(vec3 a, vec3 b, vec4 P, float E) {
     for (int k = 0; k < 4; k++) {
         if (k >= n) break;
         vec3 a2 = mix(a, b, float(k) / float(n)), b2 = mix(a, b, float(k + 1) / float(n));
-        vec3 pm = LayerPoint(a2, b2);
+        vec3 pm = mix(a2, b2, gLayerJit);
         float r = length(pm.xz);
         float H = 0.08 * r + 0.3;
         if (min(a2.y, b2.y) > 3.0 * H || max(a2.y, b2.y) < -3.0 * H) continue;
@@ -2125,9 +2160,10 @@ vec4 TdeRingSample(vec3 a, vec3 b, vec4 P, float E) {
         float Om = sqrt(CONST_M / (r * r * r));
         vec3 v = Om * vec3(pm.z, 0.0, -pm.x);
         float g = TdeSoftG(StarFreqRatio(pm, v, P, E));
-        vec3 c = GasToDisk(DonorColor(T * g * 0.78) * min(g * g * g, 1.8) * g_starC.z * 0.34, r, g);
+        float wd = smoothstep(gDiskOutG * 1.6, gDiskOutG * 0.8, r);
+        vec3 c = GasToDisk(DonorColor(T * g * 0.78) * min(g * g * g, 1.8) * g_starC.z * 0.34 * (1.0 + 0.5 * wd), r, g);
         em += c * (1.0 - exp(-dt)) * exp(-tau);
-        tau += dt;
+        tau += dt * (1.0 - 0.75 * wd);
     }
     if (tau < 1e-5) return vec4(0.0);
     return vec4(em, 1.0 - exp(-tau));
@@ -2467,6 +2503,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             // кольцо - на каждом шаге: у дыры хорда пересекает плоскость не там, где луч
             // кольцо лежит посреди диска; жёстко умножать на его непрозрачность нельзя -
             // проступали ступеньки, которыми диск копит непрозрачность
+            gLayerJit = fract(RayMarchPhase + 0.53 * float(Count));
             vec4 rs = TdeRingSample(LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved);
             float rk = pow(max(1.0 - Result.a, 0.0), 0.15);
             Result.rgb += rs.rgb * rk;
