@@ -1733,7 +1733,7 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     float g = StarFreqRatio(pw, StarUnrot(g_streamV[31].xyz), P, E);
     // ударный фронт: газ сжат и нагрет - в центре бело-голубой, к краям остывает в цвет диска
     float heat = exp(-d * d * 1.5);
-    vec3 shock = KelvinToRgb(mix(7000.0, 14000.0, heat) * g) * min(g * g * g, 2.0) * g_starC.z * (0.25 + 0.3 * heat);
+    vec3 shock = KelvinToRgb(mix(7000.0, 14000.0, heat) * g) * min(g * g * g, 2.0) * g_starC.z * (0.14 + 0.16 * heat);
     vec3 col = mix(GasToDisk(shock, length(pw.xz), g), shock, 0.6 * heat);
     sOut = s;
     return vec4(col * alpha, alpha * 0.3);

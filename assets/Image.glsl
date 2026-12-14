@@ -17,7 +17,8 @@ vec4 cubic(float x)
 
 vec4 BicubicTexture(in sampler2D tex, in vec2 coord)
 {
-	vec2 resolution = iResolution.xy;
+	// размер самой текстуры: свечение считается в разрешении рендера, а не окна
+	vec2 resolution = vec2(textureSize(tex, 0));
 
 	coord *= resolution;
 
@@ -71,7 +72,7 @@ vec2 CalcOffset(float octave)
 {
     vec2 offset = vec2(0.0);
     
-    vec2 padding = vec2(10.0) / iResolution.xy;
+    vec2 padding = vec2(10.0) / vec2(textureSize(iChannel3, 0));   // как в проходе, где свечение раскладывали
     
     offset.x = -min(1.0, floor(octave / 3.0)) * (0.25 + padding.x);
     
