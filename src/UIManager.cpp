@@ -346,7 +346,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
 
         if (ImGui::CollapsingHeader(u8"Дыра ест звезду", state.tdeOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             const tde::Sim& ts = tde::G();
-            if (ImGui::Button(ts.active ? u8"Заново" : u8"Бросить звезду в дыру")) { state.tdeOn = true; state.tdeRequest = true; }
+            if (ImGui::Button(ts.active ? u8"Заново" : u8"Бросить звезду в дыру")) { state.tdeOn = true; state.tdeRequest = true; state.starOn = false; }
             ImGui::SameLine();
             if (ImGui::Button(u8"Вид")) state.tdeViewRequest = true;
             if (state.tdeOn) { ImGui::SameLine(); if (ImGui::Button(u8"Убрать")) state.tdeOn = false; }
@@ -367,6 +367,8 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
         }
 
         if (ImGui::CollapsingHeader(u8"Звезда рядом", state.starOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            if (ImGui::Button(u8"Статичное поедание")) state.staticEatRequest = true;
+            ImGui::SameLine(); ImGui::TextDisabled(u8"звезда без конца перетекает в диск");
             ImGui::Checkbox(u8"Звезда", &state.starOn);
             if (state.starOn) {
                 ImGui::SameLine();

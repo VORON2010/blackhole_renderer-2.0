@@ -152,6 +152,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "star") { state.starOn = v > 0.5f; return true; }
     if (k == "consume") { state.starConsume = v > 0.5f; return true; }
     if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
+    if (k == "static") { state.staticEatRequest = v > 0.5f; return true; }
     if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }
     if (k == "doppler") { state.dopplerColor = v > 0.0f; if (v > 0.0f) state.dopplerStrength = v; return true; }
     if (k == "interior") { state.interiorMode = (int)v; return true; }
@@ -567,6 +568,15 @@ void Application::Run() {
             float D = 0.95f * sr + 25.0f * state.bhSize;
             float p[3] = {t[0] + px * D - dx * 0.2f * D, 0.38f * D, t[2] + pz * D - dz * 0.2f * D};
             PlaceCamera(p, t); releaseFrames = 3;
+        }
+        if (state.staticEatRequest) {
+            // звезда заполнила полость Роша и без конца перетекает в диск; орбита не сжимается
+            state.staticEatRequest = false;
+            state.tdeOn = false;
+            state.starOn = true; state.starConsume = false;
+            state.starFill = 1.0f; state.starLife = 1.0f;
+            state.spiralLeft = 1.0f; state.feed = std::fmax(state.feed, 0.6f);
+            state.starViewRequest = true;
         }
         if (state.starViewRequest) {
             // сбоку и чуть сверху: звезда, поток и дыра с диском в одном кадре

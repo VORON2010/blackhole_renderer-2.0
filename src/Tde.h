@@ -198,8 +198,8 @@ inline void Advance(SimulationState& s, double dtSim) {
     }
     if (g.disrupted) {
         double age = g.t - g.tDis;
-        g.starFade = (float)std::fmax(0.0, 1.0 - age / 45.0);
-        g.streamFade = (float)std::fmin(1.0, age / 45.0);
+        g.starFade = (float)std::fmax(0.0, 1.0 - age / 160.0);
+        g.streamFade = (float)std::fmin(1.0, age / 60.0);
         // звезда-призрак держится в середине струи и вытягивается вместе с ней
         const Piece& a = g.p[N / 4]; const Piece& b = g.p[3 * N / 4]; const Piece& c = g.p[N / 2];
         double d[3] = {b.x[0] - a.x[0], b.x[1] - a.x[1], b.x[2] - a.x[2]};
@@ -224,6 +224,10 @@ inline void Pack() {
     for (int k = 0; k < Sim::RB; k++) g.ring[k] = 0.0f;
     if (!g.disrupted) return;
     double spacing0 = 2.0 * g.Rstar * 1.5 / N;
+    // поздний хвост, падающий назад, со временем редеет (темп падения ~ t^-5/3) -
+    // плавно гасим его, а не оставляем висящей ниткой
+    double ageP = g.t - g.tDis;
+    float late = ageP > 1100.0 ? (float)std::exp(-(ageP - 1100.0) / 1300.0) : 1.0f;
     for (int i = 0; i < N; i++) {
         const Piece& q = g.p[i];
         if (!q.alive) continue;
@@ -248,7 +252,7 @@ inline void Pack() {
         double sig = q.m * spacing0 / std::fmax(sp < 1e8 ? sp : spacing0, spacing0 * 0.5);
         // глазу нужна видимая струя и после растяжения: плотность в слабой степени
         // в кольце газ размазан по многим виткам - там он прозрачнее
-        g.tex[2][i][0] = (float)std::fmin(std::fmax(std::pow(sig, 0.3), 0.3), 1.0) * keep;
+        g.tex[2][i][0] = (float)std::fmin(std::fmax(std::pow(sig, 0.3), 0.3), 1.0) * keep * late;
         g.tex[2][i][1] = (float)i / N;
     }
     // Концы струи у разрывов сходят на нет: тоньше и прозрачнее за ~10 кусков,

@@ -91,11 +91,12 @@ struct SimulationState {
     bool  starConsume = false;   // поглощение: орбита сжимается, звезда перетекает в диск
     float starConsumeSpeed = 1.0f;
     bool  starViewRequest = false;
+    bool  staticEatRequest = false;  // статичное поедание: звезда у дыры постоянно отдаёт газ
     // Разрыв звезды дырой (Tde.h)
     bool  tdeOn = false;
     bool  tdeRequest = false;    // начать заново
     float tdeSkip = 0.0f;        // для тестов: сразу промотать столько ед. времени
-    float tdeSpeed = 60.0f;      // ед. M в секунду
+    float tdeSpeed = 35.0f;      // ед. M в секунду
     float tdeStarR = 3.0f;       // радиус звезды, Rs
     float tdeTidalR = 15.0f;     // приливный радиус, Rs
     float tdeBeta = 1.3f;        // во сколько раз перицентр глубже приливного радиуса
