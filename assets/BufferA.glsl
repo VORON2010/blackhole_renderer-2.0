@@ -1700,10 +1700,10 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     vec3 pw = StarUnrot(pc);
     float g = StarFreqRatio(pw, vel, P, E);
     // газ греется, пока падает: у звезды её цвет, к диску жёлто-оранжевый
-    float T = mix(g_starC.y * 0.97, 6200.0, u * u) + 1800.0 * sp;   // у диска тормозится и греется
+    float T = mix(g_starC.y * 0.97, 6200.0, u * u) + 700.0 * sp;   // у диска тормозится и греется
     float hot = 0.84 + 0.3 * exp(-best * best * 1.6) * dens;     // к краю холоднее и краснее
     float gs = exp(0.6 * log(max(g, 1e-3)));
-    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.75, 5.0) * (1.0 + 0.25 * sp);
+    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.45, 1.8);
     vec3 col = GasToDisk(DonorColor(T * gs * hot) * br * alpha + DonorColor(T * gs * 0.78) * br * glowA * (1.0 - alpha), length(pw.xz), g);
     sOut = clamp(x0 / max(Lc, 1e-6), 0.0, 1.0);
     // у диска газ светится поверх него и почти не заслоняет: вдоль струи сбоку
