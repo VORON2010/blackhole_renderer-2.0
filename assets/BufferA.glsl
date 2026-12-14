@@ -1454,6 +1454,257 @@ struct TraceResult {
     float CurrentSign;    
 };
 
+// ---------------------------------------------------------------------------
+// Звезда-донор и поток газа с неё (параметры считает src/Star.h).
+// Всё задано во вращающейся вместе с орбитой системе: дыра в начале координат,
+// звезда на оси +x. Форма звезды - поверхность равного потенциала Роша, поэтому
+// заполнившая полость звезда вытянута к дыре каплей с остриём в точке L1.
+// Лучи идут по геодезическим, звезда и поток проверяются на каждом их отрезке -
+// линзирование (вторые изображения за дырой) получается само.
+vec3 StarCorot(vec3 p) { float c = cos(g_starD.x), s = sin(g_starD.x); return vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c); }
+vec3 StarUnrot(vec3 p) { float c = cos(g_starD.x), s = sin(g_starD.x); return vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
+
+float RochePhi(vec3 p, out vec3 grad) {
+    float a = g_starA.x, m2 = g_starA.y, w = g_starA.z, xcm = g_starA.w;
+    vec3 d2 = p - vec3(a, 0.0, 0.0);
+    float r1 = max(length(p), 1e-3), r2 = max(length(d2), 1e-4);
+    vec3 c = vec3(p.x - xcm, 0.0, p.z);
+    grad = CONST_M * p / (r1 * r1 * r1) + m2 * d2 / (r2 * r2 * r2) - w * w * c;
+    return -CONST_M / r1 - m2 / r2 - 0.5 * w * w * dot(c, c);
+}
+
+float StarFbm(vec3 p, int oct) {
+    float a = 0.5, f = 0.0;
+    for (int i = 0; i < oct; i++) { f += a * PerlinNoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+    return f;
+}
+
+// Частота, с которой свет газа приходит к нам, делённая на испущенную.
+// v - скорость газа в осях дыры, p - точка в осях дыры.
+float StarFreqRatio(vec3 p, vec3 v, vec4 P, float E) {
+    float r = max(length(p), 1.0);
+    float ut = inversesqrt(max(1e-3, 1.0 - 2.0 * CONST_M / r - dot(v, v)));
+    return 1.0 / max(ut * (E - dot(P.xyz, v)), 1e-3);
+}
+
+// Температура точки поверхности. n - направление от центра звезды (система звезды:
+// звезда повёрнута к дыре всегда одной стороной). gRatio - ускорение силы тяжести
+// относительно полюса: у острия L1 оно почти ноль, там звезда темнее и холоднее.
+float StarSurfaceT(vec3 n, float gRatio) {
+    float t = g_starD.y * 0.0035;
+    float neck = smoothstep(0.35, 0.97, -n.x);
+    // волокна плазмы: светлые нити вдоль магнитного поля, у горла тянутся к L1
+    vec3 et = vec3(-1.0, 0.0, 0.0) - (-n.x) * n;
+    et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
+    vec3 q = n * 4.2;
+    vec3 warp = vec3(PerlinNoise(q + vec3(t, 0.0, 0.0)), PerlinNoise(q + vec3(5.2, t, 1.3)), PerlinNoise(q + vec3(2.1, 7.7, t)));
+    vec3 qf = n * 19.0 + warp * 2.6;
+    qf -= et * dot(qf, et) * mix(0.25, 0.88, neck);
+    float f1 = 1.0 - abs(PerlinNoise(qf));
+    float f2 = 1.0 - abs(PerlinNoise(qf * 2.17 + 3.0));
+    float fib = f1 * f1 * f1 * f1 * f1 * f1 * 0.8 + pow(f2, 9.0) * 0.45;
+    // грануляция: ячейки конвекции, медленно кипят
+    float gran = PerlinNoise(n * 64.0 + vec3(0.0, 2.5 * t, 0.0)) * 0.6 + PerlinNoise(n * 131.0 + vec3(4.0, 0.0, 3.0 * t)) * 0.35;
+    // крупные области: светлые факелы и редкие тёмные пятна
+    float act = StarFbm(n * 2.3 + vec3(0.3 * t, 0.0, 0.0), 3);
+    float plage = smoothstep(0.05, 0.4, act);
+    float spot = smoothstep(0.56, 0.66, StarFbm(n * 3.4 + 31.0, 3)) * (1.0 - neck);
+    float T = g_starC.y * (1.0 + 0.035 * gran + 0.06 * fib + 0.09 * plage - 0.12 * spot);
+    return T * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
+}
+
+// Цвет по температуре чуть насыщеннее: тонмаппинг потом съедает насыщенность,
+// и звезда 4-5 тысяч К выходила бежевой, а не оранжевой.
+vec3 DonorColor(float T) {
+    vec3 c = KelvinToRgb(T);
+    float m = max(max(c.r, c.g), max(c.b, 1e-4));
+    return pow(c / m, vec3(1.8)) * m;
+}
+
+void SegSegClosest(vec3 p1, vec3 q1, vec3 p2, vec3 q2, out float s, out float t) {
+    vec3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+    float a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+    float c = dot(d1, r), b = dot(d1, d2);
+    float den = a * e - b * b;
+    s = (den > 1e-9) ? clamp((b * f - c * e) / den, 0.0, 1.0) : 0.0;
+    t = (b * s + f) / max(e, 1e-9);
+    if (t < 0.0) { t = 0.0; s = clamp(-c / max(a, 1e-9), 0.0, 1.0); }
+    else if (t > 1.0) { t = 1.0; s = clamp((b - c) / max(a, 1e-9), 0.0, 1.0); }
+}
+
+// Поток на отрезке луча a->b (система звезды). Возвращает цвет и непрозрачность,
+// sOut - где на отрезке (0..1) луч ближе всего к струе.
+vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
+    sOut = 2.0;
+    float flow = g_starC.w;
+    if (flow <= 0.001) return vec4(0.0);
+    float wmax = g_streamV[0].w * 3.5;
+    if (min(a.y, b.y) > wmax || max(a.y, b.y) < -wmax) return vec4(0.0);
+    vec3 ab = b - a;
+    float tc = clamp(dot(g_streamC.xyz - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+    if (length(a + ab * tc - g_streamC.xyz) > g_streamC.w + wmax) return vec4(0.0);
+
+    float best = 1e9, bs = 0.0, bt = 0.0; int bi = 0;
+    for (int i = 0; i < 31; i++) {
+        float s, t;
+        SegSegClosest(a, b, g_streamP[i].xyz, g_streamP[i + 1].xyz, s, t);
+        float w = mix(g_streamV[i].w, g_streamV[i + 1].w, t);
+        float d = length(a + ab * s - mix(g_streamP[i].xyz, g_streamP[i + 1].xyz, t)) / w;
+        if (d < best) { best = d; bs = s; bt = t; bi = i; }
+    }
+    if (best > 3.2) return vec4(0.0);
+    vec3 P0 = g_streamP[bi].xyz, P1 = g_streamP[bi + 1].xyz;
+    float w = mix(g_streamV[bi].w, g_streamV[bi + 1].w, bt);
+    vec3 pc = mix(P0, P1, bt);
+    vec3 tg = normalize(P1 - P0);
+    vec3 dr = length(ab) > 1e-6 ? normalize(ab) : tg;
+    float sinT = max(length(cross(dr, tg)), 0.18);
+    vec3 o = (a + ab * bs - pc) / w;
+    vec3 n1 = vec3(0.0, 1.0, 0.0), n2 = normalize(cross(tg, n1));
+    float u = (float(bi) + bt) / 31.0;
+
+    // метка газа - когда он сорвался с L1; узор плывёт вместе с газом и разгоняется к диску
+    float tau = mix(g_streamP[bi].w, g_streamP[bi + 1].w, bt);
+    float tauEnd = max(g_streamP[31].w, 1.0);
+    float label = (g_starD.y - tau) * 6.0 / tauEnd;
+    float c1 = dot(o, n1), c2 = dot(o, n2);
+    float tw = label * 0.7;                                    // струя слегка закручена
+    vec2 cr = vec2(c1 * cos(tw) - c2 * sin(tw), c1 * sin(tw) + c2 * cos(tw));
+    float nz = PerlinNoise(vec3(label * 0.7, cr * 2.2)) + 0.55 * PerlinNoise(vec3(label * 1.4 + 5.0, cr * 4.8));
+    float dens = 0.3 + 0.7 * smoothstep(-0.55, 0.7, nz);
+    // в начале струя толще и плотнее, дальше растягивается и редеет
+    float core = exp(-best * best) * dens * mix(1.6, 0.55, u);
+    float mist = 0.16 * exp(-best * best / 4.8) * (0.6 + 0.4 * dens);
+    float tauOpt = (core + mist) * flow * 2.6 / sinT;
+    float alpha = 1.0 - exp(-tauOpt);
+
+    vec3 vel = StarUnrot(mix(g_streamV[bi].xyz, g_streamV[bi + 1].xyz, bt));
+    vec3 pw = StarUnrot(pc);
+    float g = StarFreqRatio(pw, vel, P, E);
+    // газ греется, пока падает: у звезды её цвет, к диску почти белый
+    float T = mix(g_starC.y * 0.97, 8800.0, u * u * u) * mix(0.93, 1.0, dens);
+    float I = mix(0.9, 1.0, u) * (core / max(core + mist, 1e-5) * 0.6 + 0.4);
+    vec3 col = DonorColor(T * g) * I * min(g * g * g, 2.2) * g_starC.z * 0.75;
+    sOut = bs;
+    return vec4(col * alpha, alpha);
+}
+
+// Горячее пятно, где струя врезается в край диска: ровное свечение, без вспышек.
+vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
+    sOut = 2.0;
+    if (g_starC.w <= 0.001) return vec4(0.0);
+    vec3 ab = b - a;
+    float s = clamp(dot(g_starHot.xyz - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+    float d = length(a + ab * s - g_starHot.xyz) / g_starHot.w;
+    if (d > 3.0) return vec4(0.0);
+    float tauOpt = 0.6 * exp(-d * d) * g_starC.w;
+    float alpha = 1.0 - exp(-tauOpt);
+    vec3 pw = StarUnrot(g_starHot.xyz);
+    float g = StarFreqRatio(pw, StarUnrot(g_streamV[31].xyz), P, E);
+    vec3 col = DonorColor(11000.0 * g) * min(g * g * g, 2.2) * g_starC.z * 0.45;
+    sOut = s;
+    return vec4(col * alpha, alpha);
+}
+
+vec4 StarBlend(vec4 R, vec4 c) {
+    R.rgb += (1.0 - R.a) * c.rgb;
+    R.a += (1.0 - R.a) * c.a;
+    return R;
+}
+
+// Звезда, её хромосфера и поток на отрезке геодезической A->B (оси дыры, A ближе к камере).
+vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
+    vec3 a = StarCorot(A), b = StarCorot(B);
+    float sStr, sHot;
+    vec4 str = StreamSample(a, b, A, P, E, sStr);
+    vec4 hot = HotSpotSample(a, b, P, E, sHot);
+    // пятно и струя - что ближе к камере, то раньше
+    if (sHot < sStr) { vec4 t4 = str; str = hot; hot = t4; float ts = sStr; sStr = sHot; sHot = ts; }
+
+    vec3 S = vec3(g_starA.x, 0.0, 0.0);
+    float R0 = g_starB.z, bound = g_starC.x;
+    vec3 ab = b - a; float L = length(ab);
+    if (L < 1e-6 || R0 < 1e-3) {
+        if (sStr < 1.5) Result = StarBlend(Result, str);
+        if (sHot < 1.5) Result = StarBlend(Result, hot);
+        return Result;
+    }
+    vec3 dir = ab / L;
+    vec3 oc = a - S;
+    float bb = dot(oc, dir), cc = dot(oc, oc) - bound * bound, disc = bb * bb - cc;
+    float t0 = 2.0 * L, t1 = -1.0;
+    if (disc > 0.0) { float sq = sqrt(disc); t0 = max(-bb - sq, 0.0); t1 = min(-bb + sq, L); }
+
+    if (t1 > t0) {
+        float phiS = g_starB.y, gS = g_starB.w, xL1 = g_starB.x;
+        float t = t0;
+        float lastF = 1.0; float lastT = t0;
+        vec3 halo = vec3(0.0);
+        for (int i = 0; i < 110; i++) {
+            if (t > t1) break;
+            vec3 p = a + dir * t;
+            vec3 gr; float phi = RochePhi(p, gr);
+            float h = (phi - phiS) / gS / R0;      // высота над поверхностью в радиусах звезды
+            bool behindL1 = p.x < xL1;             // за L1 - уже полость дыры
+            if (behindL1) h = max(h, (xL1 - p.x) / R0 + 0.05);
+            if (h < 0.0) {
+                // попали в поверхность: уточняем делением пополам
+                float lo = lastT, hi = t;
+                for (int k = 0; k < 6; k++) {
+                    float m = 0.5 * (lo + hi); vec3 gm;
+                    if (RochePhi(a + dir * m, gm) < phiS) hi = m; else lo = m;
+                }
+                vec3 ps = a + dir * hi;
+                vec3 gs; RochePhi(ps, gs);
+                vec3 N = normalize(gs);
+                float mu = clamp(dot(N, -dir), 0.0, 1.0);
+                vec3 n = normalize(ps - S);
+                float T = StarSurfaceT(n, length(gs) / gS);
+                float lm = 1.0 - mu;
+                float limb = max(1.0 - 0.42 * lm - 0.18 * lm * lm, 0.0);   // потемнение к краю
+                vec3 pw = StarUnrot(ps);
+                vec3 v = g_starA.z * vec3(pw.z, 0.0, -pw.x);               // звезда кружит как целое
+                float g = StarFreqRatio(pw, v, P, E);
+                float Tseen = T * (0.86 + 0.14 * sqrt(mu));                  // у края видны верхние, холодные слои
+                float I = pow(T / g_starC.y, 4.0) * limb;
+                vec3 col = DonorColor(Tseen * g) * I * min(pow(g, 4.0), 4.0) * g_starC.z * 0.85;
+                float sHit = (t0 + hi) / L;
+                Result.rgb += (1.0 - Result.a) * halo;
+                if (sStr < sHit) Result = StarBlend(Result, str);
+                if (sHot < sHit) Result = StarBlend(Result, hot);
+                Result.rgb += (1.0 - Result.a) * col;
+                Result.a = 1.0;
+                return Result;
+            }
+            // хромосфера: тонкий слой над поверхностью, у края диска звезды луч идёт по
+            // нему долго - отсюда светлый ободок; выше - спикулы и слабое сияние
+            vec3 n = normalize(p - S);
+            float hs = max(h, 0.0);
+            // тонкая хромосфера, над ней рваная плазма (спикулы, языки) и широкое сияние
+            float chromo = exp(-hs / 0.02) * 0.45;
+            float plasma = 0.0;
+            if (hs < 0.4) {
+                float tt = g_starD.y * 0.004;
+                float rn = StarFbm(n * 16.0 + vec3(0.0, tt, hs * 3.0), 3) * 0.5 + 0.5;
+                float tong = StarFbm(n * 5.0 + vec3(tt * 0.5, 0.0, 0.0), 2) * 0.5 + 0.5;
+                float H = 0.025 + 0.12 * rn * rn * tong;
+                plasma = exp(-hs / H) * (0.25 + 0.75 * rn) * 1.3;
+            }
+            float glow = 0.12 * exp(-hs / 0.35);
+            float stp = clamp(hs * R0 * 0.4, 0.004 * R0, 0.08 * R0);
+            float ds = min(stp, t1 - t + 1e-4);
+            vec3 cHot = DonorColor(g_starC.y * 0.88);
+            halo += (cHot * (chromo + plasma) + DonorColor(g_starC.y * 0.8) * glow) * (ds / R0) * g_starC.z * 0.9;
+            lastT = t;
+            t += (i == 0) ? ds * phase : ds;
+        }
+        Result.rgb += (1.0 - Result.a) * halo;
+    }
+    if (sStr < 1.5) Result = StarBlend(Result, str);
+    if (sHot < 1.5) Result = StarBlend(Result, hot);
+    return Result;
+}
+
 TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBlackHoleRelativePosRs, vec4 iBlackHoleRelativeDiskNormal, vec4 iBlackHoleRelativeDiskTangen, float iUniverseSign)
 {
     TraceResult res; res.EscapeDir = vec3(0.0); res.FreqShift = 0.0; res.Status = 0.0; res.AccumColor = vec4(0.0);
@@ -1774,6 +2025,8 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
            }
         }
 
+        if (g_starOn == 1 && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99)
+            Result = StarColor(Result, LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.37 * float(Count)));
         if (g_grid == 2 && LastX.y * X.y < 0.0 && Result.a < 0.99) Result = PlaneGrid(Result, X, LastX, EventHorizonR);
         if(iGrid==1) Result = GridColor(Result, X, LastX, P_cov, E_conserved, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);
         else if(iGrid==2) Result = GridColorSimple(Result, X, LastX, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);

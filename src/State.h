@@ -73,6 +73,21 @@ struct SimulationState {
     float bh2Tint[3] = {1.35f, 0.82f, 0.52f}; // оттенок диска второй (меньше дыра - другой цвет)
     struct Merge { bool happened = false; float mass = 0, spin = 0, radiated = 0, timer = 0;
                    float ringOmega = 0, ringTau = 0, ringAmp = 0, ringT = 0; } merged;
+    // Звезда-донор (Star.h): заполняет полость Роша, газ через L1 падает на диск.
+    bool  starOn = false;
+    float starDist = 58.0f;      // расстояние от дыры, Rs
+    float starDist0 = 58.0f;     // откуда началось поглощение
+    float starQ = 0.15f;         // масса звезды в долях массы дыры
+    float starFill = 1.0f;       // насколько звезда заполняет полость (1 - газ течёт)
+    float starTemp = 4700.0f;    // температура поверхности, К
+    float starBright = 1.0f;
+    float starOrbitSpeed = 1.0f;
+    float starPhase = 2.3f;      // угол орбиты
+    float starTime = 0.0f;       // время звезды, ед. M
+    float starLife = 1.0f;       // сколько вещества звезды осталось
+    bool  starConsume = false;   // поглощение: орбита сжимается, звезда перетекает в диск
+    float starConsumeSpeed = 1.0f;
+    bool  starViewRequest = false;
     // гравитационные волны: видимость на небе и звук
     int   gridMode = 0;          // сетка пространства-времени: 0 нет, 1 подробная, 2 простая
     bool  ehtMode = false;       // как видит Event Horizon Telescope

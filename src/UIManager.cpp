@@ -8,6 +8,7 @@
 #include <cmath>
 #include "SingularityMap.h"
 #include "Binary.h"
+#include "Star.h"
 
 void UIManager::Init(GLFWwindow* window) {
     IMGUI_CHECKVERSION();
@@ -340,6 +341,30 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             if (state.merged.timer > 0.0f)
                 ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), u8"Слияние: масса %.3f, спин %.2f, ушло в гравволны %.1f%%",
                                    state.merged.mass, state.merged.spin, 100.0f * state.merged.radiated / (state.merged.mass + state.merged.radiated));
+        }
+
+        if (ImGui::CollapsingHeader(u8"Звезда рядом", state.starOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            ImGui::Checkbox(u8"Звезда", &state.starOn);
+            if (state.starOn) {
+                ImGui::SameLine();
+                if (ImGui::Button(u8"Вид на звезду")) state.starViewRequest = true;
+                ImGui::SliderFloat(u8"Расстояние до дыры, Rs", &state.starDist, std::fmax(1.5f * state.outerRadiusRs, 12.0f * state.bhSize), 150.0f);
+                ImGui::SliderFloat(u8"Масса звезды (доля дыры)", &state.starQ, 0.02f, 0.6f);
+                ImGui::SliderFloat(u8"Заполнение полости Роша", &state.starFill, 0.5f, 1.0f);
+                ImGui::SliderFloat(u8"Температура, К", &state.starTemp, 3000.0f, 12000.0f, "%.0f");
+                ImGui::SliderFloat(u8"Яркость звезды", &state.starBright, 0.2f, 3.0f);
+                ImGui::SliderFloat(u8"Скорость орбиты звезды", &state.starOrbitSpeed, 0.0f, 6.0f);
+                ImGui::Checkbox(u8"Поглощение (орбита сжимается, звезда перетекает в диск)", &state.starConsume);
+                if (state.starConsume) ImGui::SliderFloat(u8"Скорость поглощения", &state.starConsumeSpeed, 0.1f, 10.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
+                if (state.starLife < 1.0f) {
+                    ImGui::ProgressBar(state.starLife, ImVec2(-1, 0), u8"осталось звезды");
+                    if (ImGui::Button(u8"Новая звезда")) { state.starLife = 1.0f; state.starConsume = false; state.starDist = state.starDist0; }
+                }
+                star::Derived sd = star::Compute(state, false);
+                ImGui::TextDisabled(u8"радиус звезды %.1f Rs, L1 в %.1f Rs от дыры", sd.rPole, sd.xL1);
+                ImGui::TextDisabled(u8"период орбиты: %.0f с", 6.2831853f / (sd.omega * star::TimeScale(state)));
+                if (sd.flow <= 0.0f) ImGui::TextDisabled(u8"звезда меньше полости - газ не течёт");
+            }
         }
 
         if (ImGui::CollapsingHeader(u8"Полёт и часы", ImGuiTreeNodeFlags_DefaultOpen)) {

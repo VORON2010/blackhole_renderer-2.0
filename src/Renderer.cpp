@@ -5,6 +5,7 @@
 #include <regex>
 #include <cmath>
 #include "Binary.h"
+#include "Star.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../extern/glfw/deps/stb_image_write.h"
@@ -269,6 +270,19 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
         glUniform1f(glGetUniformLocation(prog, "g_bh2DiskOuter"), bd.disk2Outer);
         glUniform1i(glGetUniformLocation(prog, "g_bh2Jets"), state.bh2Jets ? 1 : 0);
         glUniform3f(glGetUniformLocation(prog, "g_bh2Tint"), state.bh2Tint[0], state.bh2Tint[1], state.bh2Tint[2]);
+        {
+            // звезда-донор и поток газа с неё (Star.h)
+            star::Derived sd = star::Compute(state);
+            glUniform1i(glGetUniformLocation(prog, "g_starOn"), state.starOn && state.starLife > 0.001f ? 1 : 0);
+            glUniform4f(glGetUniformLocation(prog, "g_starA"), sd.a, sd.m2, sd.omega, sd.xcm);
+            glUniform4f(glGetUniformLocation(prog, "g_starB"), sd.xL1, sd.phiSurf, sd.rPole, sd.gSurf);
+            glUniform4f(glGetUniformLocation(prog, "g_starC"), sd.bound, state.starTemp, state.starBright, state.starOn ? sd.flow : 0.0f);
+            glUniform4f(glGetUniformLocation(prog, "g_starD"), state.starPhase, state.starTime, state.starLife, sd.phiL1);
+            glUniform4fv(glGetUniformLocation(prog, "g_streamP"), star::kStreamPts, &sd.stream[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_streamV"), star::kStreamPts, &sd.streamV[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_streamC"), 1, sd.streamC);
+            glUniform4fv(glGetUniformLocation(prog, "g_starHot"), 1, sd.hot);
+        }
         // диск главной обрезан приливом второй
         if (state.binary) glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), std::fmax(bd.disk1Outer, 3.0f * state.bhSize));
         glUniform1f(glGetUniformLocation(prog, "g_tessBlend"), state.tessBlend);

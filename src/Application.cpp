@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include "Tesseract.h"
 #include "Binary.h"
+#include "Star.h"
 #include "FreeFall.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -127,6 +128,9 @@ bool Application::ApplySet(const char* kv) {
         {"quality", &state.quality}, {"bh2mass", &state.bh2Mass}, {"bh2dist", &state.bh2Dist},
         {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase},
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
+        {"stardist", &state.starDist}, {"starq", &state.starQ}, {"starfill", &state.starFill}, {"startemp", &state.starTemp},
+        {"starbright", &state.starBright}, {"starorbit", &state.starOrbitSpeed}, {"starphase", &state.starPhase}, {"starlife", &state.starLife},
+        {"startime", &state.starTime}, {"consumespeed", &state.starConsumeSpeed},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
@@ -139,6 +143,9 @@ bool Application::ApplySet(const char* kv) {
     if (k == "reset") { state.resetRequest = v > 0.5f; return true; }
     if (k == "grid") { state.gridMode = (int)v; return true; }
     if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
+    if (k == "star") { state.starOn = v > 0.5f; return true; }
+    if (k == "consume") { state.starConsume = v > 0.5f; return true; }
+    if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
     if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }
     if (k == "doppler") { state.dopplerColor = v > 0.0f; if (v > 0.0f) state.dopplerStrength = v; return true; }
     if (k == "interior") { state.interiorMode = (int)v; return true; }
@@ -483,6 +490,7 @@ void Application::Run() {
             const float base = 2.0f;                               // запись очень низкая - на октаву выше
             audio.SetDrone(base * g, state.droneSound ? state.droneVolume * (0.35f + 0.65f * closeK) : 0.0f);
         }
+        star::Step(state, dt);
         if (binary::Step(state, dt))
             std::cerr << "merge: mass " << state.merged.mass << " spin " << state.merged.spin
                       << " radiated " << state.merged.radiated << " at frame " << frame << "\n";
@@ -499,6 +507,16 @@ void Application::Run() {
             state.binViewRequest = false;
             float a = state.bh2Dist;
             float p[3] = {-0.75f * a, 0.23f * a, 4.2f * a}, t[3] = {0, 0, 0};
+            PlaceCamera(p, t); releaseFrames = 3;
+        }
+        if (state.starViewRequest) {
+            // сбоку и чуть сверху: звезда, поток и дыра с диском в одном кадре
+            state.starViewRequest = false;
+            float A = state.starDist, ph = state.starPhase;
+            float sx = A * std::cos(ph), sz = -A * std::sin(ph);
+            float px = std::sin(ph), pz = std::cos(ph);
+            float t[3] = {0.48f * sx, 0.0f, 0.48f * sz};
+            float p[3] = {t[0] + 1.15f * A * px - 0.25f * sx, 0.3f * A, t[2] + 1.15f * A * pz - 0.25f * sz};
             PlaceCamera(p, t); releaseFrames = 3;
         }
         if (state.ehtMode) {
