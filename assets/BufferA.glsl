@@ -1595,10 +1595,11 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     float spot = 1.0, fac = 0.0;
     for (int k = 0; k < 9; k++) {
         vec3 h = Hash33(vec3(float(k) * 5.13, 2.7, 9.1));
+        if (fract(h.x * 71.3 + h.y * 13.7) > 0.55) continue;      // пятен немного, не решето
         float lat = (0.17 + 0.42 * h.x) * (h.y > 0.5 ? 1.0 : -1.0);
         float lon = h.z * 6.2831853;
         vec3 c = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
-        float rs = 0.025 + 0.05 * fract(h.x * 31.7);
+        float rs = 0.012 + 0.06 * pow(fract(h.x * 31.7), 2.0);   // в основном мелкие, редко большое
         float d = length(n - c);
         if (d > rs * 4.0) continue;
         fac += 0.6 * exp(-d * d / (rs * rs * 5.0));
@@ -1608,8 +1609,8 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
         vec2 dr = vec2(dot(n - c, e1), dot(n - c, e2)) / max(d, 1e-6);
         float x = d / rs + 0.1 * PerlinNoise(vec3(dr * 1.6, float(k) * 3.1));    // неровный край
         float fl = 0.5 + 0.5 * PerlinNoise(vec3(dr * 9.0, d / rs * 1.2 + float(k) * 7.0));
-        float pen = mix(0.62 + 0.16 * fl, 1.0, smoothstep(0.85, 1.05, x));       // полутень с волокнами
-        float umb = mix(0.5, 1.0, smoothstep(0.32, 0.5, x));                     // тень
+        float pen = mix(0.7 + 0.14 * fl, 1.0, smoothstep(0.8, 1.1, x));         // полутень с волокнами
+        float umb = mix(0.6, 1.0, smoothstep(0.25, 0.48, x));                    // тень
         spot = min(spot, min(pen, umb));
     }
     act = max(act, min(fac, 1.0));
@@ -1687,22 +1688,28 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     float nz = PerlinNoise(vec3(label * 0.7, cr * 2.2)) + 0.55 * PerlinNoise(vec3(label * 1.4 + 5.0, cr * 4.8));
     float dens = 0.45 + 0.55 * smoothstep(-0.55, 0.7, nz);
     // плотное горячее ядро и светящаяся оболочка; в начале струя толще, дальше редеет
-    float core = exp(-best * best * 1.6) * dens * mix(1.6, 0.6, u);
+    // у диска струя расплывается (Star.h) - то же вещество на большей ширине, реже
+    float sp = max((u - 0.8) / 0.2, 0.0);
+    float spread = 1.0 + 2.2 * sp * sp;
+    float core = exp(-best * best * 1.6) * dens * mix(1.6, 0.6, u) / (spread * spread);
     float tauOpt = core * fCore * flow * 2.4 / sinT;
-    float glowA = 0.2 * exp(-best * best / 2.2) * (0.6 + 0.4 * dens) * fGlow * flow / sinT;
+    float glowA = 0.2 * exp(-best * best / 2.2) * (0.6 + 0.4 * dens) * fGlow * flow / sinT / spread;
     float alpha = 1.0 - exp(-tauOpt);
 
     vec3 vel = StarUnrot(mix(g_streamV[bi].xyz, g_streamV[bi + 1].xyz, bt));
     vec3 pw = StarUnrot(pc);
     float g = StarFreqRatio(pw, vel, P, E);
     // газ греется, пока падает: у звезды её цвет, к диску жёлто-оранжевый
-    float T = mix(g_starC.y * 0.97, 6200.0, u * u);
+    float T = mix(g_starC.y * 0.97, 6200.0, u * u) + 1800.0 * sp;   // у диска тормозится и греется
     float hot = 0.84 + 0.3 * exp(-best * best * 1.6) * dens;     // к краю холоднее и краснее
     float gs = exp(0.6 * log(max(g, 1e-3)));
-    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8;
+    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.75, 5.0) * (1.0 + 0.25 * sp);
     vec3 col = GasToDisk(DonorColor(T * gs * hot) * br * alpha + DonorColor(T * gs * 0.78) * br * glowA * (1.0 - alpha), length(pw.xz), g);
     sOut = clamp(x0 / max(Lc, 1e-6), 0.0, 1.0);
-    return vec4(col, alpha);
+    // у диска газ светится поверх него и почти не заслоняет: вдоль струи сбоку
+    // набиралась большая толщина, и она ложилась на яркий диск тёмной копотью
+    float wd = gDiskArgG > 0.0 ? smoothstep(gDiskOutG * 1.9, gDiskOutG * 1.05, length(pw.xz)) : 0.0;
+    return vec4(col, alpha * (1.0 - 0.85 * wd));
 }
 
 // Горячее пятно, где струя врезается в край диска: ровное свечение, без вспышек.
@@ -1720,13 +1727,16 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     float d = length(vec2(along / 3.0, length(dv - along * tg))) / g_starHot.w;
     if (d > 3.0 || s <= 0.0) return vec4(0.0);
     float tz = PerlinNoise(vec3(along / g_starHot.w * 0.8 + g_starD.y * 0.02, dv.y / g_starHot.w, 3.3));
-    float tauOpt = 0.45 * exp(-d * d) * (0.7 + 0.3 * tz) * g_starC.w;
+    float tauOpt = 0.6 * exp(-d * d) * (0.7 + 0.3 * tz) * g_starC.w;
     float alpha = 1.0 - exp(-tauOpt);
     vec3 pw = StarUnrot(g_starHot.xyz);
     float g = StarFreqRatio(pw, StarUnrot(g_streamV[31].xyz), P, E);
-    vec3 col = GasToDisk(DonorColor(7500.0 * g) * min(g * g * g, 2.0) * g_starC.z * 0.45, length(pw.xz), g);
+    // ударный фронт: газ сжат и нагрет - в центре бело-голубой, к краям остывает в цвет диска
+    float heat = exp(-d * d * 1.5);
+    vec3 shock = KelvinToRgb(mix(7000.0, 14000.0, heat) * g) * min(g * g * g, 2.0) * g_starC.z * (0.25 + 0.3 * heat);
+    vec3 col = mix(GasToDisk(shock, length(pw.xz), g), shock, 0.6 * heat);
     sOut = s;
-    return vec4(col * alpha, alpha);
+    return vec4(col * alpha, alpha * 0.3);
 }
 
 
@@ -1805,13 +1815,13 @@ vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
         float gs = exp(0.6 * log(max(g, 1e-3)));     // доплер мягче: без белого пересвета
         // над диском газ светится как диск и почти не заслоняет его - иначе ложился
         // тёмной серой полосой поперёк яркого диска
-        float wd = smoothstep(gDiskOutG * 1.6, gDiskOutG * 0.8, r);
-        vec3 c = GasToDisk(DonorColor(T * gs) * min(gs * gs * gs, 1.8) * g_starC.z * 0.62 * (1.0 + 0.5 * wd), r, g);
+        float wd = smoothstep(gDiskOutG * 2.0, gDiskOutG * 0.9, r);
+        vec3 c = GasToDisk(DonorColor(T * gs) * min(gs * gs * gs, 1.8) * g_starC.z * 0.62 * (1.0 + 0.6 * wd), r, g);
         float a = 1.0 - exp(-dt);
         em += c * a * exp(-tau);
-        tau += dt * (1.0 - 0.75 * wd);
+        tau += dt * (1.0 - wd);        // над диском - только свечение, иначе сбоку копоть
     }
-    if (tau < 1e-5) return vec4(0.0);
+    if (dot(em, vec3(1.0)) < 1e-6 && tau < 1e-5) return vec4(0.0);
     sOut = 0.5;
     return vec4(em, 1.0 - exp(-tau));
 }

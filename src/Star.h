@@ -121,6 +121,9 @@ inline void BuildStream(Derived& d, float rEnd) {
         d.streamV[k][2] = (float)(vv.z - d.omega * p.x);
         // толщина: у L1 шире (горло), дальше струя сжимается
         float w = d.rPole * (0.2f - 0.15f * (float)std::sqrt(u)) * (0.45f + 0.55f * std::sqrt(d.flow));
+        // у диска струя тормозится о газ и расплывается - не втыкается палкой
+        float sp = (float)((u - 0.8) / 0.2); sp = sp < 0.0f ? 0.0f : sp;
+        w *= 1.0f + 2.2f * sp * sp;
         d.streamV[k][3] = w;
         float pp[3] = {(float)p.x, 0.0f, (float)p.z};
         for (int c = 0; c < 3; c++) { mn[c] = std::fmin(mn[c], pp[c] - 3 * w); mx[c] = std::fmax(mx[c], pp[c] + 3 * w); }
@@ -145,7 +148,7 @@ inline void BuildStream(Derived& d, float rEnd) {
     for (int c = 0; c < 3; c++) d.streamC[c] = 0.5f * (mn[c] + mx[c]);
     d.streamC[3] = 0.5f * std::sqrt((mx[0]-mn[0])*(mx[0]-mn[0]) + (mx[1]-mn[1])*(mx[1]-mn[1]) + (mx[2]-mn[2])*(mx[2]-mn[2]));
     const float* e = d.stream[kStreamPts - 1];
-    d.hot[0] = e[0]; d.hot[1] = 0.0f; d.hot[2] = e[2]; d.hot[3] = 2.2f * d.streamV[kStreamPts - 1][3];
+    d.hot[0] = e[0]; d.hot[1] = 0.0f; d.hot[2] = e[2]; d.hot[3] = 2.2f * d.streamV[kStreamPts - 1][3] / 3.2f;   // без расплыва конца струи
 }
 
 inline void BuildSpiral(Derived& d, const SimulationState& s) {
@@ -154,7 +157,7 @@ inline void BuildSpiral(Derived& d, const SimulationState& s) {
     if (d.flow > 0.0f) {
         rE = std::sqrt(d.hot[0] * d.hot[0] + d.hot[2] * d.hot[2]);
         phiE = std::atan2(-d.hot[2], d.hot[0]);
-        w = 1.3f * d.streamV[kStreamPts - 1][3];
+        w = 1.3f * d.streamV[kStreamPts - 1][3] / 3.2f;
     } else {
         // звезды уже нет: оставшийся газ докручивается, внешний край уходит внутрь
         rE = std::fmax(s.outerRadiusRs * 0.92f, 3.0f * s.bhSize);
