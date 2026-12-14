@@ -1581,7 +1581,7 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     float fib = f1 * f1 * f1 * f1;
     // активные области - белые пятна, в них волокна ярче; корональные дыры темнее
     float act = smoothstep(0.2, 0.48, StarFbm(n * 1.9 + 11.0, 3));
-    act *= 0.85 + 0.15 * PerlinNoise(n * 9.0 + vec3(0.0, 0.0, tt * 0.5));   // вспышки в активных областях
+    act *= 0.9 + 0.1 * PerlinNoise(n * 9.0 + vec3(0.0, 0.0, tt * 0.5));   // вспышки в активных областях
     float hole = smoothstep(0.18, 0.45, StarFbm(n * 1.3 + 31.0, 2));
     float fil = 1.0 - smoothstep(0.0, 0.09, abs(PerlinNoise(n * 5.0 + warp * 2.5 + vec3(t * 0.4, 0.0, 0.0))));
     // у острия L1 волокна вытянуты к струе
@@ -1615,7 +1615,7 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     }
     act = max(act, min(fac, 1.0));
     float T = g_starC.y * (0.84 + 0.2 * gran + 0.05 * mot + 0.03 * net + 0.012 * fib
-                           + act * (0.1 + 0.05 * fib + 0.05 * gran)
+                           + act * (0.045 + 0.03 * fib + 0.03 * gran)
                            - 0.04 * hole * (1.0 - act) - 0.018 * fil * (1.0 - act) + 0.05 * fn * neck);
     return T * spot * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
 }
@@ -1776,7 +1776,15 @@ float SpiralDensity(vec3 p, out float T, out vec3 v) {
     float nz = PerlinNoise(vec3(label, dn * 1.1, hz * 1.2)) + 0.6 * PerlinNoise(vec3(label * 1.7 + 9.0, dn * 2.4, hz * 2.4 + 1.7))
              + 0.3 * PerlinNoise(vec3(p.x, p.y * 2.0, p.z) * (5.0 / rr) + label);
     float dens = 0.25 + 0.75 * smoothstep(-0.6, 0.75, nz);
-    float arm = exp(-dn * dn * 0.8) * dens + 0.14 * exp(-dn * dn / 6.0) * (0.5 + 0.5 * dens);
+    // Сдвиг вытягивает турбулентность в нити вдоль потока: поперёк рукава частые,
+    // вдоль - длинные. Плюс сгустки, которые плывут по витку к дыре.
+    float s1 = 1.0 - abs(PerlinNoise(vec3(label * 0.35 + 3.0, dn * 3.2, hz * 1.6)));
+    float s2 = 1.0 - abs(PerlinNoise(vec3(label * 0.6 + 8.0, dn * 7.5, hz * 2.5 + 4.0)));
+    float strand = 0.55 + 0.3 * s1 * s1 * s1 + 0.25 * s2 * s2 * s2;
+    float clump = 0.8 + 0.4 * smoothstep(-0.2, 0.6, PerlinNoise(vec3(label * 2.2, dn * 0.6, 7.7)));
+    // передний край витка сжат ударом о внутренний газ, задний расплывается
+    float prof = dn > 0.0 ? dn * dn * 1.3 : dn * dn * 0.45;
+    float arm = exp(-prof) * dens * strand * clump + 0.14 * exp(-dn * dn / 6.0) * (0.5 + 0.5 * dens);
     // между витками - разреженный газ: получается диск со спиралью, а не одна линия
     float sheet = 0.07 * (0.4 + 0.6 * dens) * smoothstep(rE, 0.7 * rE, r);
     float rho = (arm + sheet) * merge * edge * min(left * 1.5, 1.0);
@@ -1785,8 +1793,9 @@ float SpiralDensity(vec3 p, out float T, out vec3 v) {
     v = Om * vec3(pw.z, 0.0, -pw.x) - kap * sqrt(CONST_M / rr) * normalize(pw);
     // газ греется, уходя внутрь: от оранжевого к жёлто-белому, без синевы
     float x = 1.0 - rr / rE;
-    T = mix(4700.0, 7600.0, x * x) * mix(0.9, 1.04, dens);
-    return rho;
+    T = mix(4700.0, 7600.0, x * x) * mix(0.9, 1.04, dens) * (0.96 + 0.06 * strand);
+    // внутренние витки греются трением - светят ярче, но уже цветом диска (GasToDisk)
+    return rho * (1.0 + 0.25 * x * x) * 0.8;
 }
 vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     sOut = 2.0;
@@ -1816,7 +1825,7 @@ vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
         // над диском газ светится как диск и почти не заслоняет его - иначе ложился
         // тёмной серой полосой поперёк яркого диска
         float wd = smoothstep(gDiskOutG * 2.0, gDiskOutG * 0.9, r);
-        vec3 c = GasToDisk(DonorColor(T * gs) * min(gs * gs * gs, 1.8) * g_starC.z * 0.62 * (1.0 + 0.6 * wd), r, g);
+        vec3 c = GasToDisk(DonorColor(T * gs) * min(gs * gs * gs, 1.8) * g_starC.z * 0.4 * (1.0 + 0.4 * wd), r, g);
         float a = 1.0 - exp(-dt);
         em += c * a * exp(-tau);
         tau += dt * (1.0 - wd);        // над диском - только свечение, иначе сбоку копоть
