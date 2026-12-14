@@ -146,6 +146,9 @@ bool Application::ApplySet(const char* kv) {
     if (k == "eht") { state.ehtMode = v > 0.5f; return true; }
     if (k == "tde") { state.tdeOn = v > 0.5f; state.tdeRequest = state.tdeOn; return true; }
     if (k == "tdeview") { state.tdeViewRequest = v > 0.5f; return true; }
+    if (k == "tdefollow") { state.tdeFollow = v > 0.5f; return true; }
+    if (k == "autoq") { state.autoQuality = v > 0.5f; return true; }
+    if (k == "fps") { state.targetFps = v; return true; }
     if (k == "star") { state.starOn = v > 0.5f; return true; }
     if (k == "consume") { state.starConsume = v > 0.5f; return true; }
     if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
@@ -173,6 +176,7 @@ bool Application::ParseArgs(int argc, char** argv) {
         const char* n = (i + 1 < argc) ? argv[i + 1] : nullptr;
         if (!std::strcmp(a, "--shot") && n) { shotPath = n; i++; }
         else if (!std::strcmp(a, "--frames") && n) { shotFrames = std::atoi(n); i++; }
+        else if (!std::strcmp(a, "--autoq-test")) autoqTest = true;
         else if (!std::strcmp(a, "--size") && n) { std::sscanf(n, "%dx%d", &state.windowWidth, &state.windowHeight); i++; }
         else if (!std::strcmp(a, "--pos") && n) { shotCam = parse3(n, shotPos); i++; }
         else if (!std::strcmp(a, "--look") && n) { parse3(n, shotTarget); shotCam = true; i++; }
@@ -595,6 +599,34 @@ void Application::Run() {
         // за сингулярностью свет трассируется путями - это дорого, считаем в половину экрана
         if (state.interiorMode <= 1 && state.tessBlend > 0.99f && !(state.recording && state.offlineRender))
             actualRenderScale = std::fmin(actualRenderScale, 0.5f);
+        // Авто-качество: время трассировки растёт как площадь кадра, поэтому масштаб
+        // меняем как корень из отношения бюджета к замеру. Шагами по 0.05 и не чаще
+        // раза в 0.7 с - пересоздание буферов не бесплатно.
+        {
+            static float ema = 0.0f, since = 0.0f;
+            bool live = (shotPath.empty() || autoqTest) && !(state.recording && state.offlineRender);
+            if (state.autoQuality && live && state.gpuTraceMs > 0.0f) {
+                ema = ema <= 0.0f ? state.gpuTraceMs : ema + (state.gpuTraceMs - ema) * 0.1f;
+                since += dt;
+                if (since > 0.7f) {
+                    since = 0.0f;
+                    float budget = 1000.0f / std::fmax(state.targetFps, 10.0f) * 0.8f;
+                    float want = state.autoScale * std::sqrt(budget / std::fmax(ema, 0.1f));
+                    want = std::fmin(std::fmax(want, 0.5f), state.renderScale);
+                    want = std::floor(want * 20.0f + 0.5f) / 20.0f;
+                    // вверх осторожнее, чтобы не качало туда-сюда
+                    if (want < state.autoScale - 0.04f || want > state.autoScale + 0.09f) {
+                        if (want > state.autoScale) want = state.autoScale + 0.05f;
+                        state.autoScale = want;
+                        ema = 0.0f;
+                        if (autoqTest) std::fprintf(stderr, "autoq frame %d scale %.2f\n", frame, want);
+                    }
+                }
+                actualRenderScale = std::fmin(actualRenderScale, state.autoScale);
+            } else {
+                state.autoScale = state.renderScale;
+            }
+        }
         renderer.Resize(state.viewW, state.viewH, actualRenderScale);
 
         glfwPollEvents();

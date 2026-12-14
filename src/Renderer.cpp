@@ -303,7 +303,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4fv(glGetUniformLocation(prog, "g_tdeSup"), 8, &ts.sup[0][0]);
             glUniform1fv(glGetUniformLocation(prog, "g_tdeRing"), tde::Sim::RB, ts.ring);
             glUniform1fv(glGetUniformLocation(prog, "g_tdeRingT"), tde::Sim::RB, ts.ringT);
-            glUniform4f(glGetUniformLocation(prog, "g_tdeRingP"), ts.ringR0, ts.ringR1, (float)std::fmod(ts.t, 100000.0), 0.0f);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeRingP"), ts.ringR0, ts.ringR1, (float)std::fmod(ts.t, 100000.0), (float)ts.rP);
             glUniform4f(glGetUniformLocation(prog, "g_tdeMisc"), ts.disrupted ? ts.streamFade : 0.0f, ts.starFade, 0.0f, 0.0f);
         }
         // диск главной обрезан приливом второй

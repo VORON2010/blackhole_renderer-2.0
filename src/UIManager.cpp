@@ -479,6 +479,11 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
 
         if (ImGui::CollapsingHeader(u8"Эффекты и Графика", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat(u8"Масштаб рендера", &state.renderScale, 0.1f, 1.0f);
+            ImGui::Checkbox(u8"Авто-качество (держать FPS)", &state.autoQuality);
+            if (state.autoQuality) {
+                ImGui::SliderFloat(u8"Целевой FPS", &state.targetFps, 20.0f, 120.0f, "%.0f");
+                ImGui::TextDisabled(u8"сейчас рендер в %.0f%% разрешения, трассировка %.1f мс", state.autoScale * 100.0f, state.gpuTraceMs);
+            }
             ImGui::Checkbox(u8"Фон (Звезды)", &state.showBackground);
             if (state.showBackground) {
                 ImGui::RadioButton(u8"Небо NASA (Gaia)", &state.skyMode, 1); ImGui::SameLine();

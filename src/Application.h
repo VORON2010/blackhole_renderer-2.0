@@ -49,6 +49,7 @@ private:
     // --shot: отрендерить N кадров в скрытом окне и сохранить последний
     std::string shotPath;
     int shotFrames = 40;
+    bool autoqTest = false;
     bool shotCam = false;
     float shotPos[3] = {-2.0f, 3.0f, 26.0f};
     float shotTarget[3] = {0.0f, 0.0f, 0.0f};

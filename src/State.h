@@ -38,6 +38,9 @@ struct SimulationState {
     bool pixelateMode = false;
 
     float renderScale = 1.0f;
+    bool  autoQuality = true;        // сам снижает разрешение рендера, чтобы держать FPS
+    float targetFps = 30.0f;
+    float autoScale = 1.0f;          // текущий масштаб от авто-качества
     float quality = 1.0f;
     
     float spin = 0.997f;
