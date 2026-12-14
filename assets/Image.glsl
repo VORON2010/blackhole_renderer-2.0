@@ -151,10 +151,12 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     }
     
     
-    color += GetBloom(uv) * 0.08;
+    // у планет ореол от bloom выглядит как вклейка - там его почти нет
+    color += GetBloom(uv) * ((g_bhOn < 0.5 && g_bodyN > 0) ? 0.02 : 0.08);
     
 
     
+    vec3 hdr = max(color, 0.0);
     color = pow(color, vec3(1.5));
     color = color / (1.0 + color);
     color = pow(color, vec3(1.0 / 1.5));
@@ -162,6 +164,22 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     
     color = mix(color, color * color * (3.0 - 2.0 * color), vec3(1.0));
     color = pow(color, vec3(1.3, 1.20, 1.0));    
+    if (g_bhOn < 0.5 && g_bodyN > 0) {
+        // звёзды и планеты без дыры: та же кривая, но по яркости, оттенок не трогаем.
+        // Иначе каждый канал гнётся сам по себе и Марс с пустынями становятся кислотными.
+        float Y = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+        // Рейнхард с белой точкой 5: тени не давит (океан Земли ~3% остаётся синим),
+        // яркие облака плавно уходят в белый. Ниже ещё общая гамма 0.7/2.2 -
+        // сюда подаём так, чтобы на экране вышло обычное y^(1/2.2).
+        float y = min(Y * (1.0 + Y / 25.0) / (1.0 + Y), 1.0);
+        y = pow(y, 1.4286);
+        vec3 h = hdr * (y / max(Y, 1e-6));
+        h = max(mix(vec3(y), h, 1.12), 0.0);
+        // что выше белого - уходит в белый, а не срезается по каналам
+        float m = max(max(h.r, h.g), h.b);
+        if (m > 0.9) h = h * (0.9 + 0.1 * (1.0 - exp(-(m - 0.9) / 0.1))) / m;
+        color = h;
+    }
 
 	color = saturate(color * 1.01);
     

@@ -783,8 +783,12 @@ void BodyTerm(int i, vec3 X, out vec3 l, out float f) {
     f = 2.0 * g_bodyM[i].x / r;
 }
 
+// Гнут свет заметно только компактные тела; у Солнца R / rs ~ 2e5 - пропускаем.
+bool BodyLenses(int i) { return g_bodyM[i].x > 1e-4 * g_bodyP[i].w; }
+
 void BodiesDeriv(vec4 X, vec4 P, inout State deriv) {
     for (int i = 0; i < g_bodyN; i++) {
+        if (!BodyLenses(i)) continue;
         vec3 y = X.xyz - g_bodyP[i].xyz;
         float r = max(length(y), 0.7 * g_bodyP[i].w + 1e-4);
         float m = g_bodyM[i].x;
@@ -815,6 +819,7 @@ void ApplyHamiltonianCorrection(inout vec4 P, vec4 X, float E, float PhysicalSpi
         Coeff_C -= Pt * Pt * f2;
     }
     for (int i = 0; i < g_bodyN; i++) {
+        if (!BodyLenses(i)) continue;
         vec3 lb; float fb; BodyTerm(i, X.xyz, lb, fb);
         float Lb = dot(lb, p);
         Coeff_A -= fb * Lb * Lb;
@@ -2280,6 +2285,8 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     bool bIsNakedSingularity = HorizonDiscrim < 0.0;
 
     float RaymarchingBoundary = max(max(iOuterRadiusRs + 1.0, 501.0), iSpin * 2.0);
+    // без дыры пространство плоское: лучи идут далеко (Солнечная система - миллионы единиц)
+    if (g_bhOn < 0.5 && BODIES_ON) RaymarchingBoundary = 1e9;
     float ShiftMax = 4.0;   // потолок усиления g^4: при 1.0 сторона, летящая к нам, не становилась ярче
     float CurrentUniverseSign = iUniverseSign;
     if (iBlackHoleMassSol < 0.0) CurrentUniverseSign = -CurrentUniverseSign;
@@ -2295,6 +2302,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     vec3 RayPosLocal = WorldToLocalRot * RayPosWorld;
     vec3 CamLocal = RayPosLocal;
     gCamPos = CamLocal;
+    gAtmDone = 0; gRingDone = 0; gHitBody = -1;
     gPixAng = 2.0 * Fov / Resolution.x;
     vec3 RayDirWorld_Geo = WorldToLocalRot * normalize((iInverseCamRot * vec4(ViewDirLocal, 0.0)).xyz);
 
@@ -2530,7 +2538,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             }
         }
         
-        float rho = length(X.xz); float DistRing = bNoHole ? 1e4 : sqrt(X.y * X.y + pow(rho - abs(PhysicalSpinA), 2.0));
+        float rho = length(X.xz); float DistRing = bNoHole ? 1e30 : sqrt(X.y * X.y + pow(rho - abs(PhysicalSpinA), 2.0));
         float dLambda = max(0.5 * (bIsNakedSingularity ? 1.0 : mix(max(abs(iSpin),0.1), 1.0, clamp((geo.r - InnerHorizonR) / (CONST_M - InnerHorizonR), 0.0, 1.0))) * (1.0 / (1.0 + 1.0 * ((PhysicalQ * PhysicalQ) / (geo.r2 + 0.01)))) * min(DistRing / (length(k1.X) + 1e-9), length(P_cov) / (length(k1.P) + 1e-15)), 1e-7); 
 
         if (BH2_ON) {
@@ -2543,6 +2551,12 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         // лучи пульсара и свечение
         for (int bi = 0; bi < g_bodyN; bi++) {
             float db = length(X.xyz - g_bodyP[bi].xyz);
+            // планеты и звёзды без линзы: отрезок до них прямой, атмосфера и поверхность
+            // считаются точно; мелкий шаг нужен только для свечения у звезды
+            if (!BodyLenses(bi) && !(g_bodyM[bi].y > 1.5 && g_bodyM[bi].y < 3.5)) {
+                if (g_bodyM[bi].y < 3.5 && db < 5.0 * g_bodyP[bi].w) dLambda = min(dLambda, 0.35 * max(db, 0.3 * g_bodyP[bi].w) / (length(k1.X.xyz) + 1e-9));
+                continue;
+            }
             // у тела и в его свечении - мелко; дальше линза слабая, можно шире
             float near_ = db < 12.0 * g_bodyP[bi].w + 0.8 * g_bodyG[bi].w * step(1.5, g_bodyM[bi].y) * step(g_bodyM[bi].y, 3.5) ? 0.14 : 0.35;
             dLambda = min(dLambda, near_ * max(db, 0.3 * g_bodyP[bi].w) / (length(k1.X.xyz) + 1e-9));
@@ -3097,5 +3111,8 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     // тессеракт поворачивается со временем: чем быстрее, тем меньше копим, иначе нити смазываются
     float bwStill = g_interior == 1 ? 0.06 : mix(0.25, 0.55, clamp(g_tessTwist, 0.0, 1.0));
     float bw = (TessMix > 0.99) ? mix(bwStill, 0.8, g_camMoving) : mix(iBlendWeight, 0.75, g_camMoving);   // в полёте старые кадры не копим, иначе смаз
+    // планета вращается или летит: если поверхность сдвинулась за кадр больше чем на
+    // полпикселя, старый кадр смазал бы её (огни городов тянулись хвостами)
+    if (gHitBody >= 0) bw = max(bw, clamp(g_bodyY[gHitBody].w / max(gHitDist * gPixAng, 1e-9) * 0.8, 0.0, 1.0));
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

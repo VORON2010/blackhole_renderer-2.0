@@ -161,6 +161,7 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
     vec4  timeData = texelFetch(iChannel1, ivec2(width - OFFSET_TIME, 0), 0);
     float gTime   = timeData.x;
     float uniSign = timeData.y; 
+    pos -= g_originShift;   // начало координат переехало к камере (реальный масштаб)
     vec3 oldPos = pos; 
     if (iFrame <= 5 || length(fwd) < 0.1) {
         pos = vec3(-2.0, -3.6, 22.0); 
@@ -220,7 +221,7 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
     if (isKeyPressed(KEY_F)) moveDir -= up; 
 
     vec3 posBH = pos - (g_binary == 1 ? g_bh1Pos : vec3(0.0));
-    float nearSlow = (length(posBH) > 3.0 ? 1.0 : (length(posBH) > 0.5 ? 0.1 + 0.9 * (length(posBH) - 0.5) / 2.5 : 0.1));
+    float nearSlow = (length(posBH) > 3.0 || g_bhOn < 0.5) ? 1.0 : (length(posBH) > 0.5 ? 0.1 + 0.9 * (length(posBH) - 0.5) / 2.5 : 0.1);
     // в тессеракте торможения у центра нет, решётка мелкая - летим помедленнее
     if (g_tessBlend > 0.99) nearSlow = 0.12;
     pos += moveDir * g_moveSpeed * iTimeDelta * nearSlow;

@@ -57,6 +57,7 @@ private:
     float tessDir = 0.0f;   // +1 падаем внутрь, -1 выходим, 0 стоим
     bool tessTeleported = false;
     int releaseFrames = 0;
+    float viewPhase = -1.0f, viewDist = 0.0f, viewUp = 0.25f;   // вид на тело: угол от направления на звезду, расстояние в радиусах
     bool panelArg = false;
     float snapTimer = 0.0f;
     int enterAtFrame = 0;

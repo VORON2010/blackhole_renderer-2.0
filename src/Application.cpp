@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cmath>
+#include <cctype>
 #include <algorithm>
 #include <imgui.h>
 #include "Tesseract.h"
@@ -187,17 +188,30 @@ bool Application::ApplySet(const char* kv) {
     if (k == "sheetbright") { state.sheetBright = v; return true; }
     if (k == "mapyaw") { state.mapYaw = v; state.mapFollow = false; return true; }
     if (k == "mappitch") { state.mapPitch = v; return true; }
-    if (k.compare(0, 4, "body") == 0 && k.size() > 5 && k[4] >= '0' && k[4] <= '7' && k[5] == '.') {
+    if (k == "warp") { state.timeWarp = v; return true; }
+    if (k == "follow") { state.followBody = (int)v; return true; }
+    if (k == "expo") { state.exposureBias = v; return true; }
+    if (k == "autoexpo") { state.autoExposure = v > 0.5f; return true; }
+    if (k == "seed") { state.addSeed = (int)v; return true; }
+    if (k == "addmass") { state.addMass = v; return true; }
+    if (k == "addunit") { state.addMassUnit = (int)v; return true; }
+    if (k == "adddist") { state.addDist = v; return true; }
+    if (k == "addbymass") { state.bodyAddByMass = v > 0.5f; return true; }
+    if (k == "viewphase") { viewPhase = v; return true; }
+    if (k == "viewdist") { viewDist = v; return true; }
+    if (k == "viewup") { viewUp = v; return true; }
+    if (k.compare(0, 4, "body") == 0 && k.size() > 5 && std::isdigit((unsigned char)k[4]) && k.find('.') != std::string::npos) {
         // body0.radius=... - поле тела по номеру (для тестов)
-        int i = k[4] - '0';
+        size_t dot = k.find('.');
+        int i = std::atoi(k.substr(4, dot - 4).c_str());
         if (i >= (int)state.bodies.size()) return false;
         Body& b = state.bodies[i];
-        std::string f = k.substr(6);
+        std::string f = k.substr(dot + 1);
+        if (f == "x" || f == "y" || f == "z") { b.pos[f[0] - 'x'] = v; return true; }
         struct BF { const char* name; float* p; } bf[] = {
             {"mass", &b.mass}, {"radius", &b.radius}, {"temp", &b.temp}, {"bright", &b.bright}, {"period", &b.period},
             {"mag", &b.magTilt}, {"tilt", &b.axisTilt}, {"yaw", &b.axisYaw}, {"beam", &b.beamLen}, {"beamw", &b.beamWidth},
             {"bend", &b.bend}, {"magneto", &b.magneto}, {"nebula", &b.nebula}, {"corona", &b.corona}, {"phase", &b.rotPhase},
-            {"x", &b.pos[0]}, {"y", &b.pos[1]}, {"z", &b.pos[2]},
         };
         for (auto& e : bf) if (f == e.name) { *e.p = v; return true; }
         if (f == "look") { b.look = (int)v; return true; }
@@ -586,6 +600,35 @@ void Application::Run() {
             state.bodySel = (int)state.bodies.size() - 1;
         }
         state.bodyAddRequest = -1;
+        if (state.bodyAddByMass && (int)state.bodies.size() < bodies::kMax) {
+            // тело по одной массе: вокруг выбранного тела на заданном расстоянии или перед камерой
+            static const double unit[3] = {1.0, 317.83, 332946.0};
+            double me = state.addMass * unit[state.addMassUnit < 0 || state.addMassUnit > 2 ? 0 : state.addMassUnit];
+            double p[3];
+            int par = state.bodySel;
+            if (state.addAroundSel && par >= 0 && par < (int)state.bodies.size()) {
+                const Body& pb = state.bodies[par];
+                double dist = state.realUnits ? state.addDist * bodies::kAU : state.addDist;
+                dist = std::fmax(dist, 3.0 * pb.radius);
+                // в плоскости xz, со стороны камеры и чуть вбок - чтобы сразу было видно
+                double cx = state.camPos[0] - pb.pos[0], cz = state.camPos[2] - pb.pos[2];
+                double a = std::atan2(cz, cx) + 0.6;
+                p[0] = pb.pos[0] + dist * std::cos(a); p[1] = pb.pos[1]; p[2] = pb.pos[2] + dist * std::sin(a);
+            } else {
+                double R = bodies::PlanetRadiusRe(std::fmin(me, 4000.0)) * bodies::kRearth;
+                double dd = std::fmax(25.0 * R, 12.0);
+                for (int i = 0; i < 3; i++) p[i] = state.camPos[i] + dd * state.camFwd[i];
+            }
+            uint32_t seed = (uint32_t)state.addSeed * 2246822519u + (uint32_t)state.bodies.size() * 374761393u;
+            Body b = bodies::MakeByMass(me, seed, bodies::Teq(state, p, -1));
+            for (int i = 0; i < 3; i++) b.pos[i] = p[i];
+            state.bodies.push_back(b);
+            Body& nb = state.bodies.back();
+            bodies::CircularVelocity(state, nb.pos, (int)state.bodies.size() - 1, nb.vel);
+            state.bodySel = (int)state.bodies.size() - 1;
+            state.addSeed++;
+        }
+        state.bodyAddByMass = false;
         if (bodies::Step(state, dt) > 0) std::cerr << "body fell into the hole at frame " << frame << "\n";
         if (state.bodyViewRequest >= 0) {
             int vi = state.bodyViewRequest;
@@ -593,11 +636,32 @@ void Application::Run() {
             float c[3] = {0, 0, 0}, D = 30.0f;
             if (vi < (int)state.bodies.size()) {
                 const Body& b = state.bodies[vi];
-                for (int i = 0; i < 3; i++) c[i] = b.pos[i];
+                for (int i = 0; i < 3; i++) c[i] = (float)b.pos[i];
                 if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) D = std::fmax(1.15f * b.beamLen, 14.0f);
-                else if (b.type == bodies::Planet) D = 6.0f * b.radius;
+                else if (b.type == bodies::Planet) D = (bodies::HasRings(b) ? 7.0f : 4.0f) * b.radius;
                 else if (b.type == bodies::WhiteDwarf) D = 12.0f * b.radius;
                 else D = 5.5f * b.radius;
+                if (viewDist > 0.0f) D = viewDist * b.radius;
+                if (!state.bhOn) state.followBody = vi;
+                double E; int li = bodies::MainLight(state, b.pos, vi, E);
+                if (b.type == bodies::Planet && li >= 0 && (viewPhase >= 0.0f || state.realUnits)) {
+                    // со стороны звезды, под углом фазы: 0 - полностью освещена, 90 - половина, 160 - серп
+                    const Body& L = state.bodies[li];
+                    double l[3] = {L.pos[0] - b.pos[0], L.pos[1] - b.pos[1], L.pos[2] - b.pos[2]};
+                    double ll = std::sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+                    for (double& x : l) x /= ll;
+                    double ph = (viewPhase >= 0.0f ? viewPhase : 35.0f) * 0.017453292519943;
+                    double up[3] = {0, 1, 0};
+                    double ax[3] = {l[1] * up[2] - l[2] * up[1], l[2] * up[0] - l[0] * up[2], l[0] * up[1] - l[1] * up[0]};
+                    double al = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]) + 1e-12;
+                    double dir[3];
+                    for (int i = 0; i < 3; i++) dir[i] = l[i] * std::cos(ph) + ax[i] / al * std::sin(ph) + up[i] * viewUp;
+                    double dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+                    float p[3];
+                    for (int i = 0; i < 3; i++) p[i] = c[i] + (float)(dir[i] / dl) * D;
+                    PlaceCamera(p, c); releaseFrames = 3;
+                    vi = -100;
+                }
             } else if (!state.bodies.empty()) {
                 // вся сцена: центр и размер по телам (и дыре, если есть)
                 int n = 0;
@@ -607,15 +671,28 @@ void Application::Run() {
                 if (state.bhOn) add(zero, state.outerRadiusRs);
                 for (const Body& b : state.bodies) {
                     float r = (b.type == bodies::Pulsar || b.type == bodies::Magnetar) ? 0.45f * b.beamLen : 2.0f * b.radius;
-                    add(b.pos, r);
+                    float bp[3] = {(float)b.pos[0], (float)b.pos[1], (float)b.pos[2]};
+                    add(bp, r);
                 }
                 float ext = 0.0f;
                 for (int i = 0; i < 3; i++) { c[i] = 0.5f * (mn[i] + mx[i]); ext = std::fmax(ext, mx[i] - mn[i]); }
                 D = std::fmax(1.25f * ext, 14.0f);
             }
-            float p[3] = {c[0] + 0.32f * D, c[1] + 0.3f * D, c[2] + 0.9f * D};
-            PlaceCamera(p, c); releaseFrames = 3;
+            if (vi != -100) {
+                float p[3] = {c[0] + 0.32f * D, c[1] + 0.3f * D, c[2] + 0.9f * D};
+                PlaceCamera(p, c); releaseFrames = 3;
+            }
         }
+        if (!state.bhOn && state.realUnits && !state.ff.active) {
+            // начало координат держим у камеры: в реальном масштабе числа огромные
+            // камера встаёт на 200 единиц над началом: в самом нуле у метрики деление на r
+            double rel[3] = {state.camPos[0], state.camPos[1] - 200.0, state.camPos[2]};
+            double r2 = rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2];
+            if (r2 > 400.0 * 400.0) bodies::Rebase(state, rel);
+        }
+        if (state.realUnits && state.autoCamSpeed) state.camSpeedEff = bodies::CamSpeed(state);
+        else state.camSpeedEff = state.moveSpeed;
+        bodies::UpdateExposure(state, shotPath.empty() ? dt : 10.0f);   // в снимке глаз уже привык
         star::Step(state, dt);
         tde::Step(state, dt);
         if (binary::Step(state, dt))

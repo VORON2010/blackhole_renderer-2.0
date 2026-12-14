@@ -16,15 +16,17 @@ struct vec4 { float x,y,z,w; };
 
 // Тело сцены (Bodies.h): звезда, белый карлик, пульсар, магнетар, планета.
 // Единицы как у дыры: G = c = 1, масса главной M1 = 0.5 * bhSize.
+// В реальном масштабе (Солнечная система) 1 единица = 1000 км, масса - GM/c^2 в тех же
+// единицах (Солнце 1.4766e-3), время - 1000 км / c = 3.34 мс.
 struct Body {
     int   type = 0;              // bodies::Type
-    float pos[3] = {0, 0, 0};    // в системе центра масс (как у Binary.h)
-    float vel[3] = {0, 0, 0};
+    double pos[3] = {0, 0, 0};   // в системе центра масс (как у Binary.h)
+    double vel[3] = {0, 0, 0};
     float mass = 0.05f;          // в тех же единицах, что M1
     float radius = 2.0f;
     float temp = 5800.0f;        // температура поверхности, К
     float bright = 1.0f;
-    float period = 1.2f;         // период вращения, секунды на экране
+    float period = 1.2f;         // период вращения, секунды на экране (в реальном масштабе - настоящие секунды; < 0 - обратное вращение)
     float magTilt = 40.0f;       // угол магнитной оси к оси вращения, градусы
     float axisTilt = 15.0f;      // наклон оси вращения к вертикали, градусы
     float axisYaw = 30.0f;
@@ -34,8 +36,11 @@ struct Body {
     float nebula = 0.6f;         // туманность ветра пульсара (тор и струи)
     float corona = 0.5f;         // свечение вокруг звезды
     float bend = 1.0f;           // насколько лучи пульсара закручиваются (запаздывание света)
-    int   look = 0;              // вариант раскраски (планеты)
+    int   look = 0;              // вид планеты: 0-9 по картам, 10 и дальше - процедурные (bodies::Look)
+    int   seed = 0;              // для процедурных планет
     float rotPhase = 0.0f;       // угол поворота вокруг оси
+    float meridian[3] = {0, 0, 0};   // куда смотрит нулевой меридиан при rotPhase = 0 (0 - любой)
+    float teq = 0.0f;            // равновесная температура планеты, К (считается каждый кадр)
     float age = 0.0f;
     char  name[32] = "";
     static const int kTrail = 96;
@@ -159,6 +164,25 @@ struct SimulationState {
     int   bodyViewRequest = -1;  // поставить камеру к телу
     // карта (M): 3D-вид листа кривизны
     float mapYaw = 0.6f, mapPitch = 0.55f, mapZoom = 1.0f;
+    // реальный масштаб: 1 единица = 1000 км, время идёт с ускорением timeWarp
+    bool  realUnits = false;
+    double timeWarp = 1.0;       // секунд в секунду
+    double jd = 2461388.5;       // юлианская дата (14.12.2026)
+    int   followBody = -1;       // камера летит вместе с этим телом
+    double originShift[3] = {0, 0, 0};   // сдвиг начала координат на этом кадре (буфер B двигает камеру)
+    bool  autoCamSpeed = true;   // скорость камеры по расстоянию до ближайшей поверхности
+    float camSpeedEff = 10.0f;   // какая скорость ушла в буфер B
+    // экспозиция: как глаз или камера подстраиваются под яркость того, на что смотришь
+    bool  autoExposure = true;
+    float exposure = 1.0f;       // текущая (множитель к свету тел)
+    float exposureBias = 0.0f;   // поправка, ступени
+    // добавление тела по массе
+    float addMass = 1.0f;
+    int   addMassUnit = 0;       // 0 массы Земли, 1 Юпитера, 2 Солнца
+    float addDist = 1.0f;        // а.е. от выбранного тела (в реальном масштабе)
+    bool  addAroundSel = true;
+    int   addSeed = 1;
+    bool  bodyAddByMass = false;
     bool  mapFollow = true;      // карта поворачивается вслед за камерой
     bool  ehtMode = false;       // как видит Event Horizon Telescope
     bool  ehtCompare = true;     // окно со снимком M87*

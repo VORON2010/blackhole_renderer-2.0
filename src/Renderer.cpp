@@ -135,8 +135,9 @@ void Renderer::Init() {
     }
     {
         // Карты планет: Solar System Scope (CC BY 4.0), 2048x1024. Слои:
-        // 0 луна, 1 марс, 2 земля днём (в альфе облака), 3 земля ночью, 4 юпитер,
+        // 0 луна, 1 марс, 2 меркурий, 3 пусто, 4 юпитер,
         // 5 сатурн, 6 нептун, 7 уран, 8 венера, 9 кольцо сатурна (строка по радиусу).
+        // Земля отдельно, 4096x2048: g_earth, слой 0 - день (в альфе облака), 1 - ночь.
         const int W = 2048, H = 1024, L = 10;
         std::vector<unsigned char> buf((size_t)W * H * 4 * L, 0);
         auto load = [&](const char* name, int comp, int& w, int& h) -> unsigned char* {
@@ -147,9 +148,10 @@ void Renderer::Init() {
             if (!px) std::cerr << "planet texture not found: " << name << "\n";
             return px;
         };
-        const char* rgb[] = {"moon.jpg", "mars.jpg", "earth_daymap.jpg", "earth_nightmap.jpg", "jupiter.jpg",
+        const char* rgb[] = {"moon.jpg", "mars.jpg", "mercury.jpg", nullptr, "jupiter.jpg",
                              "saturn.jpg", "neptune.jpg", "uranus.jpg", "venus_atmosphere.jpg"};
         for (int l = 0; l < 9; l++) {
+            if (!rgb[l]) continue;
             int w, h;
             unsigned char* px = load(rgb[l], 3, w, h);
             if (!px) continue;
@@ -163,14 +165,7 @@ void Renderer::Init() {
         }
         {
             int w, h;
-            unsigned char* px = load("earth_clouds.jpg", 1, w, h);
-            if (px) {
-                unsigned char* dst = &buf[(size_t)W * H * 4 * 2];
-                for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
-                    dst[((size_t)y * W + x) * 4 + 3] = px[(size_t)(y * h / H) * w + (x * w / W)];
-                stbi_image_free(px);
-            }
-            px = load("saturn_ring.png", 4, w, h);
+            unsigned char* px = load("saturn_ring.png", 4, w, h);
             if (px) {
                 // по высоте картинки кольца одно и то же - берём среднее по столбцу
                 unsigned char* dst = &buf[(size_t)W * H * 4 * 9];
@@ -193,6 +188,34 @@ void Renderer::Init() {
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE /*GL_TEXTURE_MAX_ANISOTROPY*/, 8.0f);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+
+        // Земля 4k: день с облаками в альфе и ночь
+        const int EW = 4096, EH = 2048;
+        std::vector<unsigned char> eb((size_t)EW * EH * 4 * 2, 255);
+        const char* en[3] = {"earth4k_day.jpg", "earth4k_night.jpg", "earth4k_clouds.jpg"};
+        for (int l = 0; l < 3; l++) {
+            int w, h;
+            unsigned char* px = load(en[l], l == 2 ? 1 : 3, w, h);
+            if (!px) continue;
+            unsigned char* dst = &eb[(size_t)EW * EH * 4 * (l == 2 ? 0 : l)];
+            for (int y = 0; y < EH; y++) for (int x = 0; x < EW; x++) {
+                size_t si = (size_t)(y * h / EH) * w + (x * w / EW);
+                unsigned char* d = dst + ((size_t)y * EW + x) * 4;
+                if (l == 2) d[3] = px[si];
+                else { d[0] = px[si * 3]; d[1] = px[si * 3 + 1]; d[2] = px[si * 3 + 2]; if (l == 1) d[3] = 255; }
+            }
+            stbi_image_free(px);
+        }
+        glGenTextures(1, &earthArr);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, earthArr);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, EW, EH, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, eb.data());
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
         glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
     }
     {
@@ -333,7 +356,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1i(glGetUniformLocation(prog, "g_fracDims"), state.fracDims);
     glUniform1f(glGetUniformLocation(prog, "g_camMoving"), state.camMoving);
 
-    glUniform1f(glGetUniformLocation(prog, "g_moveSpeed"), state.moveSpeed);
+    glUniform1f(glGetUniformLocation(prog, "g_moveSpeed"), state.camSpeedEff);
     glUniform1f(glGetUniformLocation(prog, "g_chromAb"), state.chromAb);
     glUniform1i(glGetUniformLocation(prog, "g_thermalMode"), state.thermalMode ? 1 : 0);
     glUniform1i(glGetUniformLocation(prog, "g_telescopeMode"), state.telescopeMode ? 1 : 0);
@@ -405,18 +428,28 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             binary::Derived bd = binary::Compute(state);
             float c1[3] = {0, 0, 0};
             if (state.binary) for (int i = 0; i < 3; i++) c1[i] = bd.r1[i];
-            float P[bodies::kMax][4] = {}, M[bodies::kMax][4] = {}, S[bodies::kMax][4] = {}, G[bodies::kMax][4] = {}, V[bodies::kMax][4] = {}, F[bodies::kMax][4] = {}, X[bodies::kMax][4] = {};
+            float P[bodies::kMax][4] = {}, M[bodies::kMax][4] = {}, S[bodies::kMax][4] = {}, G[bodies::kMax][4] = {}, V[bodies::kMax][4] = {}, F[bodies::kMax][4] = {}, X[bodies::kMax][4] = {}, Y[bodies::kMax][4] = {};
             int n = 0;
+            double ts = bodies::TimeScale(state);
+            const Body* fol = (state.followBody >= 0 && state.followBody < (int)state.bodies.size()) ? &state.bodies[state.followBody] : nullptr;
             for (const Body& b : state.bodies) {
                 if (n >= bodies::kMax) break;
                 float sp[3], mg[3];
                 bodies::Axes(b, sp, mg);
-                for (int k = 0; k < 3; k++) { P[n][k] = b.pos[k] - c1[k]; S[n][k] = sp[k]; G[n][k] = mg[k]; V[n][k] = b.vel[k]; }
+                for (int k = 0; k < 3; k++) { P[n][k] = (float)(b.pos[k] - c1[k]); S[n][k] = sp[k]; G[n][k] = mg[k]; V[n][k] = (float)b.vel[k]; }
                 P[n][3] = b.radius;
                 M[n][0] = b.mass; M[n][1] = (float)b.type; M[n][2] = b.temp; M[n][3] = b.bright;
                 S[n][3] = b.rotPhase; G[n][3] = b.beamLen; V[n][3] = b.beamWidth;
                 F[n][0] = b.magneto; F[n][1] = b.nebula; F[n][2] = b.corona; F[n][3] = (float)b.look;
-                bodies::PulsarExtra(b, state.camPos, X[n]);
+                if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) bodies::PulsarExtra(b, state.camPos, X[n]);
+                else { bodies::Meridian(b, sp, X[n]); X[n][3] = bodies::HasRings(b) ? 1.0f : 0.0f; }
+                double E; int li = bodies::MainLight(state, b.pos, n, E);
+                // сколько поверхность сдвигается за кадр: вращение и движение относительно камеры
+                double rate = state.bodiesPause ? 0.0 : (state.realUnits && b.type != bodies::Pulsar && b.type != bodies::Magnetar ? state.timeWarp : 1.0);
+                double om = 6.283185307 * rate / std::fmax(std::fabs((double)b.period), 1e-3);
+                double vr[3] = {b.vel[0] - (fol ? fol->vel[0] : 0.0), b.vel[1] - (fol ? fol->vel[1] : 0.0), b.vel[2] - (fol ? fol->vel[2] : 0.0)};
+                double vv = state.bodiesPause ? 0.0 : std::sqrt(vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2]) * ts;
+                Y[n][0] = (float)(b.seed % 100000); Y[n][1] = b.teq; Y[n][2] = (float)li; Y[n][3] = (float)((om * b.radius + vv) * dt);
                 n++;
             }
             glUniform1i(glGetUniformLocation(prog, "g_bodyN"), n);
@@ -427,6 +460,9 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4fv(glGetUniformLocation(prog, "g_bodyV"), bodies::kMax, &V[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyF"), bodies::kMax, &F[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyX"), bodies::kMax, &X[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyY"), bodies::kMax, &Y[0][0]);
+            glUniform1f(glGetUniformLocation(prog, "g_exposure"), state.exposure);
+            glUniform3f(glGetUniformLocation(prog, "g_originShift"), (float)state.originShift[0], (float)state.originShift[1], (float)state.originShift[2]);
             glUniform1f(glGetUniformLocation(prog, "g_bhOn"), state.bhOn ? 1.0f : 0.0f);
             float edge = bodies::SheetEdge(state);
             glUniform4f(glGetUniformLocation(prog, "g_sheet"), state.sheetY * state.bhSize, state.sheetDepth, edge, state.sheetStep * state.bhSize);
@@ -486,6 +522,8 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     bindTexture(progB, 1, fboB[(frame+1)%2].tex, currentRenderW, currentRenderH);
     bindTexture(progB, 3, keyboardTex, 350, 1);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    // сдвиг начала координат буфер B уже учёл
+    for (int i = 0; i < 3; i++) state.originShift[i] = 0.0;
 
     // Buffer A (Main Raytracer)
     glBindFramebuffer(GL_FRAMEBUFFER, fboA[frame%2].fbo);
@@ -505,6 +543,9 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 8);
     glBindTexture(GL_TEXTURE_2D_ARRAY, planetArr);
     glUniform1i(glGetUniformLocation(progA, "g_planets"), 8);
+    glActiveTexture(GL_TEXTURE0 + 9);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, earthArr);
+    glUniform1i(glGetUniformLocation(progA, "g_earth"), 9);
     {
         // куски газа разорванной звезды (Tde.h)
         if (!tdeTex) {

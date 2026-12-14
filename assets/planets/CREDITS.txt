@@ -1,3 +1,5 @@
 Текстуры планет: Solar System Scope, solarsystemscope.com/textures/ (CC BY 4.0).
-Взяты карты 2k: moon, mars, earth_daymap, earth_clouds, earth_nightmap, jupiter, saturn,
-saturn_ring_alpha, neptune, uranus, venus_atmosphere. Облака Земли при загрузке кладутся в альфу дневной карты.
+Карты 2k: moon, mars, mercury, jupiter, saturn, saturn_ring_alpha, neptune, uranus, venus_atmosphere.
+Земля - карты 8k (earth_daymap, earth_nightmap, earth_clouds), уменьшены до 4096x2048:
+earth4k_day, earth4k_night, earth4k_clouds. Облака при загрузке кладутся в альфу дневной карты.
+Плутон и планеты случайных систем рисуются в шейдере, без текстур.
