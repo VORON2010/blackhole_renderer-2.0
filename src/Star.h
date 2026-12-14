@@ -72,9 +72,15 @@ inline void BuildStream(Derived& d, float rEnd) {
     V3 r{d.xL1 - 0.003 * d.a, 0, 0}, v{-0.03 * d.a * d.omega, 0, 0};
     double t = 0;
     path.push_back({r, v, t});
+    double rrPrev = 1e30;
     for (int i = 0; i < 400000; i++) {
         double rr = std::sqrt(r.x * r.x + r.z * r.z);
         if (rr < rEnd) break;
+        // Прошёл ближайшую к дыре точку - дальше газ ударился бы о встречный поток
+        // и лёг в кольцо. У лёгкой звезды он до диска вообще не долетает, и путь на
+        // несколько оборотов раскладывался на 32 точки ломаными петлями через полнеба.
+        if (rr > rrPrev * (1.0 + 1e-9) && t > 0.05 * 6.2831853 / d.omega) break;
+        rrPrev = rr;
         double dt = 0.004 * std::fmin(std::pow(rr, 1.5) / std::sqrt(d.m1), 2.0 / d.omega);
         auto f = [&](V3 rp, V3 vp, V3& dr, V3& dv) { dr = vp; Accel(d, rp, vp, dv); };
         V3 a1r, a1v, a2r, a2v, a3r, a3v, a4r, a4v;

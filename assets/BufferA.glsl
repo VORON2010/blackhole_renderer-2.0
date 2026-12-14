@@ -1667,7 +1667,7 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     float tw = label * 0.7;                                    // струя слегка закручена
     vec2 cr = vec2(c1 * cos(tw) - c2 * sin(tw), c1 * sin(tw) + c2 * cos(tw));
     float nz = PerlinNoise(vec3(label * 0.7, cr * 2.2)) + 0.55 * PerlinNoise(vec3(label * 1.4 + 5.0, cr * 4.8));
-    float dens = 0.2 + 0.8 * smoothstep(-0.55, 0.7, nz);
+    float dens = 0.45 + 0.55 * smoothstep(-0.55, 0.7, nz);
     // плотное горячее ядро и светящаяся оболочка; в начале струя толще, дальше редеет
     float core = exp(-best * best * 1.6) * dens * mix(1.6, 0.6, u);
     float tauOpt = core * fCore * flow * 2.4 / sinT;
@@ -1692,10 +1692,17 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     sOut = 2.0;
     if (g_starC.w <= 0.001) return vec4(0.0);
     vec3 ab = b - a;
-    float s = clamp(dot(g_starHot.xyz - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
-    float d = length(a + ab * s - g_starHot.xyz) / g_starHot.w;
+    // удар растекается по орбите: пятно вытянуто вдоль движения газа втрое
+    vec3 hc = g_starHot.xyz;
+    vec3 tg = normalize(vec3(hc.z, 0.0, -hc.x) + 1e-5);
+    hc += tg * g_starHot.w * 1.2;                     // и чуть снесено вперёд
+    float s = clamp(dot(hc - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+    vec3 dv = a + ab * s - hc;
+    float along = dot(dv, tg);
+    float d = length(vec2(along / 3.0, length(dv - along * tg))) / g_starHot.w;
     if (d > 3.0 || s <= 0.0) return vec4(0.0);
-    float tauOpt = 0.6 * exp(-d * d) * g_starC.w;
+    float tz = PerlinNoise(vec3(along / g_starHot.w * 0.8 + g_starD.y * 0.02, dv.y / g_starHot.w, 3.3));
+    float tauOpt = 0.45 * exp(-d * d) * (0.7 + 0.3 * tz) * g_starC.w;
     float alpha = 1.0 - exp(-tauOpt);
     vec3 pw = StarUnrot(g_starHot.xyz);
     float g = StarFreqRatio(pw, StarUnrot(g_streamV[31].xyz), P, E);
