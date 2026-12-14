@@ -489,9 +489,30 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
         }
 
         if (ImGui::CollapsingHeader(u8"Эффекты и Графика", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::SliderFloat(u8"Масштаб рендера", &state.renderScale, 0.1f, 1.0f);
-            ImGui::Checkbox(u8"Авто-качество (держать FPS)", &state.autoQuality);
-            if (state.autoQuality) {
+            {
+                const char* rl[] = {u8"Авто (без лагов)", "540p", "720p", "1080p", "1440p", u8"4K (2160p)", u8"Своё"};
+                const int rh[] = {0, 540, 720, 1080, 1440, 2160, 0};
+                int r = state.resPreset;
+                if (ImGui::Combo(u8"Разрешение", &r, rl, 7)) {
+                    state.resPreset = r;
+                    if (r == 0) { state.autoQuality = true; state.renderScale = 1.0f; }
+                    else if (r < 6) state.resHeight = rh[r];
+                }
+                if (state.resPreset == 6) {
+                    ImGui::InputInt(u8"Высота кадра", &state.resHeight, 60, 360);
+                    state.resHeight = state.resHeight < 120 ? 120 : (state.resHeight > 4320 ? 4320 : state.resHeight);
+                }
+                if (state.resPreset > 0) {
+                    int rw = state.viewH > 0 ? state.resHeight * state.viewW / state.viewH : 0;
+                    ImGui::TextDisabled(u8"рендер %d x %d, трассировка %.1f мс%s", rw, state.resHeight, state.gpuTraceMs,
+                                        state.resHeight > state.viewH ? u8" (выше экрана - сглаживание)" : "");
+                }
+            }
+            if (state.resPreset == 0) {
+                ImGui::SliderFloat(u8"Масштаб рендера", &state.renderScale, 0.1f, 1.0f);
+                ImGui::Checkbox(u8"Авто-качество (держать FPS)", &state.autoQuality);
+            }
+            if (state.resPreset == 0 && state.autoQuality) {
                 ImGui::SliderFloat(u8"Целевой FPS", &state.targetFps, 20.0f, 120.0f, "%.0f");
                 ImGui::TextDisabled(u8"сейчас рендер в %.0f%% разрешения, трассировка %.1f мс", state.autoScale * 100.0f, state.gpuTraceMs);
             }

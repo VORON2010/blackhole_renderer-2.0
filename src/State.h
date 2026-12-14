@@ -41,6 +41,8 @@ struct SimulationState {
     bool  autoQuality = true;        // сам снижает разрешение рендера, чтобы держать FPS
     float targetFps = 30.0f;
     float autoScale = 1.0f;          // текущий масштаб от авто-качества
+    int   resPreset = 0;             // 0 - авто (без лагов), иначе рендер фиксированной высоты
+    int   resHeight = 1080;          // высота кадра рендера в пикселях для фиксированного режима
     float quality = 1.0f;
     
     float spin = 0.997f;

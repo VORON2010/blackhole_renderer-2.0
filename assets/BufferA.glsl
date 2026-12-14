@@ -1622,11 +1622,12 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
 
 // Цвет по температуре чуть насыщеннее: тонмаппинг потом съедает насыщенность,
 // и звезда 4-5 тысяч К выходила бежевой, а не оранжевой.
-vec3 DonorColor(float T) {
+vec3 DonorColorK(float T, float k) {
     vec3 c = KelvinToRgb(T);
     float m = max(max(c.r, c.g), max(c.b, 1e-4));
-    return pow(c / m, vec3(1.8)) * m;
+    return pow(c / m, vec3(k)) * m;
 }
+vec3 DonorColor(float T) { return DonorColorK(T, 1.8); }
 
 void SegSegClosest(vec3 p1, vec3 q1, vec3 p2, vec3 q2, out float s, out float t) {
     vec3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
@@ -1704,12 +1705,18 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     float hot = 0.84 + 0.3 * exp(-best * best * 1.6) * dens;     // к краю холоднее и краснее
     float gs = exp(0.6 * log(max(g, 1e-3)));
     float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.45, 1.8);
-    vec3 col = GasToDisk(DonorColor(T * gs * hot) * br * alpha + DonorColor(T * gs * 0.78) * br * glowA * (1.0 - alpha), length(pw.xz), g);
+    // у горла это ещё вещество фотосферы: тот же насыщенный цвет и яркость, что у
+    // поверхности, иначе основание струи ложилось на звезду серым пятном
+    float base = 1.0 - smoothstep(0.0, 0.3, u);
+    float ks = mix(1.8, 2.6, base);
+    br *= 1.0 + 0.35 * base;
+    vec3 col = GasToDisk(DonorColorK(T * gs * hot, ks) * br * alpha + DonorColorK(T * gs * 0.78, ks) * br * glowA * (1.0 - alpha), length(pw.xz), g);
     sOut = clamp(x0 / max(Lc, 1e-6), 0.0, 1.0);
     // у диска газ светится поверх него и почти не заслоняет: вдоль струи сбоку
     // набиралась большая толщина, и она ложилась на яркий диск тёмной копотью
     float wd = gDiskArgG > 0.0 ? smoothstep(gDiskOutG * 1.9, gDiskOutG * 1.05, length(pw.xz)) : 0.0;
-    return vec4(col, alpha * (1.0 - 0.85 * wd));
+    // газ разреженный: светит сильнее, чем заслоняет - перед звездой не серая пелена
+    return vec4(col, alpha * 0.45 * (1.0 - 0.85 * wd));
 }
 
 // Горячее пятно, где струя врезается в край диска: ровное свечение, без вспышек.
@@ -1721,13 +1728,22 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     vec3 hc = g_starHot.xyz;
     vec3 tg = normalize(vec3(hc.z, 0.0, -hc.x) + 1e-5);
     hc += tg * g_starHot.w * 1.2;                     // и чуть снесено вперёд
-    float s = clamp(dot(hc - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
-    vec3 dv = a + ab * s - hc;
+    float L = length(ab);
+    if (L < 1e-6) return vec4(0.0);
+    vec3 dr = ab / L;
+    // ближайшая точка на прямой луча (не обрезая отрезком), а доля пятна на этот шаг -
+    // через erf: шаги делят пятно без щелей и двойного счёта (были полумесяцы на стыках)
+    float x0 = dot(hc - a, dr);
+    vec3 dv = a + dr * x0 - hc;
     float along = dot(dv, tg);
     float d = length(vec2(along / 3.0, length(dv - along * tg))) / g_starHot.w;
-    if (d > 3.0 || s <= 0.0) return vec4(0.0);
+    if (d > 3.0) return vec4(0.0);
+    float wr = g_starHot.w * mix(1.0, 3.0, abs(dot(dr, tg)));
+    float frac = 0.5 * (LayerErf((L - x0) / wr) - LayerErf(-x0 / wr));
+    if (frac < 1e-4) return vec4(0.0);
+    float s = clamp(x0 / L, 0.0, 1.0);
     float tz = PerlinNoise(vec3(along / g_starHot.w * 0.8 + g_starD.y * 0.02, dv.y / g_starHot.w, 3.3));
-    float tauOpt = 0.6 * exp(-d * d) * (0.7 + 0.3 * tz) * g_starC.w;
+    float tauOpt = 0.6 * exp(-d * d) * (0.7 + 0.3 * tz) * g_starC.w * frac;
     float alpha = 1.0 - exp(-tauOpt);
     vec3 pw = StarUnrot(g_starHot.xyz);
     float g = StarFreqRatio(pw, StarUnrot(g_streamV[31].xyz), P, E);
@@ -1907,9 +1923,12 @@ vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
             if (t > t1) break;
             vec3 p = a + dir * t;
             vec3 gr; float phi = RochePhi(p, gr);
-            float h = (phi - phiS) / gS / R0;      // высота над поверхностью в радиусах звезды
-            bool behindL1 = p.x < xL1;             // за L1 - уже полость дыры
-            if (behindL1) h = max(h, (xL1 - p.x) / R0 + 0.05);
+            // высота над поверхностью в радиусах звезды: по местной силе тяжести, а не
+            // по полюсной - у L1 тяжесть почти ноль, и широкая зона вокруг горла
+            // считалась «у самой поверхности» и светилась плитой
+            float h = (phi - phiS) / max(length(gr), 0.12 * gS) / R0;
+            bool behindL1 = p.x < xL1;             // за L1 - уже полость дыры, без скачка на плоскости
+            if (behindL1) h = max(h, (xL1 - p.x) / R0 + 1e-3);
             if (h < 0.0) {
                 // попали в поверхность: уточняем делением пополам
                 float lo = lastT, hi = t;
@@ -2129,8 +2148,11 @@ vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E, vec3 dp) {
         float bright = mix(0.9, 0.5, clamp(heat - 1.0, 0.0, 1.0)) * g_starC.z * min(g * g * g, 2.0);
         tau += c.w;
         float rc = length(c.xyz);
-        em += GasToDisk(DonorColor(T * g * hot) * bright, rc, g) * c.w;
-        gl += GasToDisk(DonorColor(T * g * 0.78) * bright, rc, g) * glow;  // оболочка только светит, не заслоняет
+        // свежесорванный газ - ещё звезда (её цвет), в цвет диска уходит только после удара
+        float dk = mix(TdeTex(2, i).z, TdeTex(2, i + 1).z, t);
+        vec3 cs = DonorColor(T * g * hot) * bright, cg = DonorColor(T * g * 0.78) * bright;
+        em += mix(cs, GasToDisk(cs, rc, g), dk) * c.w;
+        gl += mix(cg, GasToDisk(cg, rc, g), dk) * glow;  // оболочка только светит, не заслоняет
     }
     tau *= sf; em *= sf; gl *= sf;
     float alpha = 1.0 - exp(-tau);

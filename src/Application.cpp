@@ -149,6 +149,11 @@ bool Application::ApplySet(const char* kv) {
     if (k == "tdefollow") { state.tdeFollow = v > 0.5f; return true; }
     if (k == "autoq") { state.autoQuality = v > 0.5f; return true; }
     if (k == "fps") { state.targetFps = v; return true; }
+    if (k == "res") {   // высота кадра рендера; 0 - авто
+        state.resPreset = v > 0.5f ? 6 : 0; state.resHeight = (int)v;
+        if (state.resPreset == 0) { state.autoQuality = true; state.renderScale = 1.0f; }
+        return true;
+    }
     if (k == "star") { state.starOn = v > 0.5f; return true; }
     if (k == "consume") { state.starConsume = v > 0.5f; return true; }
     if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
@@ -609,6 +614,13 @@ void Application::Run() {
         state.gpuTraceMs = renderer.GpuTraceMs();
         // сцена на всё окно, панель плавает поверх
         state.viewX = 0; state.viewY = 0; state.viewW = state.windowWidth; state.viewH = state.windowHeight;
+        // фиксированное разрешение рендера: масштаб от высоты окна, выше 1 - суперсэмплинг
+        if (state.resPreset > 0 && state.viewH > 0 && !(state.recording && state.offlineRender)) {
+            state.autoQuality = false;
+            float k = (float)state.resHeight / (float)state.viewH;
+            state.renderScale = k < 0.1f ? 0.1f : (k > 4.0f ? 4.0f : k);
+            actualRenderScale = state.renderScale;
+        }
         // за сингулярностью свет трассируется путями - это дорого, считаем в половину экрана
         if (state.interiorMode <= 1 && state.tessBlend > 0.99f && !(state.recording && state.offlineRender))
             actualRenderScale = std::fmin(actualRenderScale, 0.5f);
