@@ -49,13 +49,13 @@ void Application::keyCallback(int key, int action) {
             state.recording = !state.recording;
         }
         if (key == GLFW_KEY_F6) {
-            // Add keyframe via hotkey
+            // ключевой кадр по хоткею
             Keyframe kf;
             unsigned int fbo = renderer.GetCurrentCameraFBO(frame);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
             float camData[4];
             int w = (int)(state.viewW * state.renderScale);
-            if (state.recording && state.offlineRender) w = state.viewW; // account for override
+            if (state.recording && state.offlineRender) w = state.viewW; // при записи кадр всегда в полный размер
             glReadPixels(w - 3, 0, 1, 1, GL_RGBA, GL_FLOAT, camData);
             kf.pos[0] = camData[0]; kf.pos[1] = camData[1]; kf.pos[2] = camData[2];
             glReadPixels(w - 4, 0, 1, 1, GL_RGBA, GL_FLOAT, camData);
@@ -131,7 +131,7 @@ bool Application::ApplySet(const char* kv) {
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
         {"stardist", &state.starDist}, {"starq", &state.starQ}, {"starfill", &state.starFill}, {"startemp", &state.starTemp},
         {"starbright", &state.starBright}, {"starorbit", &state.starOrbitSpeed}, {"starphase", &state.starPhase}, {"starlife", &state.starLife},
-        {"startime", &state.starTime}, {"tdeskip", &state.tdeSkip}, {"tdespeed", &state.tdeSpeed}, {"tdeincl", &state.tdeIncl}, {"tdeomega", &state.tdeOmega}, {"tdebeta", &state.tdeBeta}, {"tdestar", &state.tdeStarR}, {"tdecirc", &state.tdeCirc}, {"spiral", &state.spiralLeft}, {"feed", &state.feed}, {"consumespeed", &state.starConsumeSpeed},
+        {"startime", &state.starTime}, {"tdeskip", &state.tdeSkip}, {"tdespeed", &state.tdeSpeed}, {"tdeincl", &state.tdeIncl}, {"tdeomega", &state.tdeOmega}, {"tdebeta", &state.tdeBeta}, {"tdestar", &state.tdeStarR}, {"tdecirc", &state.tdeCirc}, {"spiral", &state.spiralLeft}, {"feed", &state.feed}, {"dcr", &state.diskColor[0]}, {"dcg", &state.diskColor[1]}, {"dcb", &state.diskColor[2]}, {"redden", &state.reddening}, {"sat", &state.saturation}, {"consumespeed", &state.starConsumeSpeed},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
@@ -507,7 +507,7 @@ void Application::Run() {
         if (!shotPath.empty()) dt = 1.0f / 30.0f;   // одинаковый результат при каждом запуске
         float actualRenderScale = state.renderScale;
         if (state.recording && state.offlineRender) {
-            dt = 1.0f / 30.0f; // Fixed framerate for perfect offline rendering without lag
+            dt = 1.0f / 30.0f; // при записи шаг ровный, без рывков
             actualRenderScale = 1.0f; // Force 100% scale
         }
         
@@ -674,14 +674,6 @@ void Application::Run() {
             ramMB = pmc.WorkingSetSize / 1024.0f / 1024.0f;
         }
 #endif
-        
-        // Pass 0 as fboB_id for now. It needs a getter if we really want to bind it.
-        // Or we can hack around it. Let's provide a way to get fboB from renderer?
-        // Let's pass 0, wait, keyframing needs fboB ID! 
-        // We'll add a getter in Renderer.h: GLuint GetCurrentCameraFBO(int frame);
-        
-        // UI rendering requires fboB id, we'll fix that next step.
-        // For now, we will pass 0.
         
         {
             int ew = 0, eh = 0;

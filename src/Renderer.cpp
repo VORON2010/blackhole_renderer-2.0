@@ -619,7 +619,7 @@ void Renderer::CheckAndRecordVideo(SimulationState& state, float dt) {
             
             std::vector<unsigned char> pixels(recordWidth * recordHeight * 4);
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
-            glPixelStorei(GL_PACK_ROW_LENGTH, 0); // PREVENT ImGui stride bugs
+            glPixelStorei(GL_PACK_ROW_LENGTH, 0); // ImGui мог оставить свой шаг строк
             glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
             glPixelStorei(GL_PACK_SKIP_ROWS, 0);
             glReadBuffer(GL_BACK);

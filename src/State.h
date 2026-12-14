@@ -205,5 +205,5 @@ struct SimulationState {
     float cinematicSpeed = 1.0f;
     
     // Recording features
-    bool offlineRender = true; // Force 100% internal resolution & fixed 30fps while recording
+    bool offlineRender = true; // при записи: полное разрешение и ровные 30 кадров
 };
