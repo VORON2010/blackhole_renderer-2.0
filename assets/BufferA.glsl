@@ -3041,6 +3041,6 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     // внутри фрактала один луч на пиксель шумит - копим кадры дольше
     // тессеракт поворачивается со временем: чем быстрее, тем меньше копим, иначе нити смазываются
     float bwStill = g_interior == 1 ? 0.06 : mix(0.25, 0.55, clamp(g_tessTwist, 0.0, 1.0));
-    float bw = (TessMix > 0.99) ? mix(bwStill, 0.8, g_camMoving) : iBlendWeight;   // в полёте старые кадры не копим, иначе смаз
+    float bw = (TessMix > 0.99) ? mix(bwStill, 0.8, g_camMoving) : mix(iBlendWeight, 0.75, g_camMoving);   // в полёте старые кадры не копим, иначе смаз
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

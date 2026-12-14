@@ -36,6 +36,9 @@ void FBO::init(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    // новая текстура не очищена: в ней старая видеопамять, первый кадр мигал белым
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -190,11 +193,24 @@ void Renderer::Resize(int windowW, int windowH, float renderScale) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         }
 
+        // Старые кадры не выбрасываем, а растягиваем в новые буферы: иначе при
+        // каждой смене разрешения (авто-качество) пропадали история и свечение,
+        // и картинка на кадр моргала. Раскладка свечения задана в долях кадра,
+        // так что после растяжения она остаётся на месте.
+        FBO* olds[6] = {&fboA[0], &fboA[1], &fboB[0], &fboB[1], &fboC, &fboD};
+        for (FBO* o : olds) {
+            FBO n; n.init(targetW, targetH);
+            if (o->fbo && o->w > 0) {
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, o->fbo);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, n.fbo);
+                glBlitFramebuffer(0, 0, o->w, o->h, 0, 0, targetW, targetH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            }
+            o->destroy();
+            *o = n;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         currentRenderW = targetW;
         currentRenderH = targetH;
-        fboA[0].init(currentRenderW, currentRenderH); fboA[1].init(currentRenderW, currentRenderH);
-        fboB[0].init(currentRenderW, currentRenderH); fboB[1].init(currentRenderW, currentRenderH);
-        fboC.init(currentRenderW, currentRenderH); fboD.init(currentRenderW, currentRenderH);
         
         if (hasState && currentRenderW >= 6) {
             glBindTexture(GL_TEXTURE_2D, fboB[0].tex);
