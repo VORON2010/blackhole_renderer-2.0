@@ -28,6 +28,9 @@ struct Piece {
     float shockAge = 0.0f;   // сколько времени прошло после удара: газ уходит из струи в кольцо
     int peri = 0;
     double lastVr = -1;
+    float xi = 0.0f;         // место в звезде вдоль оси к дыре (-1..1)
+    bool free = true;        // уже сорван со звезды и летит сам
+    bool skipPeri = false;   // сорван до перицентра: первый проход - не удар
 };
 
 struct Sim {
@@ -37,6 +40,11 @@ struct Sim {
     double sx[3], sv[3];      // центр звезды
     double rT = 15, rP = 11, Rstar = 3;
     float stretch = 1.0f;     // вытянутость звезды
+    float ghostR = 3.0f;      // радиус остатка звезды
+    double L0 = 3.0;          // полудлина звезды в начале разрыва
+    double tRel = 60.0;       // за сколько звезда разрывается целиком
+    float relF = 0.0f;        // доля разрыва 0..1
+    float core = 1.0f;        // какая часть звезды ещё цела
     float axis[3] = {1, 0, 0};
     float starFade = 1.0f;    // звезда растворяется в струе
     float streamFade = 0.0f;
@@ -82,6 +90,7 @@ inline void Start(const SimulationState& s) {
     g.active = true;
     double M = 0.5 * s.bhSize;
     g.Rstar = s.tdeStarR * s.bhSize;
+    g.ghostR = (float)g.Rstar;
     g.rT = s.tdeTidalR * s.bhSize;
     g.rP = g.rT / std::fmax(s.tdeBeta, 1.0f);
     // парабола с перицентром rP; начинаем с r0 на входящей ветви
@@ -104,21 +113,29 @@ inline void Start(const SimulationState& s) {
     place(P0, g.sx); place(V0, g.sv);
 }
 
+// Разрыв не мгновенный: звезда летит дальше по орбите, а куски газа сходят с её
+// концов по очереди (сначала ближний к дыре и дальний края, потом середина).
+// Каждый сорванный кусок уносит скорость и место, где его сорвало, - отсюда разброс
+// энергии по длине струи. Остаток звезды худеет и вытягивается.
 inline void Disrupt(const SimulationState& s) {
     Sim& g = G();
     g.disrupted = true; g.tDis = g.t;
+    g.L0 = g.Rstar * g.stretch;
+    g.tRel = s.tdeMode == 0 ? 220.0 : 45.0;
+    g.relF = 0.0f; g.core = 1.0f;
     double r = Len(g.sx);
     double n[3] = {g.sx[0] / r, g.sx[1] / r, g.sx[2] / r};   // от дыры к звезде
-    double L = g.Rstar * g.stretch;
     g.p.resize(N);
     for (int i = 0; i < N; i++) {
         double xi = -1.0 + 2.0 * (i + 0.5) / N;               // -1 ближе к дыре
         Piece& q = g.p[i];
-        for (int c = 0; c < 3; c++) { q.x[c] = g.sx[c] + n[c] * xi * L; q.v[c] = g.sv[c]; }
+        for (int c = 0; c < 3; c++) { q.x[c] = g.sx[c] + n[c] * xi * g.L0; q.v[c] = g.sv[c]; }
+        q.xi = (float)xi;
+        q.free = false;
         q.m = (float)(1.0 - xi * xi);
         q.w = (float)(g.Rstar * 0.42 * std::sqrt(std::fmax(q.m, 0.04)));
         q.T = s.starTemp * 1.02f;
-        q.lastVr = 1.0;   // рвём в перицентре: следующий перицентр - возврат
+        q.lastVr = 1.0;
     }
 }
 
@@ -137,7 +154,9 @@ inline void Advance(SimulationState& s, double dtSim) {
             // приливное вытягивание к дыре растёт как (rT/r)^3
             g.stretch = (float)(1.0 + 0.35 * std::pow(std::fmin(g.rT / r, 2.0), 3.0) * (r < 2.5 * g.rT ? 1.0 : 0.0));
             for (int c = 0; c < 3; c++) g.axis[c] = (float)(g.sx[c] / r);
-            if (vr >= 0.0 && r < 1.5 * g.rT) { Disrupt(s); continue; }
+            // кино: рвать начинает ещё на подлёте и долго; реализм: у самого перицентра
+            double startR = (s.tdeMode == 0 ? 1.6 : 1.0) * g.rT;
+            if (r < startR || (vr >= 0.0 && r < 1.5 * g.rT)) { Disrupt(s); continue; }
             double t = 0;
             while (t < hFrame) {
                 double h = std::fmin(StepH(M, Len(g.sx)), hFrame - t);
@@ -145,8 +164,37 @@ inline void Advance(SimulationState& s, double dtSim) {
             }
             continue;
         }
+        if (g.relF < 1.0f) {
+            // остаток звезды летит по орбите как целое
+            double t = 0;
+            while (t < hFrame) {
+                double h = std::fmin(StepH(M, Len(g.sx)), hFrame - t);
+                Leap(M, g.sx, g.sv, h); t += h;
+            }
+            double r = Len(g.sx);
+            double vr = (g.sx[0]*g.sv[0] + g.sx[1]*g.sv[1] + g.sx[2]*g.sv[2]) / r;
+            for (int c = 0; c < 3; c++) g.axis[c] = (float)(g.sx[c] / r);
+            double f = std::fmin(1.0, (g.t - g.tDis) / g.tRel);
+            g.relF = (float)f;
+            g.core = (float)(1.0 - f * f * (3.0 - 2.0 * f));      // плавно: медленно, быстрее, медленно
+            double Lcur = g.L0 * (1.0 + 1.6 * f);                 // пока рвётся, звезда вытягивается
+            for (auto& q : g.p) {
+                if (q.free || !q.alive) continue;
+                if (std::fabs(q.xi) > g.core) {
+                    q.free = true;
+                    q.skipPeri = vr < 0.0;
+                    q.lastVr = vr;
+                } else {
+                    for (int c = 0; c < 3; c++) { q.x[c] = g.sx[c] + g.axis[c] * q.xi * Lcur; q.v[c] = g.sv[c]; }
+                }
+            }
+            float cr = std::fmax(g.core, 1e-3f);
+            g.ghostR = (float)(g.Rstar * std::pow(cr, 0.4));
+            g.stretch = (float)std::fmax(cr * Lcur / g.ghostR, 1.0);
+            g.starFade = (float)std::fmin(1.0, cr / 0.12);
+        }
         for (auto& q : g.p) {
-            if (!q.alive) continue;
+            if (!q.alive || !q.free) continue;
             double t = 0;
             while (t < hFrame && q.alive) {
                 double r = Len(q.x);
@@ -154,7 +202,10 @@ inline void Advance(SimulationState& s, double dtSim) {
                 Leap(M, q.x, q.v, h); t += h;
                 r = Len(q.x);
                 double vr = (q.x[0]*q.v[0] + q.x[1]*q.v[1] + q.x[2]*q.v[2]) / r;
-                if (q.lastVr < 0.0 && vr >= 0.0) { q.peri++; q.shocked = true; }
+                if (q.lastVr < 0.0 && vr >= 0.0) {
+                    if (q.skipPeri) q.skipPeri = false;              // первый проход у дыры - ещё не удар
+                    else { q.peri++; q.shocked = true; }
+                }
                 if (q.shocked) q.shockAge += (float)h;
                 q.lastVr = vr;
                 if (q.shocked) {
@@ -189,7 +240,7 @@ inline void Advance(SimulationState& s, double dtSim) {
                 if (r < rDie) { q.alive = false; g.feed = std::fmin(1.0f, g.feed + q.m * 0.004f); }
                 if (r > 480.0) q.alive = false;
             }
-            if (!q.shocked) {
+            if (!q.shocked && q.free) {
                 // струя вытягивается и тоньшает
                 float wt = (float)std::fmax(g.Rstar * 0.22 * std::sqrt(std::fmax(q.m, 0.04)), 0.35 * s.bhSize);
                 q.w += (wt - q.w) * (float)std::fmin(1.0, hFrame / 400.0);
@@ -198,14 +249,8 @@ inline void Advance(SimulationState& s, double dtSim) {
     }
     if (g.disrupted) {
         double age = g.t - g.tDis;
-        g.starFade = (float)std::fmax(0.0, 1.0 - age / 160.0);
-        g.streamFade = (float)std::fmin(1.0, age / 60.0);
-        // звезда-призрак держится в середине струи и вытягивается вместе с ней
-        const Piece& a = g.p[N / 4]; const Piece& b = g.p[3 * N / 4]; const Piece& c = g.p[N / 2];
-        double d[3] = {b.x[0] - a.x[0], b.x[1] - a.x[1], b.x[2] - a.x[2]};
-        double dl = Len(d);
-        for (int i = 0; i < 3; i++) { g.sx[i] = c.x[i]; g.sv[i] = c.v[i]; g.axis[i] = (float)(d[i] / std::fmax(dl, 1e-6)); }
-        g.stretch = (float)std::fmin(std::fmax(g.stretch, 0.5 * dl / g.Rstar), 2.6);
+        g.streamFade = (float)std::fmin(1.0, age / 8.0);
+        if (g.relF >= 1.0f) g.starFade = 0.0f;
     }
     g.aliveBound = 0;
     for (auto& q : g.p) if (q.alive && Len(q.x) < 200) g.aliveBound++;
@@ -252,7 +297,9 @@ inline void Pack() {
         double sig = q.m * spacing0 / std::fmax(sp < 1e8 ? sp : spacing0, spacing0 * 0.5);
         // глазу нужна видимая струя и после растяжения: плотность в слабой степени
         // в кольце газ размазан по многим виткам - там он прозрачнее
-        g.tex[2][i][0] = (float)std::fmin(std::fmax(std::pow(sig, 0.3), 0.3), 1.0) * keep * late;
+        // газ, ещё не сорванный со звезды, внутри неё: не рисуем, только держим связь,
+        // чтобы струя выходила из поверхности, а не обрывалась
+        g.tex[2][i][0] = (float)std::fmin(std::fmax(std::pow(sig, 0.3), 0.3), 1.0) * keep * late * (q.free ? 1.0f : 0.0f);
         g.tex[2][i][1] = (float)i / N;
     }
     // Концы струи у разрывов сходят на нет: тоньше и прозрачнее за ~10 кусков,
@@ -371,7 +418,17 @@ inline void Step(SimulationState& s, float dt) {
         }
     }
     if (!s.tdeOn) { g.active = false; return; }
-    Advance(s, (double)dt * s.tdeSpeed);
+    // В кино время у самого события тянется: подлёт и разрыв медленнее, потом разгон
+    double k = 1.0;
+    if (s.tdeMode == 0 && g.active) {
+        if (!g.disrupted) {
+            double r = Len(g.sx);
+            k = r < 2.5 * g.rT ? 0.4 + 0.6 * std::fmin(1.0, (r - 1.6 * g.rT) / (0.9 * g.rT)) : 1.0;
+            k = std::fmax(k, 0.4);
+        } else if (g.relF < 1.0f) k = 0.4;
+        else k = std::fmin(1.0, 0.4 + (g.t - g.tDis - g.tRel) / 400.0);
+    }
+    Advance(s, (double)dt * s.tdeSpeed * k);
     s.feed = std::fmax(s.feed, g.feed);
     Pack();
 }

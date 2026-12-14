@@ -152,6 +152,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "star") { state.starOn = v > 0.5f; return true; }
     if (k == "consume") { state.starConsume = v > 0.5f; return true; }
     if (k == "starview") { state.starViewRequest = v > 0.5f; return true; }
+    if (k == "tdemode") { state.tdeMode = (int)v; return true; }
     if (k == "static") { state.staticEatRequest = v > 0.5f; return true; }
     if (k == "starstatic") { state.starStatic = v > 0.5f; return true; }
     if (k == "binview") { state.binViewRequest = v > 0.5f; return true; }

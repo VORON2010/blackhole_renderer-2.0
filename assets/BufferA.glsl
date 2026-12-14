@@ -1546,31 +1546,48 @@ vec2 Worley3(vec3 p) {
 // Температура точки поверхности. n - направление от центра (в осях звезды),
 // gRatio - сила тяжести относительно полюса (у острия L1 она почти ноль),
 // neckDir - куда тянутся волокна (к L1), 0 - никуда.
+vec3 StarRotY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
+
+// Зерно конвекции в фазе ph: гребни шума на трёх масштабах (без ячеек Ворлея)
+float StarGran(vec3 pg, float ph) {
+    vec3 o = vec3(ph * 17.3, ph * 7.1, ph * 11.9);
+    float r1 = 1.0 - abs(PerlinNoise(pg + o));
+    float r2 = 1.0 - abs(PerlinNoise(pg * 2.3 + 11.0 - o));
+    float r3 = 1.0 - abs(PerlinNoise(pg * 5.1 + 23.0 + o));
+    return 0.5 * r1 * r1 + 0.3 * r2 * r2 + 0.2 * r3 * r3;
+}
+
 float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
-    float t = g_starD.y * 0.0035 + iTime * 0.02;
     float neck = length(neckDir) > 0.5 ? smoothstep(0.35, 0.97, dot(n, neckDir)) : 0.0;
+    // Дифференциальное вращение: экватор обгоняет полюса, узор на широтах
+    // растягивается в косые полосы, как на Солнце. Всё ниже - в осях поверхности.
+    float tt = iTime;
+    float rot = tt * 0.035 * (1.0 - 0.3 * n.y * n.y);
+    n = StarRotY(n, rot);
+    neckDir = StarRotY(neckDir, rot);
+    float t = g_starD.y * 0.0035 + tt * 0.06;
     vec3 q = n * 3.1;
     vec3 warp = vec3(PerlinNoise(q + vec3(t, 0.0, 0.0)), PerlinNoise(q + vec3(5.2, t, 1.3)), PerlinNoise(q + vec3(2.1, 7.7, t)));
-    vec3 cw = vec3(PerlinNoise(n * 12.0 + 3.0), PerlinNoise(n * 12.0 + 9.0), PerlinNoise(n * 12.0 + 17.0));
-    // Зернистость без ячеек: гребни шума на трёх масштабах. Вблизи не превращается
-    // в многоугольники, как сетка Ворлея.
-    vec3 pg = n * 60.0 + warp * 2.0 + cw * 2.5 + vec3(0.0, 0.0, 0.5 * t);
-    float r1 = 1.0 - abs(PerlinNoise(pg));
-    float r2 = 1.0 - abs(PerlinNoise(pg * 2.3 + 11.0));
-    float r3 = 1.0 - abs(PerlinNoise(pg * 5.1 + 23.0));
-    float gran = 0.5 * r1 * r1 + 0.3 * r2 * r2 + 0.2 * r3 * r3;
-    float mot = StarFbm(n * 14.0 + warp * 1.5, 3);
+    vec3 cw = vec3(PerlinNoise(n * 12.0 + vec3(3.0, 0.0, t * 2.0)), PerlinNoise(n * 12.0 + vec3(9.0, t * 2.0, 0.0)), PerlinNoise(n * 12.0 + 17.0));
+    // Зёрна кипят: узор живёт несколько секунд и сменяется новым. Две фазы
+    // плавно перетекают одна в другую, контраст при смешивании возвращаем.
+    vec3 pg = n * 95.0 + warp * 2.0 + cw * 2.0;
+    float ph = tt * 0.22, fi = floor(ph), w = smoothstep(0.0, 1.0, ph - fi);
+    float ga = StarGran(pg, fi), gb = StarGran(pg, fi + 1.0);
+    float gran = 0.42 + (mix(ga, gb, w) - 0.42) / sqrt(w * w + (1.0 - w) * (1.0 - w));
+    float mot = StarFbm(n * 14.0 + warp * 1.5 + vec3(0.0, t * 1.5, 0.0), 3);
     float net = StarFbm(n * 6.0 + warp * 1.0 + 40.0, 2);
     float f1 = 1.0 - abs(PerlinNoise(n * 30.0 + warp * 3.0 + cw * 1.5));
     float fib = f1 * f1 * f1 * f1;
     // активные области - белые пятна, в них волокна ярче; корональные дыры темнее
     float act = smoothstep(0.2, 0.48, StarFbm(n * 1.9 + 11.0, 3));
+    act *= 0.85 + 0.15 * PerlinNoise(n * 9.0 + vec3(0.0, 0.0, tt * 0.5));   // вспышки в активных областях
     float hole = smoothstep(0.18, 0.45, StarFbm(n * 1.3 + 31.0, 2));
-    float fil = 1.0 - smoothstep(0.0, 0.09, abs(PerlinNoise(n * 5.0 + warp * 2.5)));
+    float fil = 1.0 - smoothstep(0.0, 0.09, abs(PerlinNoise(n * 5.0 + warp * 2.5 + vec3(t * 0.4, 0.0, 0.0))));
     // у острия L1 волокна вытянуты к струе
     vec3 et = length(neckDir) > 0.5 ? neckDir - dot(neckDir, n) * n : vec3(0.0);
     et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
-    vec3 qf = n * 17.0 + warp * 2.6;
+    vec3 qf = n * 17.0 + warp * 2.6 + et * (tt * 0.25 * neck);   // у горла волокна текут к струе
     qf -= et * dot(qf, et) * mix(0.25, 0.88, neck);
     float fn = 1.0 - abs(PerlinNoise(qf)); fn = fn * fn * fn * fn;
     // Пятна: тёмная тень и волокнистая полутень, вокруг - яркие факелы.
@@ -1579,7 +1596,7 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     for (int k = 0; k < 9; k++) {
         vec3 h = Hash33(vec3(float(k) * 5.13, 2.7, 9.1));
         float lat = (0.17 + 0.42 * h.x) * (h.y > 0.5 ? 1.0 : -1.0);
-        float lon = h.z * 6.2831853 + t * 0.15;
+        float lon = h.z * 6.2831853;
         vec3 c = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
         float rs = 0.025 + 0.05 * fract(h.x * 31.7);
         float d = length(n - c);
@@ -1587,17 +1604,18 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
         fac += 0.6 * exp(-d * d / (rs * rs * 5.0));
         if (d > rs * 1.2) continue;
         vec3 e1 = normalize(cross(c, vec3(0.0, 1.0, 0.0)) + 1e-4), e2 = cross(c, e1);
-        float ang = atan(dot(n - c, e2), dot(n - c, e1));
-        float x = d / rs + 0.12 * PerlinNoise(vec3(ang * 3.0, float(k), 0.0));   // неровный край
-        float fl = 0.5 + 0.5 * PerlinNoise(vec3(ang * 22.0 / 6.2831853 * 6.0, d / rs * 1.5, float(k) * 7.0));
+        // направление от центра пятна - через вектор, а не угол: у угла есть шов
+        vec2 dr = vec2(dot(n - c, e1), dot(n - c, e2)) / max(d, 1e-6);
+        float x = d / rs + 0.1 * PerlinNoise(vec3(dr * 1.6, float(k) * 3.1));    // неровный край
+        float fl = 0.5 + 0.5 * PerlinNoise(vec3(dr * 9.0, d / rs * 1.2 + float(k) * 7.0));
         float pen = mix(0.62 + 0.16 * fl, 1.0, smoothstep(0.85, 1.05, x));       // полутень с волокнами
         float umb = mix(0.5, 1.0, smoothstep(0.32, 0.5, x));                     // тень
         spot = min(spot, min(pen, umb));
     }
     act = max(act, min(fac, 1.0));
-    float T = g_starC.y * (0.86 + 0.16 * gran + 0.06 * mot + 0.03 * net + 0.03 * fib
-                           + act * (0.12 + 0.14 * fib + 0.05 * gran)
-                           - 0.05 * hole * (1.0 - act) - 0.035 * fil * (1.0 - act) + 0.05 * fn * neck);
+    float T = g_starC.y * (0.84 + 0.2 * gran + 0.05 * mot + 0.03 * net + 0.012 * fib
+                           + act * (0.1 + 0.05 * fib + 0.05 * gran)
+                           - 0.04 * hole * (1.0 - act) - 0.018 * fil * (1.0 - act) + 0.05 * fn * neck);
     return T * spot * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
 }
 

@@ -97,7 +97,8 @@ struct SimulationState {
     bool  tdeOn = false;
     bool  tdeRequest = false;    // начать заново
     float tdeSkip = 0.0f;        // для тестов: сразу промотать столько ед. времени
-    float tdeSpeed = 35.0f;      // ед. M в секунду
+    float tdeSpeed = 35.0f;
+    int   tdeMode = 0;           // 0 - кино (долгий разрыв, время у события тянется), 1 - реализм      // ед. M в секунду
     float tdeStarR = 3.0f;       // радиус звезды, Rs
     float tdeTidalR = 15.0f;     // приливный радиус, Rs
     float tdeBeta = 1.3f;        // во сколько раз перицентр глубже приливного радиуса

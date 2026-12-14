@@ -346,6 +346,14 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
 
         if (ImGui::CollapsingHeader(u8"Дыра ест звезду", state.tdeOn ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             const tde::Sim& ts = tde::G();
+            {
+                const char* modes[] = {u8"Кинематографичный", u8"Реалистичный", u8"Статичный"};
+                int m = state.tdeMode;
+                if (ImGui::Combo(u8"Тип поедания", &m, modes, 3)) {
+                    if (m == 2) { state.staticEatRequest = true; }
+                    else { state.tdeMode = m; state.tdeOn = true; state.tdeRequest = true; state.starOn = false; }
+                }
+            }
             if (ImGui::Button(ts.active ? u8"Заново" : u8"Бросить звезду в дыру")) { state.tdeOn = true; state.tdeRequest = true; state.starOn = false; }
             ImGui::SameLine();
             if (ImGui::Button(u8"Вид")) state.tdeViewRequest = true;

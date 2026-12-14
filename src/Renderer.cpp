@@ -297,7 +297,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             const tde::Sim& ts = tde::G();
             bool tdeOn = state.tdeOn && ts.active;
             glUniform1i(glGetUniformLocation(prog, "g_tdeOn"), tdeOn ? 1 : 0);
-            glUniform4f(glGetUniformLocation(prog, "g_tdeStar"), (float)ts.sx[0], (float)ts.sx[1], (float)ts.sx[2], (float)ts.Rstar);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeStar"), (float)ts.sx[0], (float)ts.sx[1], (float)ts.sx[2], ts.ghostR);
             glUniform4f(glGetUniformLocation(prog, "g_tdeAxis"), ts.axis[0], ts.axis[1], ts.axis[2], ts.stretch);
             glUniform4f(glGetUniformLocation(prog, "g_tdeStarVel"), (float)ts.sv[0], (float)ts.sv[1], (float)ts.sv[2], 0.0f);
             glUniform4fv(glGetUniformLocation(prog, "g_tdeSup"), 8, &ts.sup[0][0]);
