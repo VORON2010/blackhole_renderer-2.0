@@ -26,6 +26,8 @@ struct Body {
     float radius = 2.0f;
     float temp = 5800.0f;        // температура поверхности, К
     float bright = 1.0f;
+    float tint[3] = {1.0f, 1.0f, 1.0f};   // свой оттенок поверхности (панель)
+    float albedo = 1.0f;         // множитель отражения (тёмный Фобос, светлый Энцелад)
     float period = 1.2f;         // период вращения, секунды на экране (в реальном масштабе - настоящие секунды; < 0 - обратное вращение)
     float magTilt = 40.0f;       // угол магнитной оси к оси вращения, градусы
     float axisTilt = 15.0f;      // наклон оси вращения к вертикали, градусы
@@ -165,6 +167,8 @@ struct SimulationState {
     // карта (M): 3D-вид листа кривизны
     float mapYaw = 0.6f, mapPitch = 0.55f, mapZoom = 1.0f;
     // реальный масштаб: 1 единица = 1000 км, время идёт с ускорением timeWarp
+    float pulsarSlow = 1.0f;     // во сколько раз замедлить показ вращения пульсаров
+    bool  showOrbits = true;     // линии орбит в сцене
     bool  realUnits = false;
     double timeWarp = 1.0;       // секунд в секунду
     double jd = 2461388.5;       // юлианская дата (14.12.2026)
@@ -183,6 +187,7 @@ struct SimulationState {
     bool  addAroundSel = true;
     int   addSeed = 1;
     bool  bodyAddByMass = false;
+    int   mapCenter = -1;        // в реальном масштабе: вокруг какого тела карта (-1 - главная звезда)
     bool  mapFollow = true;      // карта поворачивается вслед за камерой
     bool  ehtMode = false;       // как видит Event Horizon Telescope
     bool  ehtCompare = true;     // окно со снимком M87*

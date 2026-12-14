@@ -134,9 +134,43 @@ vec3 EhtView(vec2 uv) {
     return Afmhot(L);
 }
 
+// Радиотелескоп (одна антенна или небольшая решётка): картинка размыта диаграммой
+// направленности - гауссианой в ~1% кадра, яркость в логарифме (радиокарты так и
+// рисуют: динамический диапазон огромный), ложные цвета и изолинии через 3 дБ.
+vec3 RadioView(vec2 uv) {
+    float sigma = max(iResolution.x * 0.006, 2.0);
+    vec2 px = 1.0 / iResolution.xy;
+    float sum = 0.0, wsum = 0.0;
+    const int N = 96;
+    float rot = EhtHash(floor(uv * iResolution.xy / 4.0)) * 0.6;
+    for (int i = 0; i < N; i++) {
+        float r = sqrt((float(i) + 0.5) / float(N)) * 2.5 * sigma;
+        float a = float(i) * 2.39996323 + rot;
+        float w = exp(-0.5 * r * r / (sigma * sigma));
+        vec3 c = ColorFetch(uv + vec2(cos(a), sin(a)) * r * px);
+        sum += w * dot(max(c, 0.0), vec3(0.3, 0.5, 0.2));
+        wsum += w;
+    }
+    float L = sum / max(wsum, 1e-6);
+    float db = 10.0 * log(max(L, 1e-6)) / log(10.0);
+    float x = clamp((db + 30.0) / 34.0, 0.0, 1.0);
+    // палитра cubehelix (Green 2011): яркость растёт монотонно
+    float ang = 6.2831853 * (0.5 / 3.0 + (-1.5) * x);
+    float amp = 1.2 * x * (1.0 - x) / 2.0;
+    vec3 col = x + amp * vec3(-0.14861 * cos(ang) + 1.78277 * sin(ang), -0.29227 * cos(ang) - 0.90649 * sin(ang), 1.97294 * cos(ang));
+    // изолинии
+    float lv = (db + 30.0) / 3.0;
+    float fw = fwidth(lv);
+    float iso = 1.0 - smoothstep(0.0, 1.2 * fw, abs(fract(lv) - 0.5) * 2.0 - 1.0 + 1.2 * fw);
+    col = mix(col, vec3(1.0), 0.25 * iso * step(0.05, x));
+    col += (EhtHash(floor(uv * iResolution.xy / 3.0)) - 0.5) * 0.01;   // шум приёмника, неподвижный
+    return clamp(col, 0.0, 1.0);
+}
+
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {    vec2 uv = fragCoord.xy / iResolution.xy;
     if (g_ehtMode == 1) { fragColor = vec4(EhtView(uv), 1.0); return; }
+    if (g_telescopeMode == 1) { fragColor = vec4(RadioView(uv), 1.0); return; }
     if (g_pixelateMode == 1) {
         float pixels = 120.0;
         uv = floor(uv * pixels) / pixels;
@@ -193,16 +227,6 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         else if (lum > 0.5) color = vec3(1.0, 0.2, 0.0);
     }
 
-    if (g_telescopeMode == 1) {
-        float lum = dot(color, vec3(0.299, 0.587, 0.114));
-        color = vec3(lum * 1.8, lum * lum * 2.5, lum * lum * lum * 3.0);
-        float scanline = sin(fragCoord.y * 2.0) * 0.05;
-        color -= scanline;
-        float d = distance(uv, vec2(0.5));
-        color *= smoothstep(0.8, 0.3, d); 
-        color.g += 0.05 * fract(sin(dot(uv, vec2(12.9898, 78.233)) + iTime) * 43758.5453); 
-        color.b += 0.05 * fract(sin(dot(uv, vec2(12.9898, 78.233)) - iTime) * 43758.5453);
-    }
     
     fragColor = vec4(color, 1.0);
 

@@ -428,6 +428,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             binary::Derived bd = binary::Compute(state);
             float c1[3] = {0, 0, 0};
             if (state.binary) for (int i = 0; i < 3; i++) c1[i] = bd.r1[i];
+            float O[bodies::kMax][4] = {}, Eo[bodies::kMax][4] = {}, C[bodies::kMax][4] = {};
             float P[bodies::kMax][4] = {}, M[bodies::kMax][4] = {}, S[bodies::kMax][4] = {}, G[bodies::kMax][4] = {}, V[bodies::kMax][4] = {}, F[bodies::kMax][4] = {}, X[bodies::kMax][4] = {}, Y[bodies::kMax][4] = {};
             int n = 0;
             double ts = bodies::TimeScale(state);
@@ -441,7 +442,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
                 M[n][0] = b.mass; M[n][1] = (float)b.type; M[n][2] = b.temp; M[n][3] = b.bright;
                 S[n][3] = b.rotPhase; G[n][3] = b.beamLen; V[n][3] = b.beamWidth;
                 F[n][0] = b.magneto; F[n][1] = b.nebula; F[n][2] = b.corona; F[n][3] = (float)b.look;
-                if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) bodies::PulsarExtra(b, state.camPos, X[n]);
+                if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) bodies::PulsarExtra(b, state.camPos, state.pulsarSlow, X[n]);
                 else { bodies::Meridian(b, sp, X[n]); X[n][3] = bodies::HasRings(b) ? 1.0f : 0.0f; }
                 double E; int li = bodies::MainLight(state, b.pos, n, E);
                 // сколько поверхность сдвигается за кадр: вращение и движение относительно камеры
@@ -449,6 +450,15 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
                 double om = 6.283185307 * rate / std::fmax(std::fabs((double)b.period), 1e-3);
                 double vr[3] = {b.vel[0] - (fol ? fol->vel[0] : 0.0), b.vel[1] - (fol ? fol->vel[1] : 0.0), b.vel[2] - (fol ? fol->vel[2] : 0.0)};
                 double vv = state.bodiesPause ? 0.0 : std::sqrt(vr[0] * vr[0] + vr[1] * vr[1] + vr[2] * vr[2]) * ts;
+                // орбита: относительно родителя, по нему же в шейдере центр
+                O[n][3] = -1.0f;
+                int par = state.bhOn ? -1 : bodies::OrbitParent(state, n);
+                double on[3], ev[3], oa;
+                if (par >= 0 && par < bodies::kMax && bodies::Osculating(state, n, par, on, ev, oa)) {
+                    for (int k = 0; k < 3; k++) { O[n][k] = (float)on[k]; Eo[n][k] = (float)ev[k]; }
+                    O[n][3] = (float)par; Eo[n][3] = (float)oa;
+                }
+                C[n][0] = b.tint[0]; C[n][1] = b.tint[1]; C[n][2] = b.tint[2]; C[n][3] = b.albedo;
                 Y[n][0] = (float)(b.seed % 100000); Y[n][1] = b.teq; Y[n][2] = (float)li; Y[n][3] = (float)((om * b.radius + vv) * dt);
                 n++;
             }
@@ -461,6 +471,10 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4fv(glGetUniformLocation(prog, "g_bodyF"), bodies::kMax, &F[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyX"), bodies::kMax, &X[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyY"), bodies::kMax, &Y[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyO"), bodies::kMax, &O[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyE"), bodies::kMax, &Eo[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyC"), bodies::kMax, &C[0][0]);
+            glUniform1i(glGetUniformLocation(prog, "g_orbits"), state.showOrbits ? 1 : 0);
             glUniform1f(glGetUniformLocation(prog, "g_exposure"), state.exposure);
             glUniform3f(glGetUniformLocation(prog, "g_originShift"), (float)state.originShift[0], (float)state.originShift[1], (float)state.originShift[2]);
             glUniform1f(glGetUniformLocation(prog, "g_bhOn"), state.bhOn ? 1.0f : 0.0f);

@@ -783,8 +783,9 @@ void BodyTerm(int i, vec3 X, out vec3 l, out float f) {
     f = 2.0 * g_bodyM[i].x / r;
 }
 
-// Гнут свет заметно только компактные тела; у Солнца R / rs ~ 2e5 - пропускаем.
-bool BodyLenses(int i) { return g_bodyM[i].x > 1e-4 * g_bodyP[i].w; }
+// Гнут свет заметно только нейтронные звёзды (R ~ 3 rs). У Солнца отклонение у края
+// 1.75 угловой секунды, у белого карлика - доли градуса на самом краю: глазом не видно.
+bool BodyLenses(int i) { int t = int(g_bodyM[i].y + 0.5); return t == 2 || t == 3; }
 
 void BodiesDeriv(vec4 X, vec4 P, inout State deriv) {
     for (int i = 0; i < g_bodyN; i++) {
@@ -2302,11 +2303,14 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     vec3 RayPosLocal = WorldToLocalRot * RayPosWorld;
     vec3 CamLocal = RayPosLocal;
     gCamPos = CamLocal;
-    gAtmDone = 0; gRingDone = 0; gHitBody = -1;
+    gAtmDone = 0; gRingDone = 0; gHitBody = -1; gOrbDone = 0; gDotDone = 0;
     gPixAng = 2.0 * Fov / Resolution.x;
     vec3 RayDirWorld_Geo = WorldToLocalRot * normalize((iInverseCamRot * vec4(ViewDirLocal, 0.0)).xyz);
 
     vec4 Result = vec4(0.0); bool bShouldContinueMarchRay = true; bool bWaitCalBack = false;
+    // орбиты и далёкие тела-точки: вне нейтронных звёзд лучи прямые, считаем сразу по
+    // прямому лучу из камеры (на шагах марша далёкие плоскости терялись на стыках)
+    if (BODIES_ON && g_bhOn < 0.5) Result = BodiesFar(Result, CamLocal, RayDirWorld_Geo);
     float DistanceToBlackHole = length(RayPosLocal);
     
     if (DistanceToBlackHole > RaymarchingBoundary) {

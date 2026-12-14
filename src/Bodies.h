@@ -19,14 +19,17 @@
 namespace bodies {
 
 enum Type { Star = 0, WhiteDwarf = 1, Pulsar = 2, Magnetar = 3, Planet = 4, TypeCount = 5 };
-static const int kMax = 16;
+static const int kMax = 24;
 
 // Виды планет: 0-9 - настоящие тела (карты Solar System Scope), дальше - процедурные.
 enum Look {
     LMoon = 0, LMars = 1, LEarth = 2, LJupiter = 3, LSaturn = 4, LNeptune = 5, LUranus = 6, LVenus = 7,
     LMercury = 8, LPluto = 9,
     PRock = 10, PDesert = 11, PTerra = 12, PIce = 13, PLava = 14, PGas = 15, PIceGiant = 16,
-    kLooks = 17
+    // спутники (рисуются в шейдере по снимкам «Вояджеров», «Галилео», «Кассини», «Новых горизонтов»)
+    LIo = 17, LEuropa = 18, LGanymede = 19, LCallisto = 20, LTitan = 21, LEnceladus = 22, LTriton = 23,
+    LCharon = 24, LIcyMoon = 25,
+    kLooks = 26
 };
 
 // единицы реального масштаба
@@ -52,7 +55,9 @@ inline const char* LookName(int l) {
     static const char* n[kLooks] = {u8"Луна", u8"Марс", u8"Земля", u8"Юпитер", u8"Сатурн", u8"Нептун", u8"Уран", u8"Венера",
                                     u8"Меркурий", u8"Плутон",
                                     u8"каменная без воздуха", u8"пустынная", u8"с океанами и жизнью", u8"ледяная", u8"лавовая",
-                                    u8"газовый гигант", u8"ледяной гигант"};
+                                    u8"газовый гигант", u8"ледяной гигант",
+                                    u8"Ио", u8"Европа", u8"Ганимед", u8"Каллисто", u8"Титан", u8"Энцелад", u8"Тритон",
+                                    u8"Харон", u8"ледяной спутник"};
     return (l >= 0 && l < kLooks) ? n[l] : "";
 }
 
@@ -128,6 +133,45 @@ inline int Dominant(const SimulationState& s, const double p[3], int skip, doubl
     for (int i = 0; i < nh; i++) consider(hs[i].p, hs[i].v, hs[i].m, true, -1);
     for (int i = 0; i < (int)s.bodies.size(); i++) if (i != skip) consider(s.bodies[i].pos, s.bodies[i].vel, s.bodies[i].mass, false, i);
     return who;
+}
+
+// Вокруг кого тело обращается: самое близкое более тяжёлое тело, в чьей сфере Хилла
+// оно сидит (Луна - вокруг Земли, хотя Солнце тянет её сильнее), иначе самая
+// тяжёлая звезда. -1 - ни вокруг кого.
+inline int OrbitParent(const SimulationState& s, int i) {
+    const std::vector<Body>& bs = s.bodies;
+    int star = -1;
+    for (int j = 0; j < (int)bs.size(); j++) if (star < 0 || bs[j].mass > bs[star].mass) star = j;
+    if (star < 0 || star == i) return -1;
+    int best = star; double bestD = 1e300;
+    for (int j = 0; j < (int)bs.size(); j++) {
+        if (j == i || j == star || bs[j].mass <= bs[i].mass) continue;
+        double dj = 0, dij = 0;
+        for (int k = 0; k < 3; k++) { dj += (bs[j].pos[k] - bs[star].pos[k]) * (bs[j].pos[k] - bs[star].pos[k]); dij += (bs[i].pos[k] - bs[j].pos[k]) * (bs[i].pos[k] - bs[j].pos[k]); }
+        double hill = std::sqrt(dj) * std::cbrt((double)bs[j].mass / (3.0 * bs[star].mass));
+        dij = std::sqrt(dij);
+        if (dij < hill && dij < bestD) { bestD = dij; best = j; }
+    }
+    return best;
+}
+
+// Оскулирующий эллипс: нормаль плоскости, вектор эксцентриситета, большая полуось.
+// false - орбиты нет (гипербола, падение).
+inline bool Osculating(const SimulationState& s, int i, int p, double n[3], double ev[3], double& a) {
+    const Body& b = s.bodies[i]; const Body& P = s.bodies[p];
+    double r[3], v[3];
+    for (int k = 0; k < 3; k++) { r[k] = b.pos[k] - P.pos[k]; v[k] = b.vel[k] - P.vel[k]; }
+    double mu = (double)P.mass + b.mass;
+    double rl = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+    double v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    double h[3] = {r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]};
+    double hl = std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+    double en = 0.5 * v2 - mu / rl;
+    if (hl <= 0.0 || en >= 0.0) return false;
+    a = -mu / (2.0 * en);
+    double vxh[3] = {v[1] * h[2] - v[2] * h[1], v[2] * h[0] - v[0] * h[2], v[0] * h[1] - v[1] * h[0]};
+    for (int k = 0; k < 3; k++) { n[k] = h[k] / hl; ev[k] = vxh[k] / mu - r[k] / rl; }
+    return true;
 }
 
 // Скорость круговой орбиты вокруг того, кто сильнее всех тянет в этой точке.
@@ -209,6 +253,7 @@ inline int Step(SimulationState& s, float dt) {
         // пульсары крутятся в настоящем времени экрана, остальные - со временем симуляции
         double per = std::fabs(b.period) < 1e-4 ? 1e-4 : (double)b.period;
         double turn;
+        if (b.type == Pulsar || b.type == Magnetar) per *= std::fmax(s.pulsarSlow, 1.0f);
         if (b.type == Pulsar || b.type == Magnetar || !s.realUnits) turn = dt / std::copysign(std::fmax(std::fabs(per), 0.02), per);
         else turn = run ? dt * s.timeWarp / per : 0.0;
         double ph = std::fmod(b.rotPhase + 6.283185307 * std::fmod(turn, 1.0), 6.283185307);
@@ -564,6 +609,65 @@ inline void SolarSystem(SimulationState& s) {
         Orient(m, 269.9949, 66.5392, 38.3213, 13.17635815, d);
         s.bodies.push_back(m);
     }
+    // Спутники: средние элементы JPL (эпоха J2000), орбиты почти круглые и лежат в
+    // плоскости экватора планеты (у Тритона - обратная, наклон 157°). Отсчёт долготы - от
+    // узла экватора планеты на экваторе Земли, как в таблицах. Все обращены к планете
+    // одной стороной.
+    struct Mn { const char* name; int parent; double aKm, n, L, kgM, Rkm; int look; int seed; float alb; double inc; };
+    static const Mn mns[] = {
+        {u8"Ио", 5, 421800.0, 203.48895390, 342.021, 8.9319e22, 1821.6, LIo, 11, 1.0f, 0.0},
+        {u8"Европа", 5, 671100.0, 101.37472450, 171.016, 4.7998e22, 1560.8, LEuropa, 12, 1.0f, 0.0},
+        {u8"Ганимед", 5, 1070400.0, 50.31760800, 317.540, 1.4819e23, 2634.1, LGanymede, 13, 1.0f, 0.0},
+        {u8"Каллисто", 5, 1882700.0, 21.57107100, 181.408, 1.0759e23, 2410.3, LCallisto, 14, 1.0f, 0.0},
+        {u8"Титан", 6, 1221870.0, 22.57697680, 15.154, 1.3452e23, 2574.7, LTitan, 15, 1.0f, 0.0},
+        {u8"Рея", 6, 527070.0, 79.69004780, 311.551, 2.3065e21, 763.8, LIcyMoon, 16, 1.05f, 0.0},
+        {u8"Энцелад", 6, 237950.0, 262.73189960, 200.155, 1.0802e20, 252.1, LEnceladus, 17, 1.0f, 0.0},
+        {u8"Фобос", 4, 9376.0, 1128.84475850, 35.06, 1.0659e16, 11.27, PRock, 18, 0.3f, 1.08},
+        {u8"Деймос", 4, 23458.0, 285.16188980, 79.41, 1.4762e15, 6.2, PRock, 19, 0.35f, 1.79},
+        {u8"Тритон", 8, 354759.0, 61.25726369, 264.775, 2.139e22, 1353.4, LTriton, 20, 1.0f, 157.345},
+        {u8"Титания", 7, 435910.0, 41.35142460, 77.874, 3.40e21, 788.4, LIcyMoon, 21, 0.65f, 0.08},
+        {u8"Оберон", 7, 583520.0, 26.73949320, 35.525, 3.076e21, 761.4, LIcyMoon, 22, 0.55f, 0.1},
+        {u8"Харон", 9, 19591.0, 56.36250000, -1.0, 1.586e21, 606.0, LCharon, 23, 1.0f, 0.0},
+    };
+    for (const Mn& mn : mns) {
+        if ((int)s.bodies.size() >= kMax) break;
+        Body& P = s.bodies[mn.parent];
+        float spf[3], mgf[3]; Axes(P, spf, mgf);
+        double S[3] = {spf[0], spf[1], spf[2]};
+        double N[3] = {P.meridian[0], P.meridian[1], P.meridian[2]};
+        // узел строго перпендикулярен оси
+        double sn = S[0] * N[0] + S[1] * N[1] + S[2] * N[2];
+        for (int i = 0; i < 3; i++) N[i] -= sn * S[i];
+        double nl = std::sqrt(N[0] * N[0] + N[1] * N[1] + N[2] * N[2]);
+        for (double& x : N) x /= nl;
+        // нормаль орбиты: ось планеты, повёрнутая вокруг узла на наклон
+        double ci = std::cos(mn.inc * 0.017453292519943), si = std::sin(mn.inc * 0.017453292519943);
+        double NxS[3] = {N[1] * S[2] - N[2] * S[1], N[2] * S[0] - N[0] * S[2], N[0] * S[1] - N[1] * S[0]};
+        double So[3]; for (int i = 0; i < 3; i++) So[i] = S[i] * ci + NxS[i] * si;
+        double Q[3] = {So[1] * N[2] - So[2] * N[1], So[2] * N[0] - So[0] * N[2], So[0] * N[1] - So[1] * N[0]};
+        // Харон висит над нулевым меридианом Плутона (так меридиан Плутона и определён)
+        double lam = mn.L < 0.0 ? (double)P.rotPhase : (mn.L + mn.n * d) * 0.017453292519943;
+        double a = mn.aKm / kUnitKm;
+        Body m = Make(Planet);
+        m.look = mn.look; m.seed = mn.seed; m.albedo = mn.alb;
+        m.mass = (float)(mn.kgM * kg); m.radius = (float)(mn.Rkm / kUnitKm);
+        std::snprintf(m.name, sizeof(m.name), "%s", mn.name);
+        double v = std::sqrt(((double)P.mass + m.mass) / a);
+        double cl = std::cos(lam), sl = std::sin(lam);
+        double fm = m.mass / ((double)P.mass + m.mass);
+        for (int i = 0; i < 3; i++) {
+            double r = a * (cl * N[i] + sl * Q[i]), w = v * (-sl * N[i] + cl * Q[i]);
+            m.pos[i] = P.pos[i] + (1.0 - fm) * r; m.vel[i] = P.vel[i] + (1.0 - fm) * w;
+            P.pos[i] -= fm * r; P.vel[i] -= fm * w;
+        }
+        SetAxis(m, So);
+        for (int i = 0; i < 3; i++) m.meridian[i] = (float)N[i];
+        // к планете смотрит нулевой меридиан
+        double ph = std::fmod(lam + 3.141592653589793, 6.283185307179586);
+        m.rotPhase = (float)(ph < 0.0 ? ph + 6.283185307179586 : ph);
+        m.period = (float)(86400.0 * 360.0 / mn.n);
+        s.bodies.push_back(m);
+    }
     // центр масс в начале координат и в покое
     double M = 0, c[3] = {0, 0, 0}, pv[3] = {0, 0, 0};
     for (const Body& b : s.bodies) { M += b.mass; for (int i = 0; i < 3; i++) { c[i] += b.mass * b.pos[i]; pv[i] += b.mass * b.vel[i]; } }
@@ -696,12 +800,14 @@ inline const char* PresetName(int id) {
 static const int kPresets = 8;
 
 // Для шейдера: период, вспышка маяка (луч направлен на камеру), запаздывание луча.
-inline void PulsarExtra(const Body& b, const float cam[3], float out[4]) {
-    out[0] = b.period; out[1] = 0.0f; out[2] = 0.0f; out[3] = 0.0f;
+inline void PulsarExtra(const Body& b, const float cam[3], float slow, float out[4]) {
+    // показываемый период: настоящий, умноженный на замедление
+    const float per = b.period * std::fmax(slow, 1.0f);
+    out[0] = per; out[1] = 0.0f; out[2] = 0.0f; out[3] = 0.0f;
     if (b.type != Pulsar && b.type != Magnetar) return;
     // свет летит со скоростью ~220 единиц за секунду экрана: на расстоянии r ось
     // уже повернулась на Omega * r / c
-    out[2] = b.bend * 6.2831853f / std::fmax(b.period, 0.01f) / 220.0f;
+    out[2] = b.bend * 6.2831853f / std::fmax(per, 0.01f) / 220.0f;
     float sp[3], mg[3];
     Axes(b, sp, mg);
     float d[3] = {cam[0] - (float)b.pos[0], cam[1] - (float)b.pos[1], cam[2] - (float)b.pos[2]};
@@ -716,7 +822,7 @@ inline void PulsarExtra(const Body& b, const float cam[3], float out[4]) {
     float al = std::fabs(m2[0] * d[0] + m2[1] * d[1] + m2[2] * d[2]);
     float th = std::acos(std::fmin(al, 1.0f));
     float w = (0.55f * b.radius + D * 0.06f * b.beamWidth) / D;
-    float fast = std::fmin(std::fmax((0.3f - b.period) / 0.2f, 0.0f), 1.0f);
+    float fast = std::fmin(std::fmax((0.3f - per) / 0.2f, 0.0f), 1.0f);
     out[1] = std::exp(-(th / w) * (th / w)) * (1.0f - fast);
 }
 
@@ -759,6 +865,10 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         else if (b.type == Planet) {
             double E; int li = MainLight(s, b.pos, subj, E);
             target = E > 0.0 ? 1.4 / E : 1.0;
+            // глаз подстраивается и под то, насколько тело светлое: тёмный Титан под
+            // дымкой (альбедо 0.22) и Фобос не должны выглядеть провалом
+            double dim = b.look == LTitan ? 2.2 : (b.look == LCallisto ? 1.4 : 1.0);
+            target *= dim / std::fmin(std::fmax((double)b.albedo, 0.4), 1.5);
             if (li >= 0) {
                 // видна в основном ночная сторона - глаз раскрывается шире
                 const Body& L = s.bodies[li];

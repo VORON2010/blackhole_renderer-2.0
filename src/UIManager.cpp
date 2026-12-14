@@ -189,8 +189,8 @@ static void DrawMap(SimulationState& s) {
         s.mapFollow = false;
     }
     if (ImGui::IsItemHovered()) {
-        if (io.MouseWheel != 0.0f) s.mapZoom = std::fmin(std::fmax(s.mapZoom * std::pow(1.15f, io.MouseWheel), 0.2f), 8.0f);
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { s.mapFollow = true; s.mapZoom = 1.0f; }
+        if (io.MouseWheel != 0.0f) s.mapZoom = std::fmin(std::fmax(s.mapZoom * std::pow(1.15f, io.MouseWheel), 0.2f), s.realUnits ? 4000.0f : 8.0f);
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { s.mapFollow = true; s.mapZoom = 1.0f; s.mapCenter = -1; }
     }
     // вслед за камерой: то, куда она смотрит, на карте уходит вглубь
     if (s.mapFollow) s.mapYaw = std::atan2(s.camFwd[0], s.camFwd[2]);
@@ -204,14 +204,28 @@ static void DrawMap(SimulationState& s) {
     // в реальном масштабе центр карты - главная звезда, лист не рисуем (прогиб там ничтожный)
     MapProj pr;
     bool real = s.realUnits;
+    if (s.mapCenter >= (int)s.bodies.size()) s.mapCenter = -1;
+    int mapC = -1;
     if (real) {
         int ci = -1; float best = 0.0f;
         for (int i = 0; i < (int)s.bodies.size(); i++) if (bodies::Emits(s.bodies[i]) && s.bodies[i].mass > best) { best = s.bodies[i].mass; ci = i; }
-        if (ci >= 0) for (int k = 0; k < 3; k++) pr.o3[k] = s.bodies[ci].pos[k];
+        mapC = s.mapCenter >= 0 ? s.mapCenter : ci;
+        if (mapC >= 0) for (int k = 0; k < 3; k++) pr.o3[k] = s.bodies[mapC].pos[k];
     }
+    // родитель каждого тела (для орбит и для охвата карты вокруг выбранного тела)
+    std::vector<int> par(s.bodies.size(), -1);
+    if (real) for (int i = 0; i < (int)s.bodies.size(); i++) par[i] = bodies::OrbitParent(s, i);
     float ext = s.bhOn ? std::fmax(s.outerRadiusRs * 1.3f, 20.0f * s.bhSize) : 12.0f;
     if (s.binary) ext = std::fmax(ext, s.bh2Dist * 1.1f);
-    for (const Body& b : s.bodies) {
+    if (real && s.mapCenter >= 0) {
+        // вокруг тела: его спутники
+        ext = 30.0f * s.bodies[s.mapCenter].radius;
+        for (int i = 0; i < (int)s.bodies.size(); i++) if (par[i] == s.mapCenter) {
+            double d2 = 0; for (int k = 0; k < 3; k++) d2 += (s.bodies[i].pos[k] - pr.o3[k]) * (s.bodies[i].pos[k] - pr.o3[k]);
+            ext = std::fmax(ext, 1.15f * (float)std::sqrt(d2));
+        }
+    }
+    else for (const Body& b : s.bodies) {
         double q[3] = {b.pos[0] - pr.o3[0], b.pos[1] - pr.o3[1], b.pos[2] - pr.o3[2]};
         float d = (float)std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
         float reach = (b.type == bodies::Pulsar || b.type == bodies::Magnetar) ? 0.4f * b.beamLen : 2.0f * b.radius;
@@ -219,7 +233,7 @@ static void DrawMap(SimulationState& s) {
     }
     double cq[3] = {s.camPos[0] - pr.o3[0], s.camPos[1] - pr.o3[1], s.camPos[2] - pr.o3[2]};
     float camR = (float)std::sqrt(cq[0] * cq[0] + cq[1] * cq[1] + cq[2] * cq[2]);
-    if (camR < 2.5f * ext) ext = std::fmax(ext, 1.08f * camR);
+    if (camR < 2.5f * ext && !(real && s.mapCenter >= 0)) ext = std::fmax(ext, 1.08f * camR);
     ext /= s.mapZoom;
 
     pr.c = ImVec2(o.x + W * 0.5f, o.y + H * 0.52f);
@@ -235,17 +249,31 @@ static void DrawMap(SimulationState& s) {
     float floorY = y0 - 3.0f * ext;   // горло дыры обрезаем, иначе уходит за край
     const int N = 26, K = 48;
     if (real) {
-        // круги в плоскости эклиптики через 1, 2, 5, 10, 20, 50 а.е.
-        static const float au[] = {0.4f, 1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 30.0f, 50.0f};
-        for (float a : au) {
-            float r = a * (float)bodies::kAU;
-            if (r > 1.3f * ext || r < 0.03f * ext) continue;
-            ImVec2 pts[97];
-            for (int k = 0; k <= 96; k++) { float t = 6.2831853f * k / 96; float p[3] = {r * std::cos(t), 0.0f, r * std::sin(t)}; pts[k] = pr.Pl(p); }
-            dl->AddPolyline(pts, 97, IM_COL32(170, 190, 230, 45), 0, 1.0f);
-            float p[3] = {r, 0.0f, 0.0f};
-            char t[16]; std::snprintf(t, sizeof(t), u8"%g а.е.", a);
-            dl->AddText(pr.Pl(p), IM_COL32(170, 190, 230, 80), t);
+        // орбиты: оскулирующие эллипсы; мелкие (спутники издалека) не рисуем - каша
+        for (int i = 0; i < (int)s.bodies.size(); i++) {
+            int p = par[i];
+            double nn[3], ev[3], a;
+            if (p < 0 || !bodies::Osculating(s, i, p, nn, ev, a)) continue;
+            if (a * pr.scale < 5.0) continue;
+            double e = std::sqrt(ev[0] * ev[0] + ev[1] * ev[1] + ev[2] * ev[2]);
+            double pd[3];
+            if (e > 1e-6) for (int k = 0; k < 3; k++) pd[k] = ev[k] / e;
+            else {
+                double r[3]; for (int k = 0; k < 3; k++) r[k] = s.bodies[i].pos[k] - s.bodies[p].pos[k];
+                double l = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+                for (int k = 0; k < 3; k++) pd[k] = r[k] / l;
+            }
+            double qd[3] = {nn[1] * pd[2] - nn[2] * pd[1], nn[2] * pd[0] - nn[0] * pd[2], nn[0] * pd[1] - nn[1] * pd[0]};
+            e = std::fmin(e, 0.97);
+            ImVec2 pts[129];
+            for (int k = 0; k <= 128; k++) {
+                double nu = 6.283185307 * k / 128.0, r = a * (1.0 - e * e) / (1.0 + e * std::cos(nu));
+                double q[3]; for (int c = 0; c < 3; c++) q[c] = s.bodies[p].pos[c] + r * (std::cos(nu) * pd[c] + std::sin(nu) * qd[c]);
+                pts[k] = pr.P(q);
+            }
+            bool moon = s.bodies[p].type == bodies::Planet;
+            ImU32 col = i == s.bodySel ? IM_COL32(150, 190, 240, 150) : (moon ? IM_COL32(150, 160, 175, 55) : IM_COL32(110, 140, 190, 80));
+            dl->AddPolyline(pts, 129, col, 0, 1.0f);
         }
     }
     if (!real) for (int dir = 0; dir < 2; dir++)
@@ -280,6 +308,9 @@ static void DrawMap(SimulationState& s) {
     for (int i = 0; i < (int)s.bodies.size(); i++) { pr.P(s.bodies[i].pos, &dz); items.push_back({dz, 1, i}); }
     pr.P(s.camPos, &dz); items.push_back({dz, 2, 0});
     std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.depth > b.depth; });
+    struct Dot { ImVec2 c; int idx; float r; };
+    std::vector<Dot> mapDots;
+    std::vector<ImVec2> labels;
 
     auto dropLine = [&](const auto* p) {
         float ys = real ? (float)pr.o3[1] : std::fmax(bodies::SheetHeight(s, (float)p[0], (float)p[2], edge), floorY);
@@ -320,8 +351,8 @@ static void DrawMap(SimulationState& s) {
             dl->AddCircle(c, rp, IM_COL32(255, 120, 80, 220), 24, 1.5f);
         } else if (it.kind == 1) {
             const Body& b = s.bodies[it.idx];
-            // след орбиты
-            if (b.trailN > 1) {
+            // след орбиты (в реальном масштабе вместо него - эллипс)
+            if (b.trailN > 1 && !real) {
                 ImVec2 prev; bool has = false;
                 for (int k = 0; k < b.trailN; k++) {
                     int id = (b.trailHead - b.trailN + k + Body::kTrail) % Body::kTrail;
@@ -330,7 +361,7 @@ static void DrawMap(SimulationState& s) {
                     prev = q; has = true;
                 }
             }
-            dropLine(b.pos);
+            if (!real) dropLine(b.pos);
             ImVec2 c = pr.P(b.pos);
             if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) {
                 float sp[3], mg[3];
@@ -341,11 +372,27 @@ static void DrawMap(SimulationState& s) {
                     dl->AddLine(c, e, BodyCol(b, 150), 2.0f);
                 }
             }
-            float rp = std::fmax(b.radius * pr.scale, 3.5f);
-            dl->AddCircleFilled(c, rp + 2.5f, BodyCol(b, 50), 20);
-            dl->AddCircleFilled(c, rp, BodyCol(b, 255), 20);
-            if (it.idx == s.bodySel) dl->AddCircle(c, rp + 5.0f, IM_COL32(255, 255, 255, 140), 24, 1.0f);
-            if (s.bodies.size() <= 5 || real) dl->AddText(ImVec2(c.x + rp + 5, c.y - 8), IM_COL32(210, 215, 225, 150), b.name);
+            float rp;
+            if (real) {
+                // точка: размер по логарифму радиуса, без ореола; спутники, чья орбита
+                // меньше пары пикселей, не рисуем вовсе
+                int pp = par[it.idx];
+                if (pp >= 0 && s.bodies[pp].type == bodies::Planet) {
+                    double d2 = 0; for (int k = 0; k < 3; k++) d2 += (b.pos[k] - s.bodies[pp].pos[k]) * (b.pos[k] - s.bodies[pp].pos[k]);
+                    if (std::sqrt(d2) * pr.scale < 5.0 && it.idx != s.bodySel) continue;
+                }
+                rp = std::fmax(b.radius * pr.scale, 1.5f + 0.9f * std::log10(std::fmax(b.radius * 1000.0f, 10.0f)) - 1.0f);
+                dl->AddCircleFilled(c, rp, BodyCol(b, 235), 16);
+            } else {
+                rp = std::fmax(b.radius * pr.scale, 3.5f);
+                dl->AddCircleFilled(c, rp + 2.5f, BodyCol(b, 50), 20);
+                dl->AddCircleFilled(c, rp, BodyCol(b, 255), 20);
+            }
+            if (it.idx == s.bodySel) dl->AddCircle(c, rp + 4.0f, IM_COL32(255, 255, 255, 150), 24, 1.0f);
+            mapDots.push_back({c, it.idx, rp});
+            bool show = s.bodies.size() <= 5 || real;
+            if (show && real) for (const ImVec2& lp : labels) if (std::fabs(lp.x - c.x) < 40.0f && std::fabs(lp.y - c.y) < 12.0f) { show = it.idx == s.bodySel; break; }
+            if (show) { dl->AddText(ImVec2(c.x + rp + 4, c.y - 7), IM_COL32(205, 210, 218, 165), b.name); labels.push_back(c); }
         } else {
             // камера и её обзор (по горизонтали)
             ImVec2 c = pr.P(s.camPos);
@@ -358,8 +405,8 @@ static void DrawMap(SimulationState& s) {
             dl->AddTriangleFilled(c, l, r, IM_COL32(255, 255, 255, 35));
             dl->AddLine(c, l, IM_COL32(255, 255, 255, 110));
             dl->AddLine(c, r, IM_COL32(255, 255, 255, 110));
-            dropLine(s.camPos);
-            dl->AddCircleFilled(c, 4.0f, IM_COL32(255, 255, 255, 255), 12);
+            if (!real) dropLine(s.camPos);
+            dl->AddCircleFilled(c, real ? 3.0f : 4.0f, IM_COL32(255, 255, 255, 255), 12);
         }
     }
     // камера за краем карты - стрелка у края
@@ -374,6 +421,16 @@ static void DrawMap(SimulationState& s) {
         }
     }
     dl->PopClipRect();
+    // щелчок по телу на карте: выбрать его и поставить в центр карты
+    if (real && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        ImVec2 m = io.MousePos;
+        int hit = -1; float bd2 = 1e9f;
+        for (const Dot& d : mapDots) {
+            float dx = m.x - d.c.x, dy = m.y - d.c.y, r = std::fmax(d.r, 6.0f);
+            if (dx * dx + dy * dy < r * r && dx * dx + dy * dy < bd2) { bd2 = dx * dx + dy * dy; hit = d.idx; }
+        }
+        if (hit >= 0) { s.bodySel = hit; s.mapCenter = bodies::Emits(s.bodies[hit]) ? -1 : hit; s.mapZoom = 1.0f; }
+    }
 
     // подписи
     const ImU32 cText = IM_COL32(200, 205, 215, 190);
@@ -384,7 +441,29 @@ static void DrawMap(SimulationState& s) {
     dl->AddText(ImVec2(o.x + 10, o.y + H - 20), cText, t);
     const char* hint = s.mapFollow ? u8"тянуть - повернуть" : u8"двойной щелчок - за камерой";
     dl->AddText(ImVec2(o.x + W - 10 - ImGui::CalcTextSize(hint).x, o.y + H - 20), IM_COL32(200, 205, 215, 110), hint);
-    dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), u8"кривизна пространства");
+    if (real) {
+        // линейка масштаба: круглое число а.е. или км, около четверти ширины
+        double want = 0.25 * W / pr.scale;
+        double au = want / bodies::kAU;
+        char lab[48]; double len;
+        if (au >= 0.05) {
+            double p10 = std::pow(10.0, std::floor(std::log10(au)));
+            double v = au / p10 >= 5 ? 5 * p10 : (au / p10 >= 2 ? 2 * p10 : p10);
+            len = v * bodies::kAU; std::snprintf(lab, sizeof(lab), u8"%g а.е.", v);
+        } else {
+            double km = want * 1000.0, p10 = std::pow(10.0, std::floor(std::log10(km)));
+            double v = km / p10 >= 5 ? 5 * p10 : (km / p10 >= 2 ? 2 * p10 : p10);
+            len = v / 1000.0; std::snprintf(lab, sizeof(lab), u8"%g тыс. км", v / 1000.0);
+        }
+        float x0 = o.x + 12, y0b = o.y + H - 36, x1 = x0 + (float)(len * pr.scale);
+        dl->AddLine(ImVec2(x0, y0b), ImVec2(x1, y0b), IM_COL32(200, 205, 215, 150));
+        dl->AddLine(ImVec2(x0, y0b - 3), ImVec2(x0, y0b + 3), IM_COL32(200, 205, 215, 150));
+        dl->AddLine(ImVec2(x1, y0b - 3), ImVec2(x1, y0b + 3), IM_COL32(200, 205, 215, 150));
+        dl->AddText(ImVec2(x1 + 6, y0b - 7), IM_COL32(200, 205, 215, 150), lab);
+        const char* cn = mapC >= 0 ? s.bodies[mapC].name : "";
+        char hd[80]; std::snprintf(hd, sizeof(hd), u8"система: %s", cn);
+        dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), hd);
+    } else dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), u8"кривизна пространства");
     ImGui::End();
 }
 
@@ -439,6 +518,7 @@ static void DrawBodiesPanel(SimulationState& state) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140);
     ImGui::SliderFloat(u8"поправка, ступени", &state.exposureBias, -4.0f, 4.0f, "%.1f");
+    ImGui::Checkbox(u8"Орбиты", &state.showOrbits);
 
     ImGui::Separator();
     ImGui::TextDisabled(u8"Новое тело по массе (вид - по массе и температуре там, где окажется):");
@@ -521,7 +601,7 @@ static void DrawBodiesPanel(SimulationState& state) {
             if (ImGui::SliderFloat(u8"Радиус, км##b", &rk, 100.0f, 200000.0f, "%.0f", ImGuiSliderFlags_Logarithmic)) b.radius = rk / 1000.0f;
         }
         float ph = std::fabs(b.period) / 3600.0f;
-        if (ImGui::SliderFloat(u8"Сутки, ч##b", &ph, 0.5f, 6000.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) b.period = std::copysign(ph * 3600.0f, b.period);
+        if (!compact && ImGui::SliderFloat(u8"Сутки, ч##b", &ph, 0.5f, 6000.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) b.period = std::copysign(ph * 3600.0f, b.period);
         double v = std::sqrt(b.vel[0] * b.vel[0] + b.vel[1] * b.vel[1] + b.vel[2] * b.vel[2]) * 299792.458;
         ImGui::TextDisabled(u8"скорость %.2f км/с", v);
         if (b.type == bodies::Planet) ImGui::TextDisabled(u8"равновесная температура %.0f К (%.0f °C)", b.teq, b.teq - 273.15f);
@@ -533,9 +613,23 @@ static void DrawBodiesPanel(SimulationState& state) {
     if (b.type == bodies::Star || b.type == bodies::WhiteDwarf) {
         ImGui::SliderFloat(u8"Температура, К##b", &b.temp, 800.0f, 40000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
         ImGui::SliderFloat(u8"Корона##b", &b.corona, 0.0f, 2.0f);
+        if (b.type == bodies::Star) {
+            // look у звезды: 0 - узкий фильтр H-альфа (как снимки Солнца), 1 - глазом
+            static const char* sv[] = {u8"в телескоп с фильтром H-альфа", u8"глазом (белый диск)"};
+            int v = b.look == 1 ? 1 : 0;
+            if (ImGui::Combo(u8"Как смотреть##bs", &v, sv, 2)) b.look = v;
+        }
     }
     if (compact) {
-        ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 0.0016f, 12.0f, "%.4f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 0.0014f, 12.0f, "%.4f", ImGuiSliderFlags_Logarithmic);
+        {
+            // точное значение в миллисекундах
+            float ms = b.period * 1000.0f;
+            ImGui::SetNextItemWidth(140);
+            if (ImGui::InputFloat(u8"точно, мс##bpms", &ms, 0.0f, 0.0f, "%.2f")) b.period = std::fmin(std::fmax(ms / 1000.0f, 0.0014f), 30.0f);
+        }
+        ImGui::SliderFloat(u8"Замедлить показ, раз##b", &state.pulsarSlow, 1.0f, 1000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        if (state.pulsarSlow > 1.0f) ImGui::TextDisabled(u8"на экране оборот за %.3f с (как в замедленной съёмке)", b.period * state.pulsarSlow);
         if (ImGui::SmallButton(u8"медленный, 2 с")) b.period = 2.0f;
         ImGui::SameLine();
         if (ImGui::SmallButton(u8"Краб, 33 мс")) b.period = 0.0335f;
@@ -551,6 +645,10 @@ static void DrawBodiesPanel(SimulationState& state) {
     } else if (!state.realUnits) {
         ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 1.0f, 2000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
     }
+    ImGui::ColorEdit3(u8"Оттенок##b", b.tint, ImGuiColorEditFlags_NoInputs);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(u8"как в природе")) { b.tint[0] = b.tint[1] = b.tint[2] = 1.0f; }
+    if (b.type == bodies::Planet) ImGui::SliderFloat(u8"Отражает света##b", &b.albedo, 0.1f, 2.0f, "%.2f");
     if (b.type == bodies::Planet) {
         if (ImGui::BeginCombo(u8"Вид##b", bodies::LookName(b.look))) {
             for (int l = 0; l < bodies::kLooks; l++) if (ImGui::Selectable(bodies::LookName(l), b.look == l)) b.look = l;
@@ -848,14 +946,19 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             }
             ImGui::SliderFloat(u8"Качество (Лучи)", &state.quality, 0.1f, 5.0f);
             ImGui::SliderFloat(u8"Хроматическая аберрация", &state.chromAb, 0.0f, 0.05f);
-            ImGui::Checkbox(u8"Как видит EHT (радио 230 ГГц)", &state.ehtMode);
+            if (!state.bhOn) {
+                // ширина луча EHT считается от тени дыры: без дыры это бессмысленно
+                state.ehtMode = false;
+                ImGui::TextDisabled(u8"EHT - только с дырой (размер луча от её тени)");
+            } else ImGui::Checkbox(u8"Как видит EHT (радио 230 ГГц)", &state.ehtMode);
+            if (state.ehtMode && state.telescopeMode) state.telescopeMode = false;
             if (state.ehtMode) {
                 ImGui::SameLine(); ImGui::Checkbox(u8"снимок M87*", &state.ehtCompare);
                 // M87* мы видим под ~17 градусов к оси джета
                 if (ImGui::Button(u8"Вид как на M87* (17° к оси)")) state.ehtViewRequest = true;
             }
             ImGui::Checkbox(u8"Тепловизор", &state.thermalMode);
-            ImGui::Checkbox(u8"Радиотелескоп", &state.telescopeMode);
+            if (ImGui::Checkbox(u8"Радиотелескоп (карта в децибелах)", &state.telescopeMode) && state.telescopeMode) state.ehtMode = false;
             ImGui::Checkbox(u8"Пикселизация (8-bit)", &state.pixelateMode);
         }
         ImGui::End();

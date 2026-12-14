@@ -189,6 +189,8 @@ bool Application::ApplySet(const char* kv) {
     if (k == "mapyaw") { state.mapYaw = v; state.mapFollow = false; return true; }
     if (k == "mappitch") { state.mapPitch = v; return true; }
     if (k == "warp") { state.timeWarp = v; return true; }
+    if (k == "slow") { state.pulsarSlow = v; return true; }
+    if (k == "orbits") { state.showOrbits = v > 0.5f; return true; }
     if (k == "follow") { state.followBody = (int)v; return true; }
     if (k == "expo") { state.exposureBias = v; return true; }
     if (k == "autoexpo") { state.autoExposure = v > 0.5f; return true; }
