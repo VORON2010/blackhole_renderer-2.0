@@ -12,6 +12,7 @@
 #include "Binary.h"
 #include "Star.h"
 #include "Tde.h"
+#include "Bodies.h"
 #include "FreeFall.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -174,6 +175,34 @@ bool Application::ApplySet(const char* kv) {
     if (k == "sky") { state.skyMode = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
     if (k == "bg") { state.showBackground = v > 0.5f; return true; }
+    if (k == "bodies") { bodies::Preset(state, (int)v); return true; }
+    if (k == "bodyadd") { state.bodyAddRequest = (int)v; return true; }
+    if (k == "bodyview") { state.bodyViewRequest = (int)v; return true; }
+    if (k == "bh") { state.bhOn = v > 0.5f; return true; }
+    if (k == "bodyspeed") { state.bodiesSpeed = v; return true; }
+    if (k == "bodypause") { state.bodiesPause = v > 0.5f; return true; }
+    if (k == "sheety") { state.sheetY = v; return true; }
+    if (k == "sheetdepth") { state.sheetDepth = v; return true; }
+    if (k == "sheetstep") { state.sheetStep = v; return true; }
+    if (k == "sheetbright") { state.sheetBright = v; return true; }
+    if (k == "mapyaw") { state.mapYaw = v; state.mapFollow = false; return true; }
+    if (k == "mappitch") { state.mapPitch = v; return true; }
+    if (k.compare(0, 4, "body") == 0 && k.size() > 5 && k[4] >= '0' && k[4] <= '7' && k[5] == '.') {
+        // body0.radius=... - поле тела по номеру (для тестов)
+        int i = k[4] - '0';
+        if (i >= (int)state.bodies.size()) return false;
+        Body& b = state.bodies[i];
+        std::string f = k.substr(6);
+        struct BF { const char* name; float* p; } bf[] = {
+            {"mass", &b.mass}, {"radius", &b.radius}, {"temp", &b.temp}, {"bright", &b.bright}, {"period", &b.period},
+            {"mag", &b.magTilt}, {"tilt", &b.axisTilt}, {"yaw", &b.axisYaw}, {"beam", &b.beamLen}, {"beamw", &b.beamWidth},
+            {"magneto", &b.magneto}, {"nebula", &b.nebula}, {"corona", &b.corona}, {"phase", &b.rotPhase},
+            {"x", &b.pos[0]}, {"y", &b.pos[1]}, {"z", &b.pos[2]},
+        };
+        for (auto& e : bf) if (f == e.name) { *e.p = v; return true; }
+        if (f == "look") { b.look = (int)v; return true; }
+        return false;
+    }
     std::cerr << "unknown --set key: " << k << "\n";
     return false;
 }
@@ -538,6 +567,54 @@ void Application::Run() {
             float closeK = std::exp(-r / (15.0f * m));               // у дыры громче
             const float base = 2.0f;                               // запись очень низкая - на октаву выше
             audio.SetDrone(base * g, state.droneSound ? state.droneVolume * (0.35f + 0.65f * closeK) : 0.0f);
+        }
+        if (state.bodyPresetRequest >= 0) {
+            bodies::Preset(state, state.bodyPresetRequest);
+            state.bodyPresetRequest = -1;
+            if (!shotCam) state.bodyViewRequest = 100;   // вся сцена
+        }
+        if (!state.bhOn) { state.binary = false; state.starOn = false; state.tdeOn = false; }
+        if (state.bodyAddRequest >= 0 && (int)state.bodies.size() < bodies::kMax) {
+            // как в gravity_sim: новое тело - перед камерой, на круговой орбите
+            Body b = bodies::Make(state.bodyAddRequest);
+            float d = (b.type == bodies::Pulsar || b.type == bodies::Magnetar) ? 0.5f * b.beamLen : 9.0f * b.radius;
+            d = std::fmax(d, 12.0f);
+            for (int i = 0; i < 3; i++) b.pos[i] = state.camPos[i] + d * state.camFwd[i];
+            state.bodies.push_back(b);
+            Body& nb = state.bodies.back();
+            bodies::CircularVelocity(state, nb.pos, (int)state.bodies.size() - 1, nb.vel);
+            state.bodySel = (int)state.bodies.size() - 1;
+        }
+        state.bodyAddRequest = -1;
+        if (bodies::Step(state, dt) > 0) std::cerr << "body fell into the hole at frame " << frame << "\n";
+        if (state.bodyViewRequest >= 0) {
+            int vi = state.bodyViewRequest;
+            state.bodyViewRequest = -1;
+            float c[3] = {0, 0, 0}, D = 30.0f;
+            if (vi < (int)state.bodies.size()) {
+                const Body& b = state.bodies[vi];
+                for (int i = 0; i < 3; i++) c[i] = b.pos[i];
+                if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) D = std::fmax(1.15f * b.beamLen, 14.0f);
+                else if (b.type == bodies::Planet) D = 6.0f * b.radius;
+                else if (b.type == bodies::WhiteDwarf) D = 12.0f * b.radius;
+                else D = 5.5f * b.radius;
+            } else if (!state.bodies.empty()) {
+                // вся сцена: центр и размер по телам (и дыре, если есть)
+                int n = 0;
+                float mn[3] = {1e9f, 1e9f, 1e9f}, mx[3] = {-1e9f, -1e9f, -1e9f};
+                auto add = [&](const float* p, float r) { for (int i = 0; i < 3; i++) { mn[i] = std::fmin(mn[i], p[i] - r); mx[i] = std::fmax(mx[i], p[i] + r); } n++; };
+                float zero[3] = {0, 0, 0};
+                if (state.bhOn) add(zero, state.outerRadiusRs);
+                for (const Body& b : state.bodies) {
+                    float r = (b.type == bodies::Pulsar || b.type == bodies::Magnetar) ? 0.45f * b.beamLen : 2.0f * b.radius;
+                    add(b.pos, r);
+                }
+                float ext = 0.0f;
+                for (int i = 0; i < 3; i++) { c[i] = 0.5f * (mn[i] + mx[i]); ext = std::fmax(ext, mx[i] - mn[i]); }
+                D = std::fmax(1.25f * ext, 14.0f);
+            }
+            float p[3] = {c[0] + 0.32f * D, c[1] + 0.3f * D, c[2] + 0.9f * D};
+            PlaceCamera(p, c); releaseFrames = 3;
         }
         star::Step(state, dt);
         tde::Step(state, dt);

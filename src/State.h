@@ -14,6 +14,35 @@ struct Keyframe {
 
 struct vec4 { float x,y,z,w; };
 
+// Тело сцены (Bodies.h): звезда, белый карлик, пульсар, магнетар, планета.
+// Единицы как у дыры: G = c = 1, масса главной M1 = 0.5 * bhSize.
+struct Body {
+    int   type = 0;              // bodies::Type
+    float pos[3] = {0, 0, 0};    // в системе центра масс (как у Binary.h)
+    float vel[3] = {0, 0, 0};
+    float mass = 0.05f;          // в тех же единицах, что M1
+    float radius = 2.0f;
+    float temp = 5800.0f;        // температура поверхности, К
+    float bright = 1.0f;
+    float period = 1.2f;         // период вращения, секунды на экране
+    float magTilt = 40.0f;       // угол магнитной оси к оси вращения, градусы
+    float axisTilt = 15.0f;      // наклон оси вращения к вертикали, градусы
+    float axisYaw = 30.0f;
+    float beamLen = 30.0f;       // длина лучей пульсара
+    float beamWidth = 1.0f;
+    float magneto = 0.5f;        // яркость магнитосферы
+    float nebula = 0.6f;         // туманность ветра пульсара (тор и струи)
+    float corona = 0.5f;         // свечение вокруг звезды
+    int   look = 0;              // вариант раскраски (планеты)
+    float rotPhase = 0.0f;       // угол поворота вокруг оси
+    float age = 0.0f;
+    char  name[32] = "";
+    static const int kTrail = 96;
+    float trail[kTrail][3] = {};
+    int   trailN = 0, trailHead = 0;
+    float trailTimer = 0.0f;
+};
+
 struct SimulationState {
     bool showSettings = true;
     bool resetRequest = false;       // Сцена -> Сбросить
@@ -113,7 +142,23 @@ struct SimulationState {
     float spiralLeft = 0.0f;     // сколько газа ещё наматывается на диск (после звезды докручивается)
     float feed = 0.0f;           // сколько уже съедено: диск понемногу разгорается
     // гравитационные волны: видимость на небе и звук
-    int   gridMode = 0;          // сетка пространства-времени: 0 нет, 1 подробная, 2 простая
+    int   gridMode = 0;          // сетка: 0 нет, 1 небесная сфера, 2 лист кривизны, 3 поверхности Керра
+    float sheetY = -7.0f;        // лист кривизны: высота ровной части, Rs
+    float sheetDepth = 0.55f;    // во сколько раз углубить прогиб (по Фламму)
+    float sheetStep = 2.0f;      // шаг клеток, Rs
+    float sheetBright = 1.0f;
+    // Тела: звёзды, пульсары и т.д. (Bodies.h)
+    std::vector<Body> bodies;
+    int   bodySel = -1;          // какое тело правим в панели
+    bool  bhOn = true;           // есть ли в сцене чёрная дыра
+    bool  bodiesPause = false;
+    float bodiesSpeed = 1.0f;    // множитель к времени орбит тел
+    int   bodyPresetRequest = -1;
+    int   bodyAddRequest = -1;   // добавить тело этого типа перед камерой
+    int   bodyViewRequest = -1;  // поставить камеру к телу
+    // карта (M): 3D-вид листа кривизны
+    float mapYaw = 0.6f, mapPitch = 0.55f, mapZoom = 1.0f;
+    bool  mapFollow = true;      // карта поворачивается вслед за камерой
     bool  ehtMode = false;       // как видит Event Horizon Telescope
     bool  ehtCompare = true;     // окно со снимком M87*
     bool  ehtViewRequest = false;

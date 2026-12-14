@@ -10,6 +10,10 @@
 #include "Binary.h"
 #include "Star.h"
 #include "Tde.h"
+#include "Bodies.h"
+#include <algorithm>
+#include <vector>
+#include <string>
 
 void UIManager::Init(GLFWwindow* window) {
     IMGUI_CHECKVERSION();
@@ -80,7 +84,7 @@ static void FormatTime(double sec, char* out, size_t n) {
 
 // Окошко с часами и приборами поверх кадра.
 static void DrawClocks(SimulationState& s) {
-    if (!s.showClocks || s.tessBlend > 0.5f) return;
+    if (!s.showClocks || s.tessBlend > 0.5f || !s.bhOn) return;
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16, 16), ImGuiCond_Always, ImVec2(1, 0));
     ImGui::SetNextWindowBgAlpha(0.55f);
@@ -113,155 +117,303 @@ static void DrawClocks(SimulationState& s) {
     ImGui::End();
 }
 
-// Карта: вид сверху и сбоку. Расстояние по логарифму, иначе горизонт и камера
-// вдали не помещаются вместе. Центр - центр масс пары (или сама дыра).
+// Карта (M): маленький 3D-вид листа кривизны, как в gravity_sim - сетка, которую
+// продавливает каждая масса, над ней дыры и тела со следами орбит, камера и её обзор.
+// Мышью: тянуть - повернуть, колесо - масштаб, двойной щелчок - снова вслед за камерой.
 namespace {
-struct MapView {
-    ImVec2 c;       // центр на экране
-    float R;        // радиус области, px
-    float r0, rMax; // масштаб логарифма
-    float Map(float r) const { return R * std::log1p(std::fmax(r, 0.0f) / r0) / std::log1p(rMax / r0); }
-    ImVec2 P(float x, float y) const {
-        float r = std::sqrt(x * x + y * y);
-        if (r < 1e-6f) return c;
-        float k = Map(r) / r;
-        return ImVec2(c.x + x * k, c.y + y * k);
+ImU32 KelvinCol(float T, int alpha) {
+    // та же формула, что KelvinToRgb в шейдере
+    float t = (T - 6500.0f) / (6500.0f * T * 2.2f);
+    float r = std::exp(2.05539304e4f * t), g = std::exp(2.63463675e4f * t), b = std::exp(3.30145739e4f * t);
+    float k = 1.0f / std::fmax(std::fmax(1.5f * r, g), b);
+    auto c = [](float v) { return (int)std::fmin(255.0f, std::fmax(0.0f, std::pow(v, 0.8f) * 255.0f)); };
+    return IM_COL32(c(r * k * 1.3f), c(g * k * 1.3f), c(b * k * 1.3f), alpha);
+}
+
+ImU32 BodyCol(const Body& b, int alpha) {
+    switch (b.type) {
+        case bodies::Pulsar: return IM_COL32(170, 205, 255, alpha);
+        case bodies::Magnetar: return IM_COL32(200, 170, 255, alpha);
+        case bodies::Planet:
+            return b.look == 2 ? IM_COL32(215, 185, 140, alpha) : (b.look == 1 ? IM_COL32(90, 140, 210, alpha) : IM_COL32(150, 135, 120, alpha));
+        default: return KelvinCol(b.temp, alpha);
     }
+}
+
+struct MapProj {
+    ImVec2 c; float scale, cy, sy, cp, sp, ext;
+    // экран и глубина (больше - дальше)
+    ImVec2 P(const float* p, float* depth = nullptr) const {
+        float vx = p[0] * cy - p[2] * sy, vz = p[0] * sy + p[2] * cy;
+        float up = p[1] * cp + vz * sp;
+        float dz = vz * cp - p[1] * sp;
+        float k = 1.0f / (1.0f + 0.22f * dz / ext);
+        if (depth) *depth = dz;
+        return ImVec2(c.x + vx * scale * k, c.y - up * scale * k);
+    }
+    ImVec2 P(float x, float y, float z, float* depth = nullptr) const { float p[3] = {x, y, z}; return P(p, depth); }
 };
-
-void DashedCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 col, float th = 1.0f) {
-    const int n = 48;
-    for (int i = 0; i < n; i += 2) {
-        float a0 = 6.2831853f * i / n, a1 = 6.2831853f * (i + 1) / n;
-        dl->AddLine(ImVec2(c.x + r * std::cos(a0), c.y + r * std::sin(a0)), ImVec2(c.x + r * std::cos(a1), c.y + r * std::sin(a1)), col, th);
-    }
-}
-
-// Радиус фотонной орбиты Керра в экваторе: прямая и обратная.
-float PhotonOrbit(float m, float a, bool prograde) {
-    float x = std::fmin(std::fabs(a) / m, 1.0f);
-    return 2.0f * m * (1.0f + std::cos(2.0f / 3.0f * std::acos(prograde ? -x : x)));
-}
 }
 
 static void DrawMap(SimulationState& s) {
     if (!s.showMap) return;
-    bool beyond = s.tessBlend > 0.5f;   // камера за сингулярностью - на карте она в кольце
     ImGuiIO& io = ImGui::GetIO();
-    const float W = 540.0f, H = 290.0f;
+    const float W = 470.0f, H = 330.0f;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16, io.DisplaySize.y - 16), ImGuiCond_Always, ImVec2(1, 1));
     ImGui::SetNextWindowSize(ImVec2(W, H));
-    ImGui::SetNextWindowBgAlpha(0.6f);
-    ImGui::Begin("map", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs);
+    ImGui::SetNextWindowBgAlpha(0.62f);
+    ImGui::Begin("map", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 o = ImGui::GetWindowPos();
 
+    // мышь: поворот и масштаб
+    ImGui::SetCursorScreenPos(o);
+    ImGui::InvisibleButton("mapdrag", ImVec2(W, H));
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f)) {
+        s.mapYaw -= io.MouseDelta.x * 0.01f;
+        s.mapPitch = std::fmin(std::fmax(s.mapPitch + io.MouseDelta.y * 0.008f, 0.05f), 1.5f);
+        s.mapFollow = false;
+    }
+    if (ImGui::IsItemHovered()) {
+        if (io.MouseWheel != 0.0f) s.mapZoom = std::fmin(std::fmax(s.mapZoom * std::pow(1.15f, io.MouseWheel), 0.2f), 8.0f);
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { s.mapFollow = true; s.mapZoom = 1.0f; }
+    }
+    // вслед за камерой: то, куда она смотрит, на карте уходит вглубь
+    if (s.mapFollow) s.mapYaw = std::atan2(s.camFwd[0], s.camFwd[2]);
+
     binary::Derived bd = binary::Compute(s);
-    float m1 = 0.5f * s.bhSize, a1 = s.spin * m1;
-    float h1[3] = {0, 0, 0}, h2[3] = {0, 0, 0};
-    if (s.binary) for (int i = 0; i < 3; i++) { h1[i] = bd.r1[i]; h2[i] = bd.r2[i]; }
-    float ring[3] = {h1[0] + 0.5f * s.bhSize * s.spin, h1[1], h1[2]};
-    const float* cam = beyond ? ring : s.camPos;
-    float camR = std::sqrt(cam[0] * cam[0] + cam[1] * cam[1] + cam[2] * cam[2]);
-    float rMax = std::fmax(std::fmax(camR * 1.25f, s.outerRadiusRs * 1.15f), s.binary ? s.bh2Dist * 1.2f : 0.0f);
-    rMax = std::fmax(rMax, 6.0f * m1);
+    float h1[3] = {0, 0, 0};
+    if (s.binary) for (int i = 0; i < 3; i++) h1[i] = bd.r1[i];
+    float m1 = bd.m1;
 
-    const ImU32 cGrid = IM_COL32(255, 255, 255, 28), cText = IM_COL32(200, 205, 215, 200);
-    const ImU32 cDisk = IM_COL32(255, 170, 80, 110), cDisk2 = IM_COL32(255, 140, 60, 110);
-    const ImU32 cHor = IM_COL32(255, 90, 80, 255), cErgo = IM_COL32(140, 230, 150, 170);
-    const ImU32 cPh = IM_COL32(250, 220, 110, 150), cIsco = IM_COL32(110, 200, 255, 170);
-    const ImU32 cJet = IM_COL32(150, 190, 255, 120), cCam = IM_COL32(255, 255, 255, 255);
+    // размер карты: все тела и диск, камера - если не слишком далеко
+    float ext = s.bhOn ? std::fmax(s.outerRadiusRs * 1.3f, 20.0f * s.bhSize) : 12.0f;
+    if (s.binary) ext = std::fmax(ext, s.bh2Dist * 1.1f);
+    for (const Body& b : s.bodies) {
+        float d = std::sqrt(b.pos[0] * b.pos[0] + b.pos[1] * b.pos[1] + b.pos[2] * b.pos[2]);
+        float reach = (b.type == bodies::Pulsar || b.type == bodies::Magnetar) ? 0.4f * b.beamLen : 2.0f * b.radius;
+        ext = std::fmax(ext, 1.15f * (d + reach));
+    }
+    float camR = std::sqrt(s.camPos[0] * s.camPos[0] + s.camPos[1] * s.camPos[1] + s.camPos[2] * s.camPos[2]);
+    if (camR < 2.5f * ext) ext = std::fmax(ext, 1.08f * camR);
+    ext /= s.mapZoom;
 
-    for (int side = 0; side < 2; side++) {
-        MapView v;
-        v.R = H * 0.5f - 26.0f;
-        v.c = ImVec2(o.x + W * (side == 0 ? 0.27f : 0.73f), o.y + H * 0.5f + 6.0f);
-        v.r0 = m1; v.rMax = rMax;
-        dl->AddText(ImVec2(v.c.x - 24, o.y + 6), cText, side == 0 ? u8"сверху" : u8"сбоку");
+    MapProj pr;
+    pr.c = ImVec2(o.x + W * 0.5f, o.y + H * 0.52f);
+    pr.ext = ext;
+    pr.scale = 0.46f * W / ext;
+    pr.cy = std::cos(s.mapYaw); pr.sy = std::sin(s.mapYaw);
+    pr.cp = std::cos(s.mapPitch); pr.sp = std::sin(s.mapPitch);
+    dl->PushClipRect(o, ImVec2(o.x + W, o.y + H), true);
 
-        // кольца масштаба: 1, 10, 100 Rs
-        for (float rs = 1.0f; rs <= rMax / s.bhSize * 1.01f; rs *= 10.0f) {
-            float rp = v.Map(rs * s.bhSize);
-            dl->AddCircle(v.c, rp, cGrid, 64, 1.0f);
-            char t[16]; std::snprintf(t, sizeof(t), "%g", rs);
-            dl->AddText(ImVec2(v.c.x + rp * 0.707f + 2, v.c.y - rp * 0.707f - 14), cGrid | IM_COL32(0, 0, 0, 120), t);
+    // лист: прогиб в том же масштабе, что и в кадре
+    float edge = bodies::SheetEdge(s);
+    float y0 = s.sheetY * s.bhSize;
+    float floorY = y0 - 3.0f * ext;   // горло дыры обрезаем, иначе уходит за край
+    const int N = 26, K = 48;
+    for (int dir = 0; dir < 2; dir++)
+        for (int i = 0; i <= N; i++) {
+            float u = -ext + 2.0f * ext * i / N;
+            ImVec2 prev; bool has = false;
+            for (int j = 0; j <= K; j++) {
+                float v = -ext + 2.0f * ext * j / K;
+                float x = dir == 0 ? u : v, z = dir == 0 ? v : u;
+                float y = std::fmax(bodies::SheetHeight(s, x, z, edge), floorY);
+                float dz;
+                ImVec2 q = pr.P(x, y, z, &dz);
+                if (has) {
+                    // ближе - ярче; глубже в яме - синее
+                    float near_ = std::fmin(std::fmax(0.5f - 0.5f * dz / ext, 0.0f), 1.0f);
+                    float deep = std::fmin(std::fmax((y0 - y) / (0.25f * ext), 0.0f), 1.0f);
+                    int a = (int)(38 + 70 * near_);
+                    dl->AddLine(prev, q, IM_COL32((int)(205 - 90 * deep), (int)(215 - 60 * deep), 235, a), (i % 5 == 0) ? 1.3f : 1.0f);
+                }
+                prev = q; has = true;
+            }
         }
 
-        // точка на карте: сверху (x, z), сбоку (x, -y)
-        auto at = [&](const float* p) { return side == 0 ? v.P(p[0], p[2]) : v.P(p[0], -p[1]); };
-        auto hole = [&](const float* hp, float m, float spin, float rin, float rout, ImU32 dc, bool main) {
-            float a = spin * m;
-            float rp = m + std::sqrt(std::fmax(m * m - a * a, 0.0f));
-            ImVec2 hc = at(hp);
-            float d = std::sqrt(hp[0] * hp[0] + hp[1] * hp[1] + hp[2] * hp[2]);
-            float base = v.Map(d);
-            auto rad = [&](float r) { return std::fmax(v.Map(d + r) - base, 1.5f); };
-            if (side == 0) {
-                float ri = rad(rin), ro = rad(rout);
-                dl->AddCircle(hc, 0.5f * (ri + ro), dc, 64, ro - ri);
-            } else {
-                float ri = rad(rin), ro = rad(rout);
-                dl->AddLine(ImVec2(hc.x - ro, hc.y), ImVec2(hc.x - ri, hc.y), dc, 3.0f);
-                dl->AddLine(ImVec2(hc.x + ri, hc.y), ImVec2(hc.x + ro, hc.y), dc, 3.0f);
-                if (main ? s.jetBrightmut > 0.0f : s.bh2Jets) {
-                    float jl = rad(3.0f * rout * s.jetLength);
-                    dl->AddLine(ImVec2(hc.x, hc.y - rad(rp)), ImVec2(hc.x, hc.y - jl), cJet, 2.0f);
-                    dl->AddLine(ImVec2(hc.x, hc.y + rad(rp)), ImVec2(hc.x, hc.y + jl), cJet, 2.0f);
+    // всё, что над листом, рисуем от дальнего к ближнему
+    struct Item { float depth; int kind, idx; };
+    std::vector<Item> items;
+    float dz;
+    if (s.bhOn) {
+        pr.P(h1, &dz); items.push_back({dz, 0, 0});
+        if (s.binary) { pr.P(bd.r2, &dz); items.push_back({dz, 0, 1}); }
+    }
+    for (int i = 0; i < (int)s.bodies.size(); i++) { pr.P(s.bodies[i].pos, &dz); items.push_back({dz, 1, i}); }
+    pr.P(s.camPos, &dz); items.push_back({dz, 2, 0});
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.depth > b.depth; });
+
+    auto dropLine = [&](const float* p) {
+        float ys = std::fmax(bodies::SheetHeight(s, p[0], p[2], edge), floorY);
+        ImVec2 a = pr.P(p), b = pr.P(p[0], ys, p[2]);
+        // пунктир до листа - видно, где тело над сеткой
+        float L = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+        int n = (int)(L / 6.0f);
+        for (int k = 0; k < n; k += 2) {
+            float t0 = (float)k / n, t1 = (float)(k + 1) / n;
+            dl->AddLine(ImVec2(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0), ImVec2(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1), IM_COL32(255, 255, 255, 50));
+        }
+        dl->AddCircleFilled(b, 2.0f, IM_COL32(255, 255, 255, 70));
+    };
+
+    for (const Item& it : items) {
+        if (it.kind == 0) {
+            const float* hp = it.idx == 0 ? h1 : bd.r2;
+            float m = it.idx == 0 ? m1 : bd.m2;
+            float rout = it.idx == 0 ? (s.binary ? std::fmax(bd.disk1Outer, 3.0f * s.bhSize) : s.outerRadiusRs) : bd.disk2Outer;
+            bool disk = it.idx == 0 ? s.brightmut > 0.0f : s.bh2Disk;
+            dropLine(hp);
+            if (disk) {
+                ImVec2 pts[49];
+                for (int k = 0; k <= 48; k++) {
+                    float a = 6.2831853f * k / 48;
+                    pts[k] = pr.P(hp[0] + rout * std::cos(a), hp[1], hp[2] + rout * std::sin(a));
+                }
+                dl->AddPolyline(pts, 49, IM_COL32(255, 170, 90, 140), 0, 2.0f);
+                for (int k = 0; k <= 48; k++) {
+                    float a = 6.2831853f * k / 48, r = 0.5f * rout;
+                    pts[k] = pr.P(hp[0] + r * std::cos(a), hp[1], hp[2] + r * std::sin(a));
+                }
+                dl->AddPolyline(pts, 49, IM_COL32(255, 200, 120, 90), 0, 1.0f);
+            }
+            ImVec2 c = pr.P(hp);
+            float rp = std::fmax(2.0f * m * pr.scale, 4.0f);
+            dl->AddCircleFilled(c, rp, IM_COL32(0, 0, 0, 255), 24);
+            dl->AddCircle(c, rp, IM_COL32(255, 120, 80, 220), 24, 1.5f);
+        } else if (it.kind == 1) {
+            const Body& b = s.bodies[it.idx];
+            // след орбиты
+            if (b.trailN > 1) {
+                ImVec2 prev; bool has = false;
+                for (int k = 0; k < b.trailN; k++) {
+                    int id = (b.trailHead - b.trailN + k + Body::kTrail) % Body::kTrail;
+                    ImVec2 q = pr.P(b.trail[id]);
+                    if (has) dl->AddLine(prev, q, BodyCol(b, (int)(20 + 110.0f * k / b.trailN)), 1.2f);
+                    prev = q; has = true;
                 }
             }
-            DashedCircle(dl, hc, rad(PhotonOrbit(m, a, true)), cPh);
-            DashedCircle(dl, hc, rad(PhotonOrbit(m, a, false)), cPh);
-            dl->AddCircle(hc, rad(binary::Isco(m, spin)), cIsco, 48, 1.0f);
-            dl->AddCircle(hc, rad(2.0f * m), cErgo, 48, 1.0f);
-            dl->AddCircleFilled(hc, rad(rp), IM_COL32(0, 0, 0, 255), 32);
-            dl->AddCircle(hc, rad(rp), cHor, 32, 1.5f);
-        };
-
-        if (s.binary) {
-            // орбиты обеих дыр вокруг центра масс
-            float r1 = std::sqrt(h1[0] * h1[0] + h1[2] * h1[2]), r2 = std::sqrt(h2[0] * h2[0] + h2[2] * h2[2]);
-            if (side == 0) { DashedCircle(dl, v.c, v.Map(r1), cGrid); DashedCircle(dl, v.c, v.Map(r2), cGrid); }
-            else dl->AddLine(ImVec2(v.c.x - v.Map(r2), v.c.y), ImVec2(v.c.x + v.Map(r2), v.c.y), cGrid, 1.0f);
-            if (s.bh2Disk) hole(h2, bd.m2, s.bh2Spin, 2.0f * s.bhSize * bd.m2 / m1, bd.disk2Outer, cDisk2, false);
-            else hole(h2, bd.m2, s.bh2Spin, 0.0f, 0.0f, 0, false);
-            hole(h1, m1, s.spin, 2.0f * s.bhSize, std::fmax(bd.disk1Outer, 3.0f * s.bhSize), cDisk, true);
+            dropLine(b.pos);
+            ImVec2 c = pr.P(b.pos);
+            if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) {
+                float sp[3], mg[3];
+                bodies::Axes(b, sp, mg);
+                float L = 0.35f * b.beamLen;
+                for (int sg = -1; sg <= 1; sg += 2) {
+                    ImVec2 e = pr.P(b.pos[0] + sg * L * mg[0], b.pos[1] + sg * L * mg[1], b.pos[2] + sg * L * mg[2]);
+                    dl->AddLine(c, e, BodyCol(b, 150), 2.0f);
+                }
+            }
+            float rp = std::fmax(b.radius * pr.scale, 3.5f);
+            dl->AddCircleFilled(c, rp + 2.5f, BodyCol(b, 50), 20);
+            dl->AddCircleFilled(c, rp, BodyCol(b, 255), 20);
+            if (it.idx == s.bodySel) dl->AddCircle(c, rp + 5.0f, IM_COL32(255, 255, 255, 140), 24, 1.0f);
+            if (s.bodies.size() <= 5) dl->AddText(ImVec2(c.x + rp + 5, c.y - 8), IM_COL32(210, 215, 225, 150), b.name);
         } else {
-            hole(h1, m1, s.spin, 2.0f * s.bhSize, s.outerRadiusRs, cDisk, true);
+            // камера и её обзор (по горизонтали)
+            ImVec2 c = pr.P(s.camPos);
+            float L = 0.16f * ext;
+            float fx = s.camFwd[0], fz = s.camFwd[2], fy = s.camFwd[1];
+            float ca = std::cos(0.5f * s.fovDeg * 0.01745329f), sa = std::sin(0.5f * s.fovDeg * 0.01745329f);
+            float lx = fx * ca - fz * sa, lz = fx * sa + fz * ca, rx = fx * ca + fz * sa, rz = -fx * sa + fz * ca;
+            ImVec2 l = pr.P(s.camPos[0] + L * lx, s.camPos[1] + L * fy, s.camPos[2] + L * lz);
+            ImVec2 r = pr.P(s.camPos[0] + L * rx, s.camPos[1] + L * fy, s.camPos[2] + L * rz);
+            dl->AddTriangleFilled(c, l, r, IM_COL32(255, 255, 255, 35));
+            dl->AddLine(c, l, IM_COL32(255, 255, 255, 110));
+            dl->AddLine(c, r, IM_COL32(255, 255, 255, 110));
+            dropLine(s.camPos);
+            dl->AddCircleFilled(c, 4.0f, IM_COL32(255, 255, 255, 255), 12);
         }
-
-        // камера и её поле зрения (60 градусов)
-        ImVec2 pc = at(cam);
-        float fx = side == 0 ? s.camFwd[0] : s.camFwd[0], fy = side == 0 ? s.camFwd[2] : -s.camFwd[1];
-        float fl = std::sqrt(fx * fx + fy * fy);
-        if (fl > 1e-3f) {
-            fx /= fl; fy /= fl;
-            float L = 26.0f, ca = std::cos(0.5236f), sa = std::sin(0.5236f);
-            ImVec2 l(pc.x + L * (fx * ca - fy * sa), pc.y + L * (fx * sa + fy * ca));
-            ImVec2 r(pc.x + L * (fx * ca + fy * sa), pc.y + L * (-fx * sa + fy * ca));
-            dl->AddTriangleFilled(pc, l, r, IM_COL32(255, 255, 255, 40));
-            dl->AddLine(pc, l, IM_COL32(255, 255, 255, 120));
-            dl->AddLine(pc, r, IM_COL32(255, 255, 255, 120));
-        }
-        dl->AddCircleFilled(pc, 4.0f, cCam, 12);
     }
+    // камера за краем карты - стрелка у края
+    {
+        ImVec2 c = pr.P(s.camPos);
+        if (c.x < o.x || c.x > o.x + W || c.y < o.y || c.y > o.y + H) {
+            float dx = c.x - pr.c.x, dy = c.y - pr.c.y, l = std::sqrt(dx * dx + dy * dy) + 1e-3f;
+            ImVec2 tip(pr.c.x + dx / l * (0.42f * H), pr.c.y + dy / l * (0.42f * H));
+            ImVec2 b1(tip.x - dx / l * 12 - dy / l * 6, tip.y - dy / l * 12 + dx / l * 6);
+            ImVec2 b2(tip.x - dx / l * 12 + dy / l * 6, tip.y - dy / l * 12 - dx / l * 6);
+            dl->AddTriangleFilled(tip, b1, b2, IM_COL32(255, 255, 255, 160));
+        }
+    }
+    dl->PopClipRect();
 
     // подписи
+    const ImU32 cText = IM_COL32(200, 205, 215, 190);
     char t[96];
-    if (beyond) std::snprintf(t, sizeof(t), u8"камера: за сингулярностью");
-    else std::snprintf(t, sizeof(t), u8"камера: r = %.2f Rs", s.readR / (2.0f * m1));
+    if (s.tessBlend > 0.5f) std::snprintf(t, sizeof(t), u8"камера: за сингулярностью");
+    else if (s.bhOn) std::snprintf(t, sizeof(t), u8"камера: r = %.1f Rs", s.readR / (2.0f * m1));
+    else std::snprintf(t, sizeof(t), u8"камера: %.1f от центра", camR);
     dl->AddText(ImVec2(o.x + 10, o.y + H - 20), cText, t);
-    const char* names[] = {u8"горизонт", u8"эрго", u8"фотоны", "ISCO"};
-    float lw = 0.0f;
-    for (const char* n : names) lw += 22 + ImGui::CalcTextSize(n).x;
-    float lx = o.x + W - 10 - lw, ly = o.y + H - 20;
-    auto key = [&](ImU32 c, const char* name) {
-        dl->AddRectFilled(ImVec2(lx, ly + 5), ImVec2(lx + 10, ly + 11), c);
-        dl->AddText(ImVec2(lx + 13, ly), cText, name);
-        lx += 14 + ImGui::CalcTextSize(name).x + 8;
-    };
-    key(cHor, names[0]); key(cErgo, names[1]); key(cPh, names[2]); key(cIsco, names[3]);
+    const char* hint = s.mapFollow ? u8"тянуть - повернуть" : u8"двойной щелчок - за камерой";
+    dl->AddText(ImVec2(o.x + W - 10 - ImGui::CalcTextSize(hint).x, o.y + H - 20), IM_COL32(200, 205, 215, 110), hint);
+    dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), u8"кривизна пространства");
     ImGui::End();
+}
+
+// Раздел «Звёзды и пульсары»: готовые сцены, добавить тело, правка выбранного.
+static void DrawBodiesPanel(SimulationState& state) {
+    if (!ImGui::CollapsingHeader(u8"Звёзды и пульсары", state.bodies.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) return;
+    ImGui::Checkbox(u8"Чёрная дыра в сцене", &state.bhOn);
+    ImGui::TextDisabled(u8"Готовые сцены:");
+    for (int i = 0; i < bodies::kPresets; i++) {
+        if (i % 3 != 0) ImGui::SameLine();
+        if (ImGui::Button(bodies::PresetName(i))) state.bodyPresetRequest = i;
+    }
+    ImGui::TextDisabled(u8"Добавить перед камерой:");
+    for (int t = 0; t < bodies::TypeCount; t++) {
+        if (t != 0) ImGui::SameLine();
+        ImGui::BeginDisabled((int)state.bodies.size() >= bodies::kMax);
+        if (ImGui::Button((std::string(bodies::TypeName(t)) + "##add").c_str())) state.bodyAddRequest = t;
+        ImGui::EndDisabled();
+    }
+    if (state.bodies.empty()) return;
+    ImGui::SliderFloat(u8"Скорость орбит", &state.bodiesSpeed, 0.0f, 6.0f);
+    ImGui::SameLine();
+    ImGui::Checkbox(u8"Пауза##bodies", &state.bodiesPause);
+    for (int i = 0; i < (int)state.bodies.size(); i++) {
+        const Body& b = state.bodies[i];
+        char lbl[96];
+        std::snprintf(lbl, sizeof(lbl), "%s##body%d", b.name, i);
+        if (ImGui::Selectable(lbl, state.bodySel == i)) state.bodySel = i;
+    }
+    if (state.bodySel < 0 || state.bodySel >= (int)state.bodies.size()) return;
+    Body& b = state.bodies[state.bodySel];
+    ImGui::Separator();
+    ImGui::Text(u8"%s - %s", b.name, bodies::TypeName(b.type));
+    if (ImGui::Button(u8"Камера к телу")) state.bodyViewRequest = state.bodySel;
+    ImGui::SameLine();
+    if (ImGui::Button(u8"Удалить")) { state.bodies.erase(state.bodies.begin() + state.bodySel); state.bodySel = (int)state.bodies.size() - 1; return; }
+    ImGui::SameLine();
+    if (ImGui::Button(u8"Убрать все")) { state.bodies.clear(); state.bodySel = -1; return; }
+    bool compact = b.type == bodies::Pulsar || b.type == bodies::Magnetar;
+    ImGui::SliderFloat(u8"Масса (доля массы дыры)##b", &b.mass, 0.0002f, 0.6f, "%.4f", ImGuiSliderFlags_Logarithmic);
+    ImGui::SliderFloat(u8"Радиус, Rs##b", &b.radius, 0.2f, 8.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+    ImGui::SliderFloat(u8"Яркость##b", &b.bright, 0.1f, 4.0f);
+    if (b.type == bodies::Star || b.type == bodies::WhiteDwarf) {
+        ImGui::SliderFloat(u8"Температура, К##b", &b.temp, 2500.0f, 40000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat(u8"Корона##b", &b.corona, 0.0f, 2.0f);
+    }
+    if (compact) {
+        ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 0.1f, 12.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat(u8"Угол магнитной оси, °##b", &b.magTilt, 0.0f, 90.0f, "%.0f");
+        ImGui::SliderFloat(u8"Длина лучей##b", &b.beamLen, 3.0f, 80.0f, "%.0f");
+        ImGui::SliderFloat(u8"Ширина лучей##b", &b.beamWidth, 0.2f, 4.0f);
+        ImGui::SliderFloat(u8"Магнитосфера##b", &b.magneto, 0.0f, 2.0f);
+        ImGui::SliderFloat(u8"Туманность ветра##b", &b.nebula, 0.0f, 2.0f);
+    } else {
+        ImGui::SliderFloat(u8"Период вращения, с##b", &b.period, 1.0f, 200.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+    }
+    if (b.type == bodies::Planet) {
+        const char* looks[] = {u8"каменная", u8"с океаном", u8"газовый гигант"};
+        ImGui::Combo(u8"Вид##b", &b.look, looks, 3);
+    }
+    ImGui::SliderFloat(u8"Наклон оси, °##b", &b.axisTilt, 0.0f, 90.0f, "%.0f");
+    ImGui::SliderFloat(u8"Поворот оси, °##b", &b.axisYaw, -180.0f, 180.0f, "%.0f");
+    float v = std::sqrt(b.vel[0] * b.vel[0] + b.vel[1] * b.vel[1] + b.vel[2] * b.vel[2]);
+    ImGui::TextDisabled(u8"скорость %.3f c, радиус = %.1f своих Rs", v, b.radius / std::fmax(2.0f * b.mass, 1e-6f));
+    if (compact) ImGui::TextDisabled(u8"свет у поверхности краснеет в %.2f раза", 1.0f / std::sqrt(std::fmax(1.0f - 2.0f * b.mass / b.radius, 0.02f)));
 }
 
 void UIManager::Render(SimulationState& state, float fps, float ramMB, float screenshotTimer, int currentFrame, unsigned int fboB_id, int renderW) {
@@ -291,6 +443,8 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::ColorEdit3(u8"Цвет плазмы", state.diskColor);
             ImGui::SliderFloat(u8"Скорость вращения диска", &state.diskRotSpeed, 0.0f, 60.0f);
         }
+
+        DrawBodiesPanel(state);
 
         if (ImGui::CollapsingHeader(u8"Двойная система", state.binary ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
             // готовые пары: масса второй, спины, расстояние, сближение
@@ -523,8 +677,15 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                 ImGui::SliderFloat(u8"Яркость неба", &state.skyExposure, 0.1f, 8.0f);
                 if (state.skyMode == 1) ImGui::SliderFloat(u8"Поворот неба", &state.skyYaw, -180.0f, 180.0f);
             }
-            const char* grids[] = {u8"нет", u8"небесная сфера", u8"плоскость экватора", u8"поверхности Керра"};
+            const char* grids[] = {u8"нет", u8"небесная сфера", u8"лист кривизны", u8"поверхности Керра"};
             ImGui::Combo(u8"Сетка пространства-времени", &state.gridMode, grids, 4);
+            if (state.gridMode == 2) {
+                ImGui::SliderFloat(u8"Высота листа, Rs", &state.sheetY, -40.0f, 0.0f, "%.1f");
+                ImGui::SliderFloat(u8"Глубина прогиба", &state.sheetDepth, 0.0f, 2.0f);
+                ImGui::SliderFloat(u8"Размер клетки, Rs", &state.sheetStep, 0.5f, 8.0f, "%.1f");
+                ImGui::SliderFloat(u8"Яркость сетки", &state.sheetBright, 0.2f, 3.0f);
+                ImGui::TextDisabled(u8"прогиб по Фламму: z = 2 sqrt(rs (r - rs)) от каждой массы");
+            }
             ImGui::Checkbox(u8"Оффлайн рендер видео (100% ГПУ)", &state.offlineRender);
             ImGui::Checkbox(u8"Захватывать интерфейс (ImGui)", &state.captureImGui);
             bool bgStopped = (state.stopBackground > 0.5f);

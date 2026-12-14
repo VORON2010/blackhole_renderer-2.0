@@ -772,6 +772,33 @@ void Bh2Deriv(vec4 X, vec4 P, float fade, inout State deriv) {
     deriv.P.xyz += 0.5 * (lp * lp * grad_f + 2.0 * f * lp * P_grad_l);
 }
 
+// Тела сцены (звёзды, пульсары...) тоже гнут свет: каждое добавляет к метрике
+// свою добавку Керра-Шильда без вращения, f = 2m/r, l = (x - c)/r. Внутрь тела луч
+// не заходит (останавливается на поверхности), r снизу ограничен.
+#define BODIES_ON (g_bodyN > 0)
+void BodyTerm(int i, vec3 X, out vec3 l, out float f) {
+    vec3 y = X - g_bodyP[i].xyz;
+    float r = max(length(y), 0.7 * g_bodyP[i].w + 1e-4);
+    l = y / r;
+    f = 2.0 * g_bodyM[i].x / r;
+}
+
+void BodiesDeriv(vec4 X, vec4 P, inout State deriv) {
+    for (int i = 0; i < g_bodyN; i++) {
+        vec3 y = X.xyz - g_bodyP[i].xyz;
+        float r = max(length(y), 0.7 * g_bodyP[i].w + 1e-4);
+        float m = g_bodyM[i].x;
+        vec3 l = y / r;
+        float f = 2.0 * m / r;
+        vec3 grad_f = -2.0 * m / (r * r) * l;
+        float lpS = dot(l, P.xyz);
+        vec3 P_grad_l = (P.xyz - lpS * l) / r;
+        float lp = lpS - P.w;
+        deriv.X -= f * lp * vec4(l, -1.0);
+        deriv.P.xyz += 0.5 * (lp * lp * grad_f + 2.0 * f * lp * P_grad_l);
+    }
+}
+
 void ApplyHamiltonianCorrection(inout vec4 P, vec4 X, float E, float PhysicalSpinA, float PhysicalQ, float fade, float r_sign, bool isOutgoing) {
     P.w = -E; vec3 p = P.xyz;    
     KerrGeometry geo; ComputeGeometryScalars(X.xyz, PhysicalSpinA, PhysicalQ, fade, r_sign, isOutgoing, geo);
@@ -786,6 +813,13 @@ void ApplyHamiltonianCorrection(inout vec4 P, vec4 X, float E, float PhysicalSpi
         Coeff_A -= f2 * L2 * L2;
         Coeff_B += 2.0 * f2 * L2 * Pt;
         Coeff_C -= Pt * Pt * f2;
+    }
+    for (int i = 0; i < g_bodyN; i++) {
+        vec3 lb; float fb; BodyTerm(i, X.xyz, lb, fb);
+        float Lb = dot(lb, p);
+        Coeff_A -= fb * Lb * Lb;
+        Coeff_B += 2.0 * fb * Lb * Pt;
+        Coeff_C -= Pt * Pt * fb;
     }
     float disc = Coeff_B * Coeff_B - 4.0 * Coeff_A * Coeff_C;
     if (disc >= 0.0) {
@@ -817,6 +851,7 @@ State GetDerivativesAnalytic(State S, float PhysicalSpinA, float PhysicalQ, floa
     vec3 Force = 0.5 * ( (l_dot_P * l_dot_P) * geo.grad_f + (2.0 * geo.f * l_dot_P) * P_dot_grad_l );
     deriv.P = vec4(Force, 0.0); 
     if (BH2_ON) Bh2Deriv(S.X, S.P, fade, deriv);
+    if (BODIES_ON) BodiesDeriv(S.X, S.P, deriv);
     return deriv;
 }
 
@@ -1148,31 +1183,6 @@ vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 l
         }
     }
     return CurrentResult;
-}
-
-// Полярная сетка в плоскости экватора (как резиновый лист на схемах): кольца через
-// 2 единицы и лучи через 15 градусов. Луч может пересечь плоскость несколько раз,
-// поэтому видны и вторичные изображения сетки - сверху и снизу тени.
-vec4 PlaneGrid(vec4 Base, vec4 X, vec4 LastX, float Rh) {
-    float t = LastX.y / (LastX.y - X.y);
-    vec3 hit = mix(LastX.xyz, X.xyz, t);
-    float rho = length(hit.xz);
-    if (rho < 1.15 * Rh || rho > 90.0) return Base;
-    float w = 0.035 + 0.0035 * rho;                     // дальше - толще, чтобы не рябило
-    float dc = abs(fract(rho / 2.0 + 0.5) - 0.5) * 2.0;
-    float step_ = 3.14159265 / 12.0;
-    float phi = atan(hit.z, hit.x);
-    float ds = abs(fract(phi / step_ + 0.5) - 0.5) * step_ * rho;
-    float line = max(smoothstep(w, 0.0, dc), smoothstep(w, 0.0, ds));
-    // каждое пятое кольцо ярче
-    float major = smoothstep(w * 1.3, 0.0, abs(fract(rho / 10.0 + 0.5) - 0.5) * 10.0);
-    line = max(line * 0.55, major);
-    float fade = smoothstep(90.0, 50.0, rho) * smoothstep(1.15 * Rh, 1.6 * Rh, rho);
-    vec3 col = mix(vec3(0.35, 0.55, 0.75), vec3(0.75, 0.82, 0.9), major) * 0.55;
-    float a = line * fade;
-    Base.rgb += (1.0 - Base.a) * col * a;
-    Base.a += (1.0 - Base.a) * a * 0.55;
-    return Base;
 }
 
 // Излучение для режима EHT (230 ГГц). На этой частоте светит не тонкий диск, а
@@ -2240,6 +2250,8 @@ vec4 TdeColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase, vec3 dp
     return TdeStarColor(Result, A, B, P, E, phase);
 }
 
+//@bodies
+
 TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBlackHoleRelativePosRs, vec4 iBlackHoleRelativeDiskNormal, vec4 iBlackHoleRelativeDiskTangen, float iUniverseSign)
 {
     TraceResult res; res.EscapeDir = vec3(0.0); res.FreqShift = 0.0; res.Status = 0.0; res.AccumColor = vec4(0.0);
@@ -2259,6 +2271,9 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     float PeakTemperature = pow(DiskArgument * 0.05665278, 0.25);
 
     float PhysicalSpinA = iSpin * CONST_M; float PhysicalQ = iQ * CONST_M; 
+    // без дыры: её метрика выключена (fade = 0), кольца и горизонта нет
+    bool bNoHole = g_bhOn < 0.5;
+    if (bNoHole) { PhysicalSpinA = 0.0; PhysicalQ = 0.0; }
     float HorizonDiscrim = CONST_M * CONST_M - PhysicalSpinA * PhysicalSpinA - PhysicalQ * PhysicalQ;
     float EventHorizonR = CONST_M + sqrt(max(0.0, HorizonDiscrim));
     float InnerHorizonR = CONST_M - sqrt(max(0.0, HorizonDiscrim));
@@ -2278,6 +2293,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     mat3 LocalToWorldRot = mat3(BH_X, BH_Y, BH_Z); mat3 WorldToLocalRot = transpose(LocalToWorldRot);
     
     vec3 RayPosLocal = WorldToLocalRot * RayPosWorld;
+    vec3 CamLocal = RayPosLocal;
     vec3 RayDirWorld_Geo = WorldToLocalRot * normalize((iInverseCamRot * vec4(ViewDirLocal, 0.0)).xyz);
 
     vec4 Result = vec4(0.0); bool bShouldContinueMarchRay = true; bool bWaitCalBack = false;
@@ -2296,7 +2312,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
 
     vec4 X = vec4(RayPosLocal, 0.0); vec4 P_cov = vec4(0.0,0.0,0.0,-1.0);
     float E_conserved = 1.0; vec3 RayDir = RayDirWorld_Geo; vec3 LastDir = RayDir; vec3 LastPos = RayPosLocal;
-    float GravityFade = CubicInterpolate(max(min(1.0 - (length(RayPosLocal) - 100.0) / (RaymarchingBoundary - 100.0), 1.0), 0.0));
+    float GravityFade = CubicInterpolate(max(min(1.0 - (length(RayPosLocal) - 100.0) / (RaymarchingBoundary - 100.0), 1.0), 0.0)) * g_bhOn;
     
     if (iEnableHeatHaze == 1 && iInWhichUniverse==0 && CurrentUniverseSign>0.0) {
         vec3 pos_Rg_Start = X.xyz; vec3 rayDirNorm = normalize(RayDir);
@@ -2379,7 +2395,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     E_conserved = -P_cov.w;
     float TerminationR = -1.0; float CameraStartR = KerrSchildRadius(RayPosLocal, PhysicalSpinA, CurrentUniverseSign);
     
-    if (CurrentUniverseSign > 0.0) {
+    if (CurrentUniverseSign > 0.0 && !bNoHole) {
         if (iObserverMode == 0) {
             float CosThetaSq = (RayPosLocal.y * RayPosLocal.y) / (CameraStartR * CameraStartR + 1e-20);
             float SL_Discrim = 0.25 - PhysicalQ * PhysicalQ - PhysicalSpinA * PhysicalSpinA * CosThetaSq;
@@ -2470,6 +2486,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     }
 
     vec3 TdeLast = X.xyz; vec3 TdeDir = vec3(0.0);
+    float SheetLastF = 1e9;   // высота над листом кривизны в начале шага (с прошлого шага)
     while (bShouldContinueMarchRay) {
         DistanceToBlackHole = length(X.xyz);
         if (DistanceToBlackHole > RaymarchingBoundary) { bShouldContinueMarchRay = false; bWaitCalBack = true; break; }
@@ -2483,7 +2500,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         if (Count > 0 && CurrentDr * LastDr < 0.0) RadialTurningCounts++;
         if (Count==0) lastR = geo.r;
 
-        {
+        if (!bNoHole) {
             vec4 P_contra = RaiseIndex(P_cov, geo); float current_Sum = dot(abs(P_contra), vec4(1.0));
             vec4 test_X = X; vec4 test_P = P_cov; transformKerrSchild_YSpin(test_X, CurrentUniverseSign, test_P, CONST_M, PhysicalSpinA, PhysicalQ, isoutgoing);
             KerrGeometry test_geo; ComputeGeometryScalars(test_X.xyz, PhysicalSpinA, PhysicalQ, GravityFade, CurrentUniverseSign, !isoutgoing, test_geo);
@@ -2498,10 +2515,10 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         if(iWhitehole == 1 && !bIsNakedSingularity && geo.r < InnerHorizonR && lastR > InnerHorizonR) universeoffset++;    
 
         // рядом со второй дырой луч может несколько раз поменять знак dr относительно первой
-        if (iWhitehole==0 && RadialTurningCounts > (BH2_ON ? 8 : 2)) { bShouldContinueMarchRay = false; bWaitCalBack = false; break;}
+        if (iWhitehole==0 && RadialTurningCounts > ((BH2_ON || BODIES_ON) ? 8 : 2)) { bShouldContinueMarchRay = false; bWaitCalBack = false; break;}
         else if((bIsNakedSingularity&&RadialTurningCounts > 4) || (!bIsNakedSingularity&&universeoffset>3)) { bShouldContinueMarchRay = false; bWaitCalBack = false; break; }
 
-        if(iGrid==0 && iWhitehole==0) {
+        if(iGrid==0 && iWhitehole==0 && !bNoHole) {
             if(geo.r > InnerHorizonR && lastR < InnerHorizonR) bIntoInHorizon = true;   
             if(geo.r > EventHorizonR && lastR < EventHorizonR) bIntoOutHorizon = true;  
             if (CurrentUniverseSign > 0.0 && !bIsNakedSingularity) {
@@ -2511,7 +2528,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             }
         }
         
-        float rho = length(X.xz); float DistRing = sqrt(X.y * X.y + pow(rho - abs(PhysicalSpinA), 2.0));
+        float rho = length(X.xz); float DistRing = bNoHole ? 1e4 : sqrt(X.y * X.y + pow(rho - abs(PhysicalSpinA), 2.0));
         float dLambda = max(0.5 * (bIsNakedSingularity ? 1.0 : mix(max(abs(iSpin),0.1), 1.0, clamp((geo.r - InnerHorizonR) / (CONST_M - InnerHorizonR), 0.0, 1.0))) * (1.0 / (1.0 + 1.0 * ((PhysicalQ * PhysicalQ) / (geo.r2 + 0.01)))) * min(DistRing / (length(k1.X) + 1e-9), length(P_cov) / (length(k1.P) + 1e-15)), 1e-7); 
 
         if (BH2_ON) {
@@ -2520,8 +2537,17 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             // шаг не больше доли расстояния до второй дыры, иначе луч проскакивает её линзу
             dLambda = min(dLambda, 0.12 * max(r2 - 0.75 * g_bh2Horizon, 0.05) / (length(k1.X.xyz) + 1e-9));
         }
+        // у тел шаг - доля расстояния до центра: иначе луч проскакивает линзу,
+        // лучи пульсара и свечение
+        for (int bi = 0; bi < g_bodyN; bi++) {
+            float db = length(X.xyz - g_bodyP[bi].xyz);
+            // у тела и в его свечении - мелко; дальше линза слабая, можно шире
+            float near_ = db < 12.0 * g_bodyP[bi].w + 0.8 * g_bodyG[bi].w * step(1.5, g_bodyM[bi].y) * step(g_bodyM[bi].y, 3.5) ? 0.14 : 0.35;
+            dLambda = min(dLambda, near_ * max(db, 0.3 * g_bodyP[bi].w) / (length(k1.X.xyz) + 1e-9));
+        }
+        if (bNoHole) dLambda = min(dLambda, max(0.25 * length(X.xyz), 2.0) / (length(k1.X.xyz) + 1e-9));
         vec4 LastX = X; vec4 LastP_cov=P_cov; LastX_ingoing = X_ingoing; LastP_cov_ingoing = P_cov_ingoing; 
-        GravityFade = CubicInterpolate(max(min(1.0 - ( DistanceToBlackHole - 100.0) / (RaymarchingBoundary - 100.0), 1.0), 0.0));
+        GravityFade = CubicInterpolate(max(min(1.0 - ( DistanceToBlackHole - 100.0) / (RaymarchingBoundary - 100.0), 1.0), 0.0)) * g_bhOn;
         
         if (RaiseIndex(P_cov, geo).w > 10000.0*iQuality && !bIsNakedSingularity && CurrentUniverseSign > 0.0) { bShouldContinueMarchRay = false; bWaitCalBack = false; break; }
         StepGeodesicRK4_Optimized(X, P_cov, E_conserved, -dLambda/iQuality, PhysicalSpinA, PhysicalQ, GravityFade, CurrentUniverseSign, isoutgoing, geo, k1);
@@ -2538,7 +2564,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
 
         if (g_ehtMode == 1 && CurrentUniverseSign > 0.0)
             Result.rgb += vec3(EhtEmission(X_ingoing, LastX_ingoing, P_cov_ingoing, E_conserved, PhysicalSpinA, EventHorizonR, fract(RayMarchPhase + 0.618 * float(Count))));
-        else if (CurrentUniverseSign > 0.0 && iBlackHoleMassSol > 0.0 && int(33+iInWhichUniverse-universeoffset)%3==0) {
+        else if (CurrentUniverseSign > 0.0 && iBlackHoleMassSol > 0.0 && !bNoHole && int(33+iInWhichUniverse-universeoffset)%3==0) {
            if(IsAccretionDiskVisible(iInterRadiusRs, iOuterRadiusRs, iThinRs, iHopper, iBrightmut, iDarkmut)) Result = DiskColor(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, PhysicalSpinA, PhysicalQ, isoutgoing, ThetaInShell, RayMarchPhase, WP_CamX, WP_CamY, StokesQU); 
            if(IsJetVisible(iAccretionRate, iJetBrightmut)) Result = JetColor(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(PhysicalSpinA, -0.049, 0.049), PhysicalQ, isoutgoing, RayMarchPhase); 
            if (BH2_ON && (g_bh2Disk == 1 || g_bh2Jets == 1)) {
@@ -2582,7 +2608,12 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         }
         if ((g_starOn == 1 || g_spiralOn == 1) && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99)
             Result = StarColor(Result, LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.37 * float(Count)));
-        if (g_grid == 2 && LastX.y * X.y < 0.0 && Result.a < 0.99) Result = PlaneGrid(Result, X, LastX, EventHorizonR);
+        if (BODIES_ON && CurrentUniverseSign > 0.0 && Result.a < 0.99) {
+            bool bodyHit = false;
+            Result = BodiesColor(Result, LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.43 * float(Count)), bodyHit);
+            if (bodyHit) { bShouldContinueMarchRay = false; bWaitCalBack = false; break; }
+        }
+        if (g_grid == 2 && CurrentUniverseSign > 0.0 && Result.a < 0.99) Result = SheetColor(Result, LastX_ingoing.xyz, X_ingoing.xyz, CamLocal, SheetLastF);
         if(iGrid==1) Result = GridColor(Result, X, LastX, P_cov, E_conserved, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);
         else if(iGrid==2) Result = GridColorSimple(Result, X, LastX, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);
 

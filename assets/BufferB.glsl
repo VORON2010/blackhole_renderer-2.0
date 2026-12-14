@@ -272,7 +272,7 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
 
     // свободное падение: позицию считает CPU по геодезической, поворот остаётся от мыши
     if (g_forcePosOnly == 1) pos = g_overridePos;
-    float spinRadius = abs(iSpin * CONST_M);
+    float spinRadius = g_bhOn > 0.5 ? abs(iSpin * CONST_M) : -1.0;
     if (oldPos.y * pos.y < 0.0 && g_tessBlend < 0.5) 
     {
         float t = oldPos.y / (oldPos.y - pos.y);

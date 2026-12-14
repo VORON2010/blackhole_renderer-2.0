@@ -7,6 +7,7 @@
 #include "Binary.h"
 #include "Star.h"
 #include "Tde.h"
+#include "Bodies.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../extern/glfw/deps/stb_image_write.h"
@@ -84,6 +85,11 @@ void Renderer::loadShaders() {
             size_t at = code->find("//@interior_map");
             if (at != std::string::npos) code->replace(at, 15, interiorMap);
         }
+        // тела сцены и лист кривизны
+        std::string bodiesCode = readFile("assets/Bodies.glsl");
+        if (bodiesCode.empty()) bodiesCode = readFile("../assets/Bodies.glsl");
+        size_t at = bufferACode.find("//@bodies");
+        if (at != std::string::npos) bufferACode.replace(at, 9, bodiesCode);
     }
     removeDefines(bufferACode);
     removeDefines(bufferBCode);
@@ -330,6 +336,37 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
         glUniform1i(glGetUniformLocation(prog, "g_tessDims"), state.tessDims);
         glUniform1i(glGetUniformLocation(prog, "g_obsMode"), state.obsMode);
         glUniform1i(glGetUniformLocation(prog, "g_grid"), state.gridMode);
+        {
+            // тела (Bodies.h): в шейдер - относительно главной дыры
+            binary::Derived bd = binary::Compute(state);
+            float c1[3] = {0, 0, 0};
+            if (state.binary) for (int i = 0; i < 3; i++) c1[i] = bd.r1[i];
+            float P[bodies::kMax][4] = {}, M[bodies::kMax][4] = {}, S[bodies::kMax][4] = {}, G[bodies::kMax][4] = {}, V[bodies::kMax][4] = {}, F[bodies::kMax][4] = {};
+            int n = 0;
+            for (const Body& b : state.bodies) {
+                if (n >= bodies::kMax) break;
+                float sp[3], mg[3];
+                bodies::Axes(b, sp, mg);
+                for (int k = 0; k < 3; k++) { P[n][k] = b.pos[k] - c1[k]; S[n][k] = sp[k]; G[n][k] = mg[k]; V[n][k] = b.vel[k]; }
+                P[n][3] = b.radius;
+                M[n][0] = b.mass; M[n][1] = (float)b.type; M[n][2] = b.temp; M[n][3] = b.bright;
+                S[n][3] = b.rotPhase; G[n][3] = b.beamLen; V[n][3] = b.beamWidth;
+                F[n][0] = b.magneto; F[n][1] = b.nebula; F[n][2] = b.corona; F[n][3] = (float)b.look;
+                n++;
+            }
+            glUniform1i(glGetUniformLocation(prog, "g_bodyN"), n);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyP"), bodies::kMax, &P[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyM"), bodies::kMax, &M[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyS"), bodies::kMax, &S[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyG"), bodies::kMax, &G[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyV"), bodies::kMax, &V[0][0]);
+            glUniform4fv(glGetUniformLocation(prog, "g_bodyF"), bodies::kMax, &F[0][0]);
+            glUniform1f(glGetUniformLocation(prog, "g_bhOn"), state.bhOn ? 1.0f : 0.0f);
+            float edge = bodies::SheetEdge(state);
+            glUniform4f(glGetUniformLocation(prog, "g_sheet"), state.sheetY * state.bhSize, state.sheetDepth, edge, state.sheetStep * state.bhSize);
+            // центр сетки - центр масс (в осях главной дыры)
+            glUniform4f(glGetUniformLocation(prog, "g_sheetC"), -c1[0], -c1[1], -c1[2], state.sheetBright);
+        }
         glUniform1i(glGetUniformLocation(prog, "g_ehtMode"), state.ehtMode ? 1 : 0);
         glUniform1f(glGetUniformLocation(prog, "g_ehtSigmaPx"), state.ehtSigmaPx);
         glUniform1f(glGetUniformLocation(prog, "g_gwAmpR"), state.gwShow ? state.gwAmp * state.gwVisBoost : 0.0f);
