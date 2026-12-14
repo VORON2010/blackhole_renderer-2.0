@@ -251,6 +251,24 @@ inline void Pack() {
         g.tex[2][i][0] = (float)std::fmin(std::fmax(std::pow(sig, 0.3), 0.3), 1.0) * keep;
         g.tex[2][i][1] = (float)i / N;
     }
+    // Концы струи у разрывов сходят на нет: тоньше и прозрачнее за ~10 кусков,
+    // иначе обрыв выглядел тупым торцом трубы.
+    {
+        int i = 0;
+        while (i < N) {
+            if (!g.p[i].alive) { i++; continue; }
+            int e = i;
+            while (e + 1 < N && g.tex[0][e][3] > 0.0f) e++;   // цепочка i..e
+            for (int k = i; k <= e; k++) {
+                float d = (float)((k - i) < (e - k) ? (k - i) : (e - k));
+                float tp = d >= 10.0f ? 1.0f : d / 10.0f;
+                tp = tp * tp * (3.0f - 2.0f * tp);
+                g.tex[2][k][0] *= tp;
+                g.tex[0][k][3] *= 0.35f + 0.65f * tp;
+            }
+            i = e + 1;
+        }
+    }
     {
         // профиль кольца: масса ударившегося газа по радиусу, сглаженная
         float acc[Sim::RB] = {}, tw[Sim::RB] = {};
@@ -286,15 +304,19 @@ inline void Pack() {
             g.ringT[k] = acc[k] > 1e-6f ? tw[k] / acc[k] : 6000.0f;
         }
     }
+    // В шар идут только живые отрезки (оба конца): разорванная связь и газ, ушедший
+    // в кольцо, раньше раздували шары на полнеба, и каждый луч перебирал всю струю.
+    auto addSeg = [&](int i, float* mn, float* mx) -> bool {
+        if (i + 1 >= N || g.tex[0][i][3] <= 0.0f) return false;
+        for (int e = 0; e < 2; e++) {
+            float w = std::fabs(g.tex[0][i + e][3]) * 3.2f;
+            for (int c = 0; c < 3; c++) { mn[c] = std::fmin(mn[c], g.tex[0][i + e][c] - w); mx[c] = std::fmax(mx[c], g.tex[0][i + e][c] + w); }
+        }
+        return true;
+    };
     auto sphere = [&](int from, int count, float* out) {
         float mn[3] = {1e9f, 1e9f, 1e9f}, mx[3] = {-1e9f, -1e9f, -1e9f}; bool any = false;
-        for (int j = 0; j <= count && from + j < N; j++) {
-            int i = from + j;
-            if (!g.p[i].alive) continue;
-            float w = std::fabs(g.tex[0][i][3]) * 3.2f;
-            for (int c = 0; c < 3; c++) { mn[c] = std::fmin(mn[c], g.tex[0][i][c] - w); mx[c] = std::fmax(mx[c], g.tex[0][i][c] + w); }
-            any = true;
-        }
+        for (int j = 0; j < count && from + j < N; j++) any |= addSeg(from + j, mn, mx);
         for (int c = 0; c < 4; c++) out[c] = 0.0f;
         if (!any) return;
         for (int c = 0; c < 3; c++) out[c] = 0.5f * (mn[c] + mx[c]);
@@ -303,12 +325,27 @@ inline void Pack() {
     for (int k = 0; k < 8; k++) sphere(k * 64, 64, g.sup[k]);
     for (int ch = 0; ch < NCH; ch++) {
         float mn[3] = {1e9f, 1e9f, 1e9f}, mx[3] = {-1e9f, -1e9f, -1e9f}; bool any = false;
-        for (int j = 0; j <= CHUNK && ch * CHUNK + j < N; j++) {
-            int i = ch * CHUNK + j;
-            if (!g.p[i].alive) continue;
-            float w = std::fabs(g.tex[0][i][3]) * 3.2f;
-            for (int c = 0; c < 3; c++) { mn[c] = std::fmin(mn[c], g.tex[0][i][c] - w); mx[c] = std::fmax(mx[c], g.tex[0][i][c] + w); }
-            any = true;
+        for (int j = 0; j < CHUNK; j++) any |= addSeg(ch * CHUNK + j, mn, mx);
+        for (int c = 0; c < 4; c++) g.tex[3][ch][c] = 0.0f;
+        for (int c = 0; c < 4; c++) { g.tex[3][64 + 2 * ch][c] = 0.0f; g.tex[3][65 + 2 * ch][c] = 0.0f; }
+        // Капсула вокруг куска: отрезок от первой до последней точки и радиус, в который
+        // влезают все точки вместе с трубкой. Отсекает точнее шара у длинной тонкой струи.
+        if (any) {
+            int f = -1, l = -1;
+            for (int j = 0; j < CHUNK; j++) if (ch * CHUNK + j + 1 < N && g.tex[0][ch * CHUNK + j][3] > 0.0f) { if (f < 0) f = ch * CHUNK + j; l = ch * CHUNK + j + 1; }
+            const float* A = g.tex[0][f]; const float* B = g.tex[0][l];
+            float ab[3] = {B[0]-A[0], B[1]-A[1], B[2]-A[2]};
+            float L2 = ab[0]*ab[0] + ab[1]*ab[1] + ab[2]*ab[2];
+            float rad = 0.0f;
+            for (int i = f; i <= l; i++) {
+                const float* p = g.tex[0][i];
+                float ap[3] = {p[0]-A[0], p[1]-A[1], p[2]-A[2]};
+                float t = L2 > 1e-12f ? std::fmin(std::fmax((ap[0]*ab[0] + ap[1]*ab[1] + ap[2]*ab[2]) / L2, 0.0f), 1.0f) : 0.0f;
+                float d[3] = {ap[0]-ab[0]*t, ap[1]-ab[1]*t, ap[2]-ab[2]*t};
+                rad = std::fmax(rad, std::sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]) + 3.2f * std::fabs(p[3]));
+            }
+            for (int c = 0; c < 3; c++) { g.tex[3][64 + 2 * ch][c] = A[c]; g.tex[3][65 + 2 * ch][c] = B[c]; }
+            g.tex[3][64 + 2 * ch][3] = rad;
         }
         if (!any) continue;
         for (int c = 0; c < 3; c++) g.tex[3][ch][c] = 0.5f * (mn[c] + mx[c]);

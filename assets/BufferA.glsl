@@ -1868,33 +1868,59 @@ vec4 TdeStarColor(vec4 Result, vec3 a, vec3 b, vec4 P, float E, float phase) {
     return Result;
 }
 
+// erf (Winitzki), точности хватает
+float TdeErf(float x) {
+    float x2 = x * x;
+    return sign(x) * sqrt(1.0 - exp(-x2 * (1.2732395 + 0.147 * x2) / (1.0 + 0.147 * x2)));
+}
+// Доля столба гауссовой трубки, которая приходится на шаг луча длины L: x0 - где
+// вдоль шага луч ближе всего к оси, k = sin(угла)/толщина. Сумма по шагам = 1,
+// поэтому ни щелей, ни двойного счёта на стыках шагов при любой их длине.
+float TdeColumnPart(float x0, float L, float k) {
+    return 0.5 * (TdeErf(k * (L - x0)) - TdeErf(-k * x0));
+}
+
 // Вклад одного отрезка струи (i -> i+1) в отрезок луча a->b.
-vec4 TdeSegContribution(vec3 a, vec3 b, int i, float s, float t, float dn) {
+vec4 TdeSegContribution(vec3 a, vec3 b, int i, float s, float t, float dn, out float hot, out float glow) {
     vec4 p0 = TdeTex(0, i), p1 = TdeTex(0, i + 1);
     vec3 ab = b - a;
     vec3 dr = normalize(ab);
     float w = mix(p0.w, abs(p1.w), t);
     vec3 pc = mix(p0.xyz, p1.xyz, t);
-    vec3 cp = a + ab * s;
     vec3 tg = p1.xyz - p0.xyz; tg = length(tg) > 1e-6 ? normalize(tg) : dr;
     float sinT = max(length(cross(dr, tg)), 0.2);
+    // где луч ближе всего к оси (вдоль шага, без зажима) и насколько близко
+    float Lc = length(ab);
+    float x0 = dot(pc - a, dr);
+    vec3 cp = a + dr * x0;
+    dn = length(cp - pc) / w;
+    float kk = sinT / w;
+    float fCore = TdeColumnPart(x0, Lc, kk * 1.265);           // ядро exp(-1.6 d^2)
+    float fGlow = TdeColumnPart(x0, Lc, kk * 0.674);           // свечение exp(-d^2/2.2)
+    float fShell = TdeColumnPart(x0, Lc, kk * 0.577);          // оболочка exp(-d^2/3)
     vec4 q0 = TdeTex(2, i), q1 = TdeTex(2, i + 1);
     float sig = mix(q0.x, q1.x, t);
     float lab = mix(q0.y, q1.y, t) * 512.0;
     vec3 n1 = normalize(cross(tg, abs(tg.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 n2 = cross(tg, n1);
     vec3 o = (cp - pc) / w;
-    float c1 = dot(o, n1), c2 = dot(o, n2);
-    // волокна вдоль струи: поперёк узор частый, вдоль - редкий
-    float nz = PerlinNoise(vec3(lab * 0.012, c1 * 2.2, c2 * 2.2)) + 0.6 * PerlinNoise(vec3(lab * 0.035 + 5.0, c1 * 5.0, c2 * 5.0))
-             + 0.3 * PerlinNoise(vec3(lab * 0.08 + 9.0, c1 * 9.0, c2 * 9.0));
-    float dens = 0.3 + 0.7 * smoothstep(-0.6, 0.8, nz);
-    float tj = sig * (dens * exp(-dn * dn) * 2.2 + 0.12 * exp(-dn * dn / 5.0)) / sinT;
-    vec4 v0 = TdeTex(1, i), v1 = TdeTex(1, i + 1);
+    // волокна закручены вдоль струи, как жгут: поворачиваем сечение по метке
+    float tw = lab * 0.05;
+    float c1 = dot(o, n1) * cos(tw) - dot(o, n2) * sin(tw);
+    float c2 = dot(o, n1) * sin(tw) + dot(o, n2) * cos(tw);
+    float nz = PerlinNoise(vec3(lab * 0.012, c1 * 1.6, c2 * 1.6)) + 0.6 * PerlinNoise(vec3(lab * 0.03 + 5.0, c1 * 4.0, c2 * 4.0))
+             + 0.35 * PerlinNoise(vec3(lab * 0.07 + 9.0, c1 * 8.0, c2 * 8.0));
+    float dens = 0.2 + 0.8 * smoothstep(-0.5, 0.7, nz);
+    float edge = smoothstep(3.0, 2.0, dn);
+    // плотное горячее ядро и разреженная светящаяся оболочка
+    float core = exp(-dn * dn * 1.6);
+    float tj = sig * (dens * core * 1.3 * fCore + 0.05 * exp(-dn * dn / 3.0) * edge * fShell) / sinT;
+    hot = 0.82 + 0.38 * core * dens;                      // к краю газ холоднее и краснее
+    glow = sig * 0.22 * exp(-dn * dn / 2.2) * edge * (0.6 + 0.4 * dens) * fGlow / sinT;
     return vec4(pc, tj);
 }
 
-vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E) {
+vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E, vec3 dp) {
     float sf = g_tdeMisc.x;
     if (sf <= 0.001) return vec4(0.0);
     vec3 ab = b - a; float L2 = max(dot(ab, ab), 1e-12);
@@ -1912,18 +1938,18 @@ vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E) {
         if (bs.w <= 0.0) continue;
         float tc = clamp(dot(bs.xyz - a, ab) / L2, 0.0, 1.0);
         if (length(a + ab * tc - bs.xyz) > bs.w) continue;
+        // капсула куска - точнее шара для длинных отрезков
+        vec4 ca = TdeTex(3, 64 + 2 * ch), cb = TdeTex(3, 65 + 2 * ch);
+        float cs, ct; SegSegClosest(a, b, ca.xyz, cb.xyz, cs, ct);
+        if (length(a + ab * cs - mix(ca.xyz, cb.xyz, ct)) > ca.w) continue;
         for (int j = 0; j < 8; j++) {
             int i = ch * 8 + j;
             if (i >= 511) break;
             vec4 p0 = TdeTex(0, i);
             if (p0.w <= 0.0) continue;            // мёртвый кусок или разрыв к следующему
             vec4 p1 = TdeTex(0, i + 1);
-            float s, t;
-            SegSegClosest(a, b, p0.xyz, p1.xyz, s, t);
+            float s, t; SegSegClosest(a, b, p0.xyz, p1.xyz, s, t);
             vec3 pc = mix(p0.xyz, p1.xyz, t);
-            // пересечение принадлежит тому шагу луча, на который падает его проекция
-            float sl = dot(pc - a, ab) / L2;
-            if (sl < 0.0 || sl >= 1.0) continue;
             float dn = length(a + ab * s - pc) / mix(p0.w, abs(p1.w), t);
             if (dn > 3.0) continue;
             if (dn < d1) {
@@ -1934,26 +1960,27 @@ vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E) {
       }
     }
     if (i1 < 0) return vec4(0.0);
-    float tau = 0.0; vec3 em = vec3(0.0);
+    float tau = 0.0; vec3 em = vec3(0.0), gl = vec3(0.0);
     for (int k = 0; k < 2; k++) {
         int i = (k == 0) ? i1 : i2;
         if (i < 0) continue;
         float s = (k == 0) ? s1 : s2, t = (k == 0) ? t1 : t2, dn = (k == 0) ? d1 : d2;
-        vec4 c = TdeSegContribution(a, b, i, s, t, dn);
+        float hot, glow;
+        vec4 c = TdeSegContribution(a, b, i, s, t, dn, hot, glow);
         vec4 v0 = TdeTex(1, i), v1 = TdeTex(1, i + 1);
         vec3 vel = mix(v0.xyz, v1.xyz, t);
         float T = mix(v0.w, v1.w, t);
         float g = TdeSoftG(StarFreqRatio(c.xyz, vel, P, E));
-        // свежая струя - раскалённое вещество звезды, ярче; в кольце газ разрежен
         float heat = clamp(T / g_starC.y, 1.0, 2.0);
-        float bright = mix(0.85, 0.5, clamp(heat - 1.0, 0.0, 1.0));
-        vec3 col = DonorColor(T * g) * min(g * g * g, 2.0) * g_starC.z * bright;
-        tau += c.w; em += col * c.w;
+        float bright = mix(0.9, 0.5, clamp(heat - 1.0, 0.0, 1.0)) * g_starC.z * min(g * g * g, 2.0);
+        tau += c.w;
+        em += DonorColor(T * g * hot) * bright * c.w;
+        gl += DonorColor(T * g * 0.78) * bright * glow;  // оболочка только светит, не заслоняет
     }
-    tau *= sf; em *= sf;
-    if (tau < 1e-5) return vec4(0.0);
+    tau *= sf; em *= sf; gl *= sf;
     float alpha = 1.0 - exp(-tau);
-    return vec4(em / tau * alpha, alpha);
+    vec3 col = (tau > 1e-5 ? em / tau * alpha : vec3(0.0)) + gl * (1.0 - alpha);
+    return vec4(col, alpha);
 }
 
 // Кольцо из газа, который ударился сам о себя: тонкий слой в плоскости диска.
@@ -2004,12 +2031,12 @@ vec4 TdeRingSample(vec3 a, vec3 b, vec4 P, float E) {
     float g = TdeSoftG(StarFreqRatio(p, v, P, E));
     // внешний край мягкий: газ там редкий
     alpha *= smoothstep(g_tdeRingP.y, g_tdeRingP.y * 0.6, r);
-    vec3 col = DonorColor(T * g) * min(g * g * g, 2.0) * g_starC.z * 0.42;
+    vec3 col = DonorColor(T * g * 0.85) * min(g * g * g, 2.0) * g_starC.z * 0.36;
     return vec4(col * alpha, alpha);
 }
 
-vec4 TdeColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
-    Result = StarBlend(Result, TdeStreamSample(A, B, P, E));
+vec4 TdeColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase, vec3 dp) {
+    Result = StarBlend(Result, TdeStreamSample(A, B, P, E, dp));
     return TdeStarColor(Result, A, B, P, E, phase);
 }
 
@@ -2241,7 +2268,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         LastX_ingoing = X_ingoing; LastP_cov_ingoing = P_cov_ingoing;
     }
 
-    vec3 TdeLast = X.xyz;
+    vec3 TdeLast = X.xyz; vec3 TdeDir = vec3(0.0);
     while (bShouldContinueMarchRay) {
         DistanceToBlackHole = length(X.xyz);
         if (DistanceToBlackHole > RaymarchingBoundary) { bShouldContinueMarchRay = false; bWaitCalBack = true; break; }
@@ -2342,11 +2369,12 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             // кольцо лежит посреди диска; жёстко умножать на его непрозрачность нельзя -
             // проступали ступеньки, которыми диск копит непрозрачность
             vec4 rs = TdeRingSample(LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved);
-            float rk = pow(max(1.0 - Result.a, 0.0), 0.35);
+            float rk = pow(max(1.0 - Result.a, 0.0), 0.15);
             Result.rgb += rs.rgb * rk;
             Result.a += (1.0 - Result.a) * rs.a * 0.6;
-            if (length(X_ingoing.xyz - TdeLast) > max(1.0, 0.22 * length(X_ingoing.xyz))) {
-                Result = TdeColor(Result, TdeLast, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.61 * float(Count)));
+            if (length(X_ingoing.xyz - TdeLast) > max(2.5, 0.4 * length(X_ingoing.xyz))) {
+                Result = TdeColor(Result, TdeLast, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.61 * float(Count)), TdeDir);
+                TdeDir = normalize(X_ingoing.xyz - TdeLast);
                 TdeLast = X_ingoing.xyz;
             }
         }
