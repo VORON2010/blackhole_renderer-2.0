@@ -88,6 +88,8 @@ struct SimulationState {
     bool  starConsume = false;   // поглощение: орбита сжимается, звезда перетекает в диск
     float starConsumeSpeed = 1.0f;
     bool  starViewRequest = false;
+    float spiralLeft = 0.0f;     // сколько газа ещё наматывается на диск (после звезды докручивается)
+    float feed = 0.0f;           // сколько уже съедено: диск понемногу разгорается
     // гравитационные волны: видимость на небе и звук
     int   gridMode = 0;          // сетка пространства-времени: 0 нет, 1 подробная, 2 простая
     bool  ehtMode = false;       // как видит Event Horizon Telescope

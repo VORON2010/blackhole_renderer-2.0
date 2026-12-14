@@ -34,6 +34,11 @@ struct Derived {
     float streamV[kStreamPts][4];  // скорость в покоящейся системе (в осях вращающейся), w - толщина
     float streamC[4];              // сфера вокруг потока
     float hot[4];                  // горячее пятно, где поток врезается в диск (w - радиус)
+    // Спираль: газ, врезавшись в край диска, наматывается на него витками до дыры.
+    // Радиальная скорость - доля kappa от орбитальной, тогда путь - логарифмическая
+    // спираль phi = phiE + ln(rE/r)/kappa (с поправкой на вращение системы).
+    float spiral[4];               // rE, phiE (угол atan(-z, x) во вращающейся системе), kappa, сила
+    float spiral2[4];              // rIn, толщина у края, 0, 0
 };
 
 struct V3 { double x, y, z; };
@@ -137,6 +142,25 @@ inline void BuildStream(Derived& d, float rEnd) {
     d.hot[0] = e[0]; d.hot[1] = 0.0f; d.hot[2] = e[2]; d.hot[3] = 2.2f * d.streamV[kStreamPts - 1][3];
 }
 
+inline void BuildSpiral(Derived& d, const SimulationState& s) {
+    float rIn = std::fmax(2.2f * s.bhSize, 1.6f);
+    float rE, phiE, w;
+    if (d.flow > 0.0f) {
+        rE = std::sqrt(d.hot[0] * d.hot[0] + d.hot[2] * d.hot[2]);
+        phiE = std::atan2(-d.hot[2], d.hot[0]);
+        w = 1.3f * d.streamV[kStreamPts - 1][3];
+    } else {
+        // звезды уже нет: оставшийся газ докручивается, внешний край уходит внутрь
+        rE = std::fmax(s.outerRadiusRs * 0.92f, 3.0f * s.bhSize);
+        phiE = 2.5f;
+        w = 0.5f * s.bhSize;
+    }
+    float left = s.spiralLeft;
+    rE = rIn + (rE - rIn) * std::sqrt(std::fmax(left, 0.0f));
+    d.spiral[0] = rE; d.spiral[1] = phiE; d.spiral[2] = 0.14f; d.spiral[3] = left;
+    d.spiral2[0] = rIn; d.spiral2[1] = w; d.spiral2[2] = 0.0f; d.spiral2[3] = 0.0f;
+}
+
 inline Derived Compute(const SimulationState& s, bool withStream = true) {
     Derived d{};
     d.life = s.starLife;
@@ -174,12 +198,24 @@ inline Derived Compute(const SimulationState& s, bool withStream = true) {
     // газ течёт, когда звезда почти заполнила полость; в конце поток тоньше
     d.flow = std::fmin(std::fmax((s.starFill - 0.96f) / 0.04f, 0.0f), 1.0f) * std::fmin(1.0f, s.starLife / 0.03f);
     if (withStream && d.flow > 0.0f) BuildStream(d, std::fmax(s.outerRadiusRs * 0.92f, 3.0f * s.bhSize));
+    if (withStream) BuildSpiral(d, s);
     return d;
 }
 
 // Поворот: звезда стоит на угле phase, точка покоящейся системы = Ry(phase) * точка вращающейся.
 inline void Step(SimulationState& s, float dt) {
-    if (!s.starOn) return;
+    if (!s.starOn) { s.spiralLeft = 0.0f; s.feed = 0.0f; return; }
+    {
+        // спираль набирается за несколько секунд после начала перетекания и
+        // докручивается ~25 с после того, как звезда кончилась
+        Derived d0 = Compute(s, false);
+        float target = d0.flow;
+        float k = target > s.spiralLeft ? 0.35f : 0.04f;
+        s.spiralLeft += (target - s.spiralLeft) * std::fmin(1.0f, k * dt);
+        if (s.starConsume || s.starLife < 1.0f)
+            s.feed = std::fmin(1.0f, s.feed + dt * 0.02f * s.spiralLeft * std::fmax(s.starConsumeSpeed, 0.3f));
+        if (s.starLife <= 0.0f) s.feed = std::fmax(0.0f, s.feed - dt * 0.004f);
+    }
     Derived d = Compute(s, false);
     float ts = TimeScale(s) * dt;
     s.starPhase = std::fmod(s.starPhase + d.omega * ts, 6.2831853f * 64.0f);

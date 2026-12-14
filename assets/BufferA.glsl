@@ -1582,7 +1582,7 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     vec3 pw = StarUnrot(pc);
     float g = StarFreqRatio(pw, vel, P, E);
     // газ греется, пока падает: у звезды её цвет, к диску почти белый
-    float T = mix(g_starC.y * 0.97, 8800.0, u * u * u) * mix(0.93, 1.0, dens);
+    float T = mix(g_starC.y * 0.97, 6400.0, u * u) * mix(0.93, 1.0, dens);
     float I = mix(0.9, 1.0, u) * (core / max(core + mist, 1e-5) * 0.6 + 0.4);
     vec3 col = DonorColor(T * g) * I * min(g * g * g, 2.2) * g_starC.z * 0.75;
     sOut = bs;
@@ -1606,6 +1606,62 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     return vec4(col * alpha, alpha);
 }
 
+
+// Газ струи, врезавшись в диск, не останавливается: он кружит по кеплеровым
+// орбитам и медленно уходит внутрь - наматывается на диск витками до самой дыры.
+// Радиальная скорость kappa * v_orb даёт логарифмическую спираль; во вращающейся
+// со звездой системе её форма неподвижна, а газ течёт вдоль неё.
+// Тонкий слой в плоскости диска: считаем там, где отрезок луча её пересекает.
+vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
+    sOut = 2.0;
+    if (g_spiralOn == 0 || a.y * b.y > 0.0) return vec4(0.0);
+    float rE = g_spiral.x, phiE = g_spiral.y, kap = g_spiral.z, left = g_spiral.w;
+    float rIn = g_spiral2.x, wE = g_spiral2.y;
+    float s = a.y / (a.y - b.y);
+    vec3 p = mix(a, b, s);
+    float r = length(p.xz);
+    if (r > rE + 3.0 * wE || r < rIn) return vec4(0.0);
+    float rr = min(r, rE);
+    float sqM = sqrt(CONST_M);
+    float Wo = g_starA.z;
+    // время пути от края и угол, на который газ успел провернуться (во вращающейся системе)
+    float tauR = (2.0 / 3.0) * (pow(rE, 1.5) - pow(rr, 1.5)) / (kap * sqM);
+    float phiS = phiE + log(rE / rr) / kap - Wo * tauR;
+    float phi = atan(-p.z, p.x);
+    float dphi = phi - phiS;
+    dphi -= 6.2831853 * floor(dphi / 6.2831853 + 0.5);
+    float dphidr = 1.0 / (kap * rr) + Wo * sqrt(rr) / (kap * sqM);
+    float sp = 1.0 / (rr * dphidr);                      // тангенс угла закрутки
+    float d = rr * dphi * sp * inversesqrt(1.0 + sp * sp);
+    float w = wE * pow(rr / rE, 0.6) * (0.8 + 0.4 * left);
+    float dn = d / w;
+    // конец у края: спираль продолжает струю, а не обрывается
+    float edge = smoothstep(rE + 2.0 * wE, rE - wE, r);
+    if (abs(dn) > 3.0) return vec4(0.0);
+
+    float label = (g_starD.y - tauR) * 0.035;
+    float nz = PerlinNoise(vec3(label, dn * 1.3, 3.1)) + 0.6 * PerlinNoise(vec3(label * 2.7 + 9.0, dn * 3.1, 1.7));
+    float dens = 0.35 + 0.65 * smoothstep(-0.6, 0.7, nz);
+    // к центру газ размазывается по диску и уже неотличим от него
+    float merge = smoothstep(rIn, rIn + 0.35 * (rE - rIn), rr);
+    float sheet = exp(-dn * dn) * dens * merge * edge + 0.12 * exp(-dn * dn / 5.0) * merge * edge;
+    vec3 dir = normalize(b - a);
+    float tauOpt = sheet * 2.2 * min(left * 1.5, 1.0) / max(abs(dir.y), 0.07);
+    float alpha = 1.0 - exp(-tauOpt);
+    if (alpha < 1e-4) return vec4(0.0);
+
+    vec3 pw = StarUnrot(p);
+    float Om = sqrt(CONST_M / (rr * rr * rr));
+    vec3 v = Om * vec3(pw.z, 0.0, -pw.x) - kap * sqrt(CONST_M / rr) * normalize(pw);
+    float g = StarFreqRatio(pw, v, P, E);
+    // газ греется, уходя внутрь
+    float x = 1.0 - rr / rE;
+    float T = mix(5600.0, 11000.0, x * x) * mix(0.92, 1.0, dens);
+    vec3 col = DonorColor(T * g) * min(g * g * g, 2.2) * g_starC.z * mix(0.75, 1.05, x);
+    sOut = s;
+    return vec4(col * alpha, alpha);
+}
+
 vec4 StarBlend(vec4 R, vec4 c) {
     R.rgb += (1.0 - R.a) * c.rgb;
     R.a += (1.0 - R.a) * c.a;
@@ -1618,6 +1674,9 @@ vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
     float sStr, sHot;
     vec4 str = StreamSample(a, b, A, P, E, sStr);
     vec4 hot = HotSpotSample(a, b, P, E, sHot);
+    float sSp; vec4 spi = SpiralSample(a, b, P, E, sSp);
+    // спираль лежит в плоскости диска, звезда далеко от неё - кладём сразу
+    if (sSp < 1.5) Result = StarBlend(Result, spi);
     // пятно и струя - что ближе к камере, то раньше
     if (sHot < sStr) { vec4 t4 = str; str = hot; hot = t4; float ts = sStr; sStr = sHot; sHot = ts; }
 
@@ -2025,7 +2084,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
            }
         }
 
-        if (g_starOn == 1 && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99)
+        if ((g_starOn == 1 || g_spiralOn == 1) && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99)
             Result = StarColor(Result, LastX_ingoing.xyz, X_ingoing.xyz, P_cov_ingoing, E_conserved, fract(RayMarchPhase + 0.37 * float(Count)));
         if (g_grid == 2 && LastX.y * X.y < 0.0 && Result.a < 0.99) Result = PlaneGrid(Result, X, LastX, EventHorizonR);
         if(iGrid==1) Result = GridColor(Result, X, LastX, P_cov, E_conserved, PhysicalSpinA, PhysicalQ, isoutgoing, CurrentUniverseSign);

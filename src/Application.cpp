@@ -130,7 +130,7 @@ bool Application::ApplySet(const char* kv) {
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
         {"stardist", &state.starDist}, {"starq", &state.starQ}, {"starfill", &state.starFill}, {"startemp", &state.starTemp},
         {"starbright", &state.starBright}, {"starorbit", &state.starOrbitSpeed}, {"starphase", &state.starPhase}, {"starlife", &state.starLife},
-        {"startime", &state.starTime}, {"consumespeed", &state.starConsumeSpeed},
+        {"startime", &state.starTime}, {"spiral", &state.spiralLeft}, {"feed", &state.feed}, {"consumespeed", &state.starConsumeSpeed},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }

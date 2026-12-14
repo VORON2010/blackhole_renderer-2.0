@@ -236,7 +236,11 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
 
     glUniform1i(glGetUniformLocation(prog, "g_showBackground"), (state.showBackground && !state.ehtMode) ? 1 : 0);
     glUniform1f(glGetUniformLocation(prog, "g_stopBackground"), state.stopBackground);
-    glUniform3f(glGetUniformLocation(prog, "g_iDiskColor"), state.diskColor[0], state.diskColor[1], state.diskColor[2]);
+    {
+        // съеденная звезда питает диск: он плавно разгорается (до +45%)
+        float fb = state.starOn ? 1.0f + 0.45f * state.feed : 1.0f;
+        glUniform3f(glGetUniformLocation(prog, "g_iDiskColor"), state.diskColor[0] * fb, state.diskColor[1] * fb, state.diskColor[2] * fb);
+    }
     glUniform1f(glGetUniformLocation(prog, "g_dopplerColor"), state.dopplerColor ? state.dopplerStrength : 0.0f);
     glUniform1i(glGetUniformLocation(prog, "g_interior"), state.interiorMode);
     glUniform1i(glGetUniformLocation(prog, "g_fracDims"), state.fracDims);
@@ -282,6 +286,9 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4fv(glGetUniformLocation(prog, "g_streamV"), star::kStreamPts, &sd.streamV[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_streamC"), 1, sd.streamC);
             glUniform4fv(glGetUniformLocation(prog, "g_starHot"), 1, sd.hot);
+            glUniform4fv(glGetUniformLocation(prog, "g_spiral"), 1, sd.spiral);
+            glUniform4fv(glGetUniformLocation(prog, "g_spiral2"), 1, sd.spiral2);
+            glUniform1i(glGetUniformLocation(prog, "g_spiralOn"), state.starOn && state.spiralLeft > 0.003f ? 1 : 0);
         }
         // диск главной обрезан приливом второй
         if (state.binary) glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), std::fmax(bd.disk1Outer, 3.0f * state.bhSize));
