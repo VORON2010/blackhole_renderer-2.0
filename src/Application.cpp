@@ -212,6 +212,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "viewphase") { viewPhase = v; return true; }
     if (k == "viewdist") { viewDist = v; return true; }
     if (k == "viewup") { viewUp = v; return true; }
+    if (k == "lookat") { lookAt = (int)v; return true; }
     if (k.compare(0, 4, "body") == 0 && k.size() > 5 && std::isdigit((unsigned char)k[4]) && k.find('.') != std::string::npos) {
         // body0.radius=... - поле тела по номеру (для тестов)
         size_t dot = k.find('.');
@@ -658,7 +659,18 @@ void Application::Run() {
                 if (viewDist > 0.0f) D = viewDist * b.radius;
                 if (!state.bhOn) state.followBody = vi;
                 double E; int li = bodies::MainLight(state, b.pos, vi, E);
-                if (b.type == bodies::Planet && li >= 0 && (viewPhase >= 0.0f || state.realUnits)) {
+                if (lookAt >= 0 && lookAt < (int)state.bodies.size() && lookAt != vi) {
+                    // встаём над точкой, откуда видно другое тело, и смотрим на него
+                    const Body& T = state.bodies[lookAt];
+                    double l[3] = {T.pos[0] - b.pos[0], T.pos[1] - b.pos[1], T.pos[2] - b.pos[2]};
+                    double ll = std::sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]) + 1e-30;
+                    float p[3], t[3];
+                    for (int i = 0; i < 3; i++) { p[i] = c[i] + (float)(l[i] / ll) * D; t[i] = (float)T.pos[i]; }
+                    // чуть выше направления на тело - горизонт спутника внизу кадра
+                    t[1] += (float)(viewUp * ll);
+                    PlaceCamera(p, t); releaseFrames = 3;
+                    vi = -100;
+                } else if (b.type == bodies::Planet && li >= 0 && (viewPhase >= 0.0f || state.realUnits)) {
                     // со стороны звезды, под углом фазы: 0 - полностью освещена, 90 - половина, 160 - серп
                     const Body& L = state.bodies[li];
                     double l[3] = {L.pos[0] - b.pos[0], L.pos[1] - b.pos[1], L.pos[2] - b.pos[2]};
@@ -866,7 +878,7 @@ void Application::Run() {
                 std::cerr << "FAILED " << seqDir << name << "\n";
         }
         if (!shotPath.empty() && frame + 1 >= shotFrames) {
-            bool withUi = state.showSingMap || state.showSettings;   // окна снимаем вместе с кадром
+            bool withUi = state.showSingMap || state.showSettings || state.showMap;   // окна снимаем вместе с кадром
             if (withUi) ui.EndFrame();
             bool ok = renderer.SaveBackBuffer(shotPath.c_str(), state.windowWidth, state.windowHeight);
             std::cerr << (ok ? "saved " : "FAILED ") << shotPath << " cam " << state.camPos[0] << "," << state.camPos[1] << "," << state.camPos[2]

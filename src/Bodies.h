@@ -1118,7 +1118,7 @@ inline int MainLight(const SimulationState& s, const double p[3], int skip, doub
 // Экспозиция как у глаза: подстраивается под то, на что смотришь. Смотришь на
 // освещённую планету - звезда рядом выгорает в белое; смотришь на звезду - планеты тёмные.
 inline void UpdateExposure(SimulationState& s, float dt) {
-    if (!s.autoExposure) { s.exposure = std::pow(2.0f, s.exposureBias); return; }
+    if (!s.autoExposure) { s.exposure = std::pow(2.0f, s.exposureBias); s.skyGain = 1.0f; return; }
     double cam[3] = {s.camPos[0], s.camPos[1], s.camPos[2]};
     double f[3] = {s.camFwd[0], s.camFwd[1], s.camFwd[2]};
     double half = 0.5 * s.fovDeg * 0.017453292519943;
@@ -1135,6 +1135,31 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         if (w > bestW) { bestW = w; subj = i; }
     }
     double target = 1.0;
+    // Небо: глаз (или камера), подстроенный под освещённую Солнцем планету, звёзд почти не
+    // видит - как на снимках зондов. Чем больше в кадре освещённого, тем тусклее звёзды.
+    double lit = 0.0;
+    double frameSr = std::pow(2.0 * std::tan(half), 2.0) * s.windowWidth / std::fmax((double)s.windowHeight, 1.0);
+    for (int i = 0; i < (int)s.bodies.size(); i++) {
+        const Body& b = s.bodies[i];
+        double d[3] = {b.pos[0] - cam[0], b.pos[1] - cam[1], b.pos[2] - cam[2]};
+        double D = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (D <= b.radius) continue;
+        double a = std::asin(std::fmin(b.radius / D, 1.0));
+        double th = std::acos(std::fmax(-1.0, std::fmin(1.0, (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / D)));
+        if (th > a + 1.2 * half) continue;
+        double area = 3.14159 * a * a * (HasRings(b) ? 2.5 : 1.0) / frameSr;
+        if (Emits(b)) { if (s.realUnits && b.type == Star) lit += 6.0 * std::fmin(area, 1.0); continue; }
+        if (b.type != Planet) continue;
+        double E; int li = MainLight(s, b.pos, i, E);
+        if (li < 0) continue;
+        const Body& L = s.bodies[li];
+        double l[3], v[3], ll = 0, vl = 0, dt_ = 0;
+        for (int k = 0; k < 3; k++) { l[k] = L.pos[k] - b.pos[k]; v[k] = cam[k] - b.pos[k]; ll += l[k] * l[k]; vl += v[k] * v[k]; dt_ += l[k] * v[k]; }
+        double frac = 0.5 * (1.0 + dt_ / std::sqrt(ll * vl + 1e-30));
+        // считается только то, что глаз выбрал за главное (тёмный Титан при ярком Сатурне не в счёт)
+        lit += std::fmin(area, 1.0) * frac * std::fmin((double)b.albedo, 1.5);
+    }
+    double skyT = std::fmax(1.0 / (1.0 + 6000.0 * lit), 0.04);
     if (subj >= 0 && bestW > 0.002) {
         const Body& b = s.bodies[subj];
         if (Emits(b)) target = 1.0 / std::fmax(StarRadiance(b), 0.05);
@@ -1167,6 +1192,8 @@ inline void UpdateExposure(SimulationState& s, float dt) {
     double k = 1.0 - std::exp(-dt * 2.5);
     double le = std::log(std::fmax((double)s.exposure, 1e-6));
     s.exposure = (float)std::exp(le + (std::log(target) - le) * k);
+    double lg = std::log(std::fmax((double)s.skyGain, 1e-4));
+    s.skyGain = (float)std::exp(lg + (std::log(skyT) - lg) * k);
 }
 
 // Скорость камеры: доля расстояния до ближайшей поверхности (как в космических симуляторах).

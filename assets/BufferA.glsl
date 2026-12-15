@@ -2818,6 +2818,9 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         Count++;
     }
 
+    // за границей счёта лист продолжается до горизонта
+    if (g_grid == 2 && bWaitCalBack && CurrentUniverseSign > 0.0 && Result.a < 0.99)
+        Result = SheetFar(Result, X_ingoing.xyz, -normalize(P_cov_ingoing.xyz), CamLocal, SheetLastF);
     res.CurrentSign = CurrentUniverseSign; res.AccumColor = Result;
     
     float PolIntensity = length(StokesQU);

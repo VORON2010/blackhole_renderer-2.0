@@ -192,6 +192,7 @@ struct SimulationState {
     bool  autoExposure = true;
     float exposure = 1.0f;       // текущая (множитель к свету тел)
     float exposureBias = 0.0f;   // поправка, ступени
+    float skyGain = 1.0f;        // небо тускнеет, когда в кадре яркое тело (глаз прикрылся)
     // добавление тела по массе
     float addMass = 1.0f;
     int   addMassUnit = 0;       // 0 массы Земли, 1 Юпитера, 2 Солнца

@@ -11,6 +11,7 @@
 #include "Star.h"
 #include "Tde.h"
 #include "Bodies.h"
+#include "SheetStars.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../extern/glfw/deps/stb_image_write.h"
@@ -726,6 +727,10 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform4f(glGetUniformLocation(prog, "g_sheet"), state.sheetY * state.bhSize, state.sheetDepth, edge, state.sheetStep * state.bhSize);
             // центр сетки - центр масс (в осях главной дыры)
             glUniform4f(glGetUniformLocation(prog, "g_sheetC"), -c1[0], -c1[1], -c1[2], state.sheetBright);
+            float sst[2][4] = {};
+            int nss = sheet::Stars(state, sst);
+            for (int i = nss; i < 2; i++) sst[i][2] = 0.0f;
+            glUniform4fv(glGetUniformLocation(prog, "g_sheetS"), 2, &sst[0][0]);
         }
         glUniform1i(glGetUniformLocation(prog, "g_ehtMode"), state.ehtMode ? 1 : 0);
         glUniform1f(glGetUniformLocation(prog, "g_ehtSigmaPx"), state.ehtSigmaPx);
@@ -832,7 +837,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
         glUniform1i(glGetUniformLocation(progA, "g_tdeTex"), 7);
     }
     glUniform1i(glGetUniformLocation(progA, "g_skyMode"), (state.skyMode == 1 && skyLoaded) ? 1 : 0);
-    glUniform1f(glGetUniformLocation(progA, "g_skyExposure"), state.skyExposure);
+    glUniform1f(glGetUniformLocation(progA, "g_skyExposure"), state.skyExposure * state.skyGain);
     {
         // По умолчанию центр Галактики (u=0.742, v=0.656 на карте) стоит за дырой
         // для стартового вида камеры (смотрит вдоль -z, чуть вниз).

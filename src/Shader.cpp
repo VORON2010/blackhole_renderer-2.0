@@ -142,6 +142,7 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform float g_bhOn;\n"
         "uniform vec4 g_sheet;\n"
         "uniform vec4 g_sheetC;\n"
+        "uniform vec4 g_sheetS[2];\n"
         "uniform float g_gwAmpR;\n"
         "uniform vec2 g_viewOffset;\n"
         "uniform int g_ehtMode;\n"

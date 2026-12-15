@@ -3,6 +3,7 @@
 #include "../Star.h"
 #include "../Tde.h"
 #include "../Bodies.h"
+#include "../SheetStars.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -239,7 +240,7 @@ void MapPanel::DrawSheet() {
             for (int j = 0; j <= K; j++) {
                 float v = -ext + 2.0f * ext * j / K;
                 float x = dir == 0 ? u : v, z = dir == 0 ? v : u;
-                float y = std::fmax(bodies::SheetHeight(*s, x, z, edge), floorY);
+                float y = std::fmax(sheet::Height(*s, x, z, edge), floorY);
                 float dz;
                 ImVec2 q = pr.P(x, y, z, &dz);
                 if (has) {
@@ -256,7 +257,7 @@ void MapPanel::DrawSheet() {
 
 // пунктир до листа - видно, где тело над сеткой
 template <class T> void MapPanel::DropLine(const T* p) {
-    float ys = real ? (float)pr.o3[1] : std::fmax(bodies::SheetHeight(*s, (float)p[0], (float)p[2], edge), floorY);
+    float ys = real ? (float)pr.o3[1] : std::fmax(sheet::Height(*s, (float)p[0], (float)p[2], edge), floorY);
     ImVec2 a = pr.P(p), b = pr.P((float)p[0], ys, (float)p[2]);
     float L = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
     int n = (int)(L / 6.0f);
