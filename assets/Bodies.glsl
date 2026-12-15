@@ -62,9 +62,7 @@ vec3 GWarp(vec3 p, float k) {
 vec3 SeedOff(float s) { return vec3(fract(s * 0.1031), fract(s * 0.11369), fract(s * 0.13787)) * 97.0; }
 float SeedU(float s, float k) { return fract(sin(s * 12.9898 + k * 78.233) * 43758.5453); }
 
-// размер пикселя (угол) и камера - для мипов текстур и ширины линий сетки
-float gPixAng = 0.001;
-vec3 gCamPos = vec3(0.0);
+// gPixAng и gCamPos объявлены в BufferA (нужны ещё звезде-донору)
 // какие атмосферы и кольца этот луч уже прошёл (по битам тел)
 int gAtmDone = 0;
 int gRingDone = 0;
@@ -317,19 +315,22 @@ vec3 PulsarGlow(int i, vec3 d, float r) {
             float th = 0.05 * Rt * (0.7 + 0.6 * (0.5 + 0.5 * GNoise(vec3(cos(ph), sin(ph), 1.0) * 4.0)));
             float x1 = (rho - ringR) / th, y1 = h / (0.7 * th);
             float ring = exp(-x1 * x1 - y1 * y1);
-            float kn = 0.5 + 0.5 * GNoise(vec3(cos(ph) * 5.0, sin(ph) * 5.0, t * 0.08));
-            float knots = 0.3 + 0.7 * kn * kn;
+            float knots = 0.0;
+            if (ring > 1e-3) { float kn = 0.5 + 0.5 * GNoise(vec3(cos(ph) * 5.0, sin(ph) * 5.0, t * 0.08)); knots = 0.3 + 0.7 * kn * kn; }
             // тор: клочья
             float x2 = (rho - Rt) / (0.34 * Rt), y2 = h / (0.27 * Rt);
             float tor = exp(-x2 * x2 - y2 * y2);
-            float turb = 0.5 + 0.5 * GFbm(d / Rt * 3.5 + vec3(0.0, t * 0.02, 0.0), 4);
-            turb = turb * turb;
+            float turb = 0.0;
+            if (tor > 2e-3) { turb = 0.5 + 0.5 * GFbm(d / Rt * 3.5 + vec3(0.0, t * 0.02, 0.0), 4); turb *= turb; }
             // струи вдоль оси вращения, с изгибом
             float jw = 0.04 * Rt + 0.06 * abs(h);
-            vec3 jo = 0.08 * Rt * vec3(GNoise(vec3(h / Rt * 2.0, 0.0, 1.0)), 0.0, GNoise(vec3(h / Rt * 2.0, 3.0, 1.0)));
-            float jr = length(pr - (jo - dot(jo, S) * S));
-            float jet = exp(-jr * jr / (jw * jw)) * exp(-abs(h) / (0.7 * Rt)) * smoothstep(0.6 * R, 2.0 * R, abs(h));
-            jet *= 0.55 + 0.45 * (0.5 + 0.5 * GNoise(vec3(abs(h) * 0.6 - t * 2.0, jr, 1.7)));
+            float jet = 0.0;
+            if (rho < 4.0 * jw + 0.12 * Rt) {
+                vec3 jo = 0.08 * Rt * vec3(GNoise(vec3(h / Rt * 2.0, 0.0, 1.0)), 0.0, GNoise(vec3(h / Rt * 2.0, 3.0, 1.0)));
+                float jr = length(pr - (jo - dot(jo, S) * S));
+                jet = exp(-jr * jr / (jw * jw)) * exp(-abs(h) / (0.7 * Rt)) * smoothstep(0.6 * R, 2.0 * R, abs(h));
+                if (jet > 1e-4) jet *= 0.55 + 0.45 * (0.5 + 0.5 * GNoise(vec3(abs(h) * 0.6 - t * 2.0, jr, 1.7)));
+            }
             vec3 c = vec3(0.85, 0.9, 1.0) * ring * knots * 0.8 * boost
                    + vec3(0.36, 0.42, 0.95) * tor * turb * 0.05 * mix(1.0, boost, 0.5)
                    + vec3(0.6, 0.72, 1.0) * jet * 1.0;
@@ -371,8 +372,11 @@ vec3 PulsarBeams(int i, vec3 A, vec3 Dn, float segLen, float jit) {
             float h = dot(d, Mk);
             float side = sign(h);
             h = abs(h);
-            if (h < 0.9 * R || h > 5.0 * Lb) continue;
+            if (h < 0.9 * R || h > 4.0 * Lb) continue;
             float q0 = max(r * r - h * h, 0.0);
+            // далеко от оси - шум не считаем: даже самый широкий край даёт там ноль
+            float wmax = 1.15 * (0.7 * R + h * 0.09 * wb);
+            if (q0 > 16.0 * wmax * wmax) continue;
             // луч расходится и рвётся: ширина и плотность гуляют вдоль длины
             float wob = GNoise(vec3(h * 0.12 - iTime * 0.6, side * 3.1, 2.2));
             float w = (0.7 * R + h * 0.09 * wb) * (0.8 + 0.35 * wob);
@@ -415,6 +419,7 @@ vec3 PulsarBeams(int i, vec3 A, vec3 Dn, float segLen, float jit) {
             float dl = w / max(r, 1e-3);
             float th = acos(clamp(abs(dot(d, S)) / max(r, 1e-4), 0.0, 1.0));
             float x = (th - alpha) / dl;
+            if (abs(x) > 3.0) continue;
             float duty = dl * 1.7725 / (6.2831853 * max(sin(alpha), 0.12));
             float along = exp(-r / Lb) * smoothstep(0.9 * R, 1.6 * R, r) * smoothstep(5.5 * Lb, 3.5 * Lb, r);
             float wall = exp(-x * x) + 0.6 * exp(-x * x * 9.0);
@@ -1152,25 +1157,35 @@ vec4 BodiesGlow(vec4 Result, vec3 A, vec3 Dn, float segEnd, float jit) {
             float rr = length(A + Dn * (0.5 * segEnd) - c) + 1.0;
             float wb = 0.55 * g_bodyP[i].w + rr * 0.06 * g_bodyV[i].w;
             float turn = g_bodyX[i].z * segEnd * rr;
-            int parts = int(clamp(ceil(turn / (0.3 * wb)), 4.0, 12.0));
-            float part = segEnd / float(parts);
+            // прямой луч считается через erf точно, ему хватает двух частей
+            // лучи есть только у звезды: берём лишь ту часть отрезка, что рядом с ней
+            float Lw = 5.5 * g_bodyG[i].w;
+            float b0 = max(tc - Lw, 0.0), b1 = min(tc + Lw, segEnd);
+            float bl = max(b1 - b0, 0.0);
+            turn = g_bodyX[i].z * bl * rr;
+            int parts = int(clamp(ceil(turn / (0.3 * wb)), abs(turn) < 0.02 * wb ? 2.0 : 3.0, 10.0));
+            float part = bl / float(parts);
             for (int k = 0; k < 24; k++) {
-                if (k >= parts) break;
-                glow += PulsarBeams(i, A + Dn * (part * float(k)), Dn, part, jit + 0.27 * float(k));
+                if (k >= parts || bl <= 0.0) break;
+                glow += PulsarBeams(i, A + Dn * (b0 + part * float(k)), Dn, part, jit + 0.27 * float(k));
             }
         }
         float reach = BodyReach(i);
         if (reach <= 0.0 || dmin > reach) continue;
         int ns = (ty == BT_STAR || ty == BT_WD) ? 4 : 2;
+        // выборки только там, где свечение есть: на длинном прямом отрезке иначе
+        // почти все они уходят в пустоту
+        float w0 = max(tc - reach, 0.0), w1 = min(tc + reach, segEnd);
+        float wl = max(w1 - w0, 0.0);
         for (int k = 0; k < 4; k++) {
-            if (k >= ns) break;
-            float tt = segEnd * (float(k) + fract(jit + 0.618 * float(k))) / float(ns);
+            if (k >= ns || wl <= 0.0) break;
+            float tt = w0 + wl * (float(k) + fract(jit + 0.618 * float(k))) / float(ns);
             vec3 d = A + Dn * tt - c;
             float r = max(length(d), g_bodyP[i].w);
             vec3 e = (ty == BT_PULSAR || ty == BT_MAGNETAR) ? PulsarGlow(i, d, r) : StarGlow(i, d, r);
             // atan(0, 0) на оси диполя у некоторых драйверов даёт NaN - пиксель чернел навсегда
             if (any(isnan(e)) || any(isinf(e))) e = vec3(0.0);
-            glow += e * (segEnd / float(ns));
+            glow += e * (wl / float(ns));
         }
     }
     Result.rgb += glow * (1.0 - Result.a) * 0.5 * gexp;

@@ -1,5 +1,8 @@
 #pragma once
 #include "State.h"
+#include "ui/ClocksPanel.h"
+#include "ui/MapPanel.h"
+#include "ui/BodiesPanel.h"
 
 struct GLFWwindow;
 
@@ -13,4 +16,8 @@ public:
     unsigned int ehtTex = 0;
     float menuH = 21.0f, statusH = 23.0f, panelW = 340.0f;
     int ehtW = 0, ehtH = 0;
+private:
+    ClocksPanel clocks;
+    MapPanel map;
+    BodiesPanel bodiesPanel;
 };

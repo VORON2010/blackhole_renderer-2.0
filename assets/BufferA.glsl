@@ -785,6 +785,7 @@ void BodyTerm(int i, vec3 X, out vec3 l, out float f) {
 
 // Гнут свет заметно только нейтронные звёзды (R ~ 3 rs). У Солнца отклонение у края
 // 1.75 угловой секунды, у белого карлика - доли градуса на самом краю: глазом не видно.
+bool gBodyForceOff = false;   // на последнем прямом шаге тела луч не тянут
 bool BodyLenses(int i) { int t = int(g_bodyM[i].y + 0.5); return t == 2 || t == 3; }
 
 void BodiesDeriv(vec4 X, vec4 P, inout State deriv) {
@@ -857,7 +858,7 @@ State GetDerivativesAnalytic(State S, float PhysicalSpinA, float PhysicalQ, floa
     vec3 Force = 0.5 * ( (l_dot_P * l_dot_P) * geo.grad_f + (2.0 * geo.f * l_dot_P) * P_dot_grad_l );
     deriv.P = vec4(Force, 0.0); 
     if (BH2_ON) Bh2Deriv(S.X, S.P, fade, deriv);
-    if (BODIES_ON) BodiesDeriv(S.X, S.P, deriv);
+    if (BODIES_ON && !gBodyForceOff) BodiesDeriv(S.X, S.P, deriv);
     return deriv;
 }
 
@@ -1492,6 +1493,15 @@ struct TraceResult {
 // заполнившая полость звезда вытянута к дыре каплей с остриём в точке L1.
 // Лучи идут по геодезическим, звезда и поток проверяются на каждом их отрезке -
 // линзирование (вторые изображения за дырой) получается само.
+// размер пикселя (угол) и камера - для мипов текстур и ширины линий
+float gPixAng = 0.001;
+vec3 gCamPos = vec3(0.0);
+// Сколько радиусов звезды занимает пиксель в точке попадания. Узор мельче
+// пикселя не рисуем, а заменяем его средним - иначе он рябит и шумит.
+float gStarFp = 0.0;
+// вес узора с частотой f (периодов шума на радиус)
+float StarAa(float f) { return 1.0 - smoothstep(0.2, 0.7, f * gStarFp); }
+
 vec3 StarCorot(vec3 p) { float c = cos(g_starD.x), s = sin(g_starD.x); return vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c); }
 vec3 StarUnrot(vec3 p) { float c = cos(g_starD.x), s = sin(g_starD.x); return vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
 
@@ -1565,12 +1575,17 @@ vec2 Worley3(vec3 p) {
 vec3 StarRotY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(c * v.x - s * v.z, v.y, s * v.x + c * v.z); }
 
 // Зерно конвекции в фазе ph: гребни шума на трёх масштабах (без ячеек Ворлея)
-float StarGran(vec3 pg, float ph) {
+// Среднее (1-|шум|)^2 для нашего шума - 0.53, им и заменяем то, что мельче пикселя.
+const float STAR_GRAN_MEAN = 0.53;
+float StarGranOct(vec3 p, float w) {
+    if (w <= 0.0) return STAR_GRAN_MEAN;
+    float r = 1.0 - abs(PerlinNoise(p));
+    return mix(STAR_GRAN_MEAN, r * r, w);
+}
+float StarGran(vec3 pg, float ph, vec3 w) {
     vec3 o = vec3(ph * 17.3, ph * 7.1, ph * 11.9);
-    float r1 = 1.0 - abs(PerlinNoise(pg + o));
-    float r2 = 1.0 - abs(PerlinNoise(pg * 2.3 + 11.0 - o));
-    float r3 = 1.0 - abs(PerlinNoise(pg * 5.1 + 23.0 + o));
-    return 0.5 * r1 * r1 + 0.3 * r2 * r2 + 0.2 * r3 * r3;
+    return 0.5 * StarGranOct(pg + o, w.x) + 0.3 * StarGranOct(pg * 2.3 + 11.0 - o, w.y)
+         + 0.2 * StarGranOct(pg * 5.1 + 23.0 + o, w.z);
 }
 
 float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
@@ -1589,23 +1604,26 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     // плавно перетекают одна в другую, контраст при смешивании возвращаем.
     vec3 pg = n * 95.0 + warp * 2.0 + cw * 2.0;
     float ph = tt * 0.22, fi = floor(ph), w = smoothstep(0.0, 1.0, ph - fi);
-    float ga = StarGran(pg, fi), gb = StarGran(pg, fi + 1.0);
-    float gran = 0.42 + (mix(ga, gb, w) - 0.42) / sqrt(w * w + (1.0 - w) * (1.0 - w));
-    float mot = StarFbm(n * 14.0 + warp * 1.5 + vec3(0.0, t * 1.5, 0.0), 3);
+    vec3 gw = vec3(StarAa(95.0), StarAa(95.0 * 2.3), StarAa(95.0 * 5.1));
+    float ga = StarGran(pg, fi, gw), gb = StarGran(pg, fi + 1.0, gw);
+    float gran = STAR_GRAN_MEAN + (mix(ga, gb, w) - STAR_GRAN_MEAN) / sqrt(w * w + (1.0 - w) * (1.0 - w));
+    float mot = StarFbm(n * 14.0 + warp * 1.5 + vec3(0.0, t * 1.5, 0.0), 3) * StarAa(28.0);
     float net = StarFbm(n * 6.0 + warp * 1.0 + 40.0, 2);
     float f1 = 1.0 - abs(PerlinNoise(n * 30.0 + warp * 3.0 + cw * 1.5));
-    float fib = f1 * f1 * f1 * f1;
+    float fib = mix(0.355, f1 * f1 * f1 * f1, StarAa(30.0));    // 0.355 - среднее (1-|шум|)^4
     // активные области - белые пятна, в них волокна ярче; корональные дыры темнее
     float act = smoothstep(0.2, 0.48, StarFbm(n * 1.9 + 11.0, 3));
     act *= 0.9 + 0.1 * PerlinNoise(n * 9.0 + vec3(0.0, 0.0, tt * 0.5));   // вспышки в активных областях
     float hole = smoothstep(0.18, 0.45, StarFbm(n * 1.3 + 31.0, 2));
-    float fil = 1.0 - smoothstep(0.0, 0.09, abs(PerlinNoise(n * 5.0 + warp * 2.5 + vec3(t * 0.4, 0.0, 0.0))));
+    // тонкие нити: издали шире и слабее, чтобы не рвались на пиксели
+    float filW = max(0.09, 5.0 * gStarFp * 1.5);
+    float fil = (1.0 - smoothstep(0.0, filW, abs(PerlinNoise(n * 5.0 + warp * 2.5 + vec3(t * 0.4, 0.0, 0.0))))) * (0.09 / filW);
     // у острия L1 волокна вытянуты к струе
     vec3 et = length(neckDir) > 0.5 ? neckDir - dot(neckDir, n) * n : vec3(0.0);
     et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
     vec3 qf = n * 17.0 + warp * 2.6 + et * (tt * 0.25 * neck);   // у горла волокна текут к струе
     qf -= et * dot(qf, et) * mix(0.25, 0.88, neck);
-    float fn = 1.0 - abs(PerlinNoise(qf)); fn = fn * fn * fn * fn;
+    float fn = 1.0 - abs(PerlinNoise(qf)); fn = mix(0.355, fn * fn * fn * fn, StarAa(17.0));
     // Пятна: тёмная тень и волокнистая полутень, вокруг - яркие факелы.
     // Сидят в поясах активности, как на Солнце (широты 10-35 градусов).
     float spot = 1.0, fac = 0.0;
@@ -1624,7 +1642,7 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
         // направление от центра пятна - через вектор, а не угол: у угла есть шов
         vec2 dr = vec2(dot(n - c, e1), dot(n - c, e2)) / max(d, 1e-6);
         float x = d / rs + 0.1 * PerlinNoise(vec3(dr * 1.6, float(k) * 3.1));    // неровный край
-        float fl = 0.5 + 0.5 * PerlinNoise(vec3(dr * 9.0, d / rs * 1.2 + float(k) * 7.0));
+        float fl = 0.5 + 0.5 * PerlinNoise(vec3(dr * 9.0, d / rs * 1.2 + float(k) * 7.0)) * StarAa(9.0 / rs * 0.3);
         float pen = mix(0.7 + 0.14 * fl, 1.0, smoothstep(0.8, 1.1, x));         // полутень с волокнами
         float umb = mix(0.6, 1.0, smoothstep(0.25, 0.48, x));                    // тень
         spot = min(spot, min(pen, umb));
@@ -1957,8 +1975,9 @@ vec4 StarColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase) {
                 vec3 N = normalize(gs);
                 float mu = clamp(dot(N, -dir), 0.0, 1.0);
                 vec3 n = normalize(ps - S);
-                float T = StarSurfaceT(n, length(gs) / gS, vec3(-1.0, 0.0, 0.0));
                 vec3 pw = StarUnrot(ps);
+                gStarFp = length(pw - gCamPos) * gPixAng / (R0 * max(mu, 0.2));
+                float T = StarSurfaceT(n, length(gs) / gS, vec3(-1.0, 0.0, 0.0));
                 vec3 v = g_starA.z * vec3(pw.z, 0.0, -pw.x);               // звезда кружит как целое
                 float g = StarFreqRatio(pw, v, P, E);
                 vec3 col = StarSurfaceColor(T, mu, g);
@@ -2038,6 +2057,7 @@ vec4 TdeStarColor(vec4 Result, vec3 a, vec3 b, vec4 P, float E, float phase) {
             vec3 ps = a + dir * hi;
             TdeField(ps, N, nu);
             float mu = clamp(dot(N, -dir), 0.0, 1.0);
+            gStarFp = length(ps - gCamPos) * gPixAng / (R0 * max(mu, 0.2));
             float T = StarSurfaceT(nu, 1.0, vec3(0.0));
             float g = TdeSoftG(StarFreqRatio(ps, g_tdeStarVel.xyz, P, E));
             vec3 col = StarSurfaceColor(T, mu, g);
@@ -2279,6 +2299,10 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     float PhysicalSpinA = iSpin * CONST_M; float PhysicalQ = iQ * CONST_M; 
     // без дыры: её метрика выключена (fade = 0), кольца и горизонта нет
     bool bNoHole = g_bhOn < 0.5;
+    // Без дыры и без нейтронных звёзд свет ничто не гнёт: луч прямой, и весь путь
+    // проходится одним шагом - тела, атмосферы и свечение считаются на нём точно.
+    bool bStraight = bNoHole && !BH2_ON && BODIES_ON;
+    for (int bi = 0; bi < g_bodyN; bi++) if (BodyLenses(bi)) bStraight = false;
     if (bNoHole) { PhysicalSpinA = 0.0; PhysicalQ = 0.0; }
     float HorizonDiscrim = CONST_M * CONST_M - PhysicalSpinA * PhysicalSpinA - PhysicalQ * PhysicalQ;
     float EventHorizonR = CONST_M + sqrt(max(0.0, HorizonDiscrim));
@@ -2554,6 +2578,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         // у тел шаг - доля расстояния до центра: иначе луч проскакивает линзу,
         // лучи пульсара и свечение
         for (int bi = 0; bi < g_bodyN; bi++) {
+            if (bStraight) break;
             float db = length(X.xyz - g_bodyP[bi].xyz);
             // планеты и звёзды без линзы: отрезок до них прямой, атмосфера и поверхность
             // считаются точно; мелкий шаг нужен только для свечения у звезды
@@ -2561,11 +2586,25 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
                 if (g_bodyM[bi].y < 3.5 && db < 5.0 * g_bodyP[bi].w) dLambda = min(dLambda, 0.35 * max(db, 0.3 * g_bodyP[bi].w) / (length(k1.X.xyz) + 1e-9));
                 continue;
             }
-            // у тела и в его свечении - мелко; дальше линза слабая, можно шире
-            float near_ = db < 12.0 * g_bodyP[bi].w + 0.8 * g_bodyG[bi].w * step(1.5, g_bodyM[bi].y) * step(g_bodyM[bi].y, 3.5) ? 0.14 : 0.35;
+            // у самой звезды линза сильная - шаг мелкий; дальше шире. Лучи и свечение
+            // режут длинный шаг на части сами, мелкий шаг для них не нужен.
+            float near_ = db < 12.0 * g_bodyP[bi].w ? 0.14 : 0.35;
             dLambda = min(dLambda, near_ * max(db, 0.3 * g_bodyP[bi].w) / (length(k1.X.xyz) + 1e-9));
         }
         if (bNoHole) dLambda = min(dLambda, max(0.25 * length(X.xyz), 2.0) / (length(k1.X.xyz) + 1e-9));
+        if (bStraight) dLambda = 2.5 * RaymarchingBoundary / (length(k1.X.xyz) + 1e-9);
+        else if (bNoHole && !BH2_ON) {
+            // луч уже улетает от всех нейтронных звёзд и далеко от них: дальше он
+            // отклонится меньше чем на 0.2 градуса - остаток пути проходим одним шагом
+            bool away = true;
+            vec3 mv = -k1.X.xyz;
+            for (int bi = 0; bi < g_bodyN; bi++) {
+                if (!BodyLenses(bi)) continue;
+                vec3 y = X.xyz - g_bodyP[bi].xyz;
+                if (dot(y, y) < 1e4 * g_bodyP[bi].w * g_bodyP[bi].w || dot(y, mv) < 0.0) { away = false; break; }
+            }
+            if (away) { dLambda = 2.5 * RaymarchingBoundary / (length(k1.X.xyz) + 1e-9); gBodyForceOff = true; k1.P = vec4(0.0, 0.0, 0.0, k1.P.w); }
+        }
         vec4 LastX = X; vec4 LastP_cov=P_cov; LastX_ingoing = X_ingoing; LastP_cov_ingoing = P_cov_ingoing; 
         GravityFade = CubicInterpolate(max(min(1.0 - ( DistanceToBlackHole - 100.0) / (RaymarchingBoundary - 100.0), 1.0), 0.0)) * g_bhOn;
         

@@ -33,7 +33,7 @@ target_include_directories(imgui_lib PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_D
 target_link_libraries(imgui_lib PUBLIC glfw glad)
 
 # Main executable
-add_executable(blackhole2.0 src/main.cpp src/Application.cpp src/Renderer.cpp src/Shader.cpp src/UIManager.cpp src/Cinematic.cpp resources.rc)
+add_executable(blackhole2.0 src/main.cpp src/Application.cpp src/Renderer.cpp src/Shader.cpp src/UIManager.cpp src/Cinematic.cpp src/ui/ClocksPanel.cpp src/ui/MapPanel.cpp src/ui/BodiesPanel.cpp resources.rc)
 target_link_libraries(blackhole2.0 PRIVATE glfw glad imgui_lib)
 
 if(WIN32)
