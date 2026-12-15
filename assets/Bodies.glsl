@@ -1950,7 +1950,7 @@ vec4 RingTex(int i, float rho, float R, float lod) {
         float a = 0.4 * (0.0006 / s) * exp(-dx * dx / (s * s)) + 0.04 * exp(-pow(dx / 0.006, 2.0));
         // ядро неровное: сгустки и пряди
         a *= 0.75 + 0.5 * GNoise(vec3(x * 3000.0, 4.1, 2.3)) * smoothstep(0.003, 0.0005, pix);
-        return vec4(vec3(0.86, 0.83, 0.79), clamp(a, 0.0, 1.0));
+        return vec4(vec3(0.55, 0.53, 0.5), clamp(a, 0.0, 1.0));
     }
     if (u < 0.0 || u > 1.0) return vec4(0.0);
     vec4 t = textureLod(g_planets, vec3(u, 0.5, 9.0), lod);
@@ -1963,7 +1963,8 @@ vec4 RingTex(int i, float rho, float R, float lod) {
     // кольцо C и деление Кассини - серые, темнее (в картинке синеватые)
     float lumR = dot(t.rgb, vec3(0.3, 0.55, 0.15));
     float grey = 1.0 - smoothstep(1.5, 1.56, x) + smoothstep(1.95, 1.97, x) * (1.0 - smoothstep(2.01, 2.03, x));
-    t.rgb = mix(mix(vec3(lumR), t.rgb, 0.8), vec3(lumR) * vec3(0.95, 0.95, 0.97) * 0.75, grey);
+    // оттенок у колец один на всех - бежевый; полосы отличаются яркостью, а не цветом
+    t.rgb = mix(vec3(lumR) * vec3(1.06, 0.99, 0.88), vec3(lumR) * vec3(0.95, 0.95, 0.97) * 0.75, grey);
     if (sat) {
         float pix = exp2(lod) * 1.03 / 4096.0;
         // Тысячи колечек, которых нет в текстуре (точка ~15 км): шум по радиусу, октавы
@@ -2229,9 +2230,16 @@ vec4 BodiesColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float jit, out bo
                 // освещённая сторона ярче; с тёмной - только то, что просочилось
                 float lit = sign(dot(Ldir, S)) == sign(dot(V, S)) ? 1.0 : 0.18 + 0.5 * (1.0 - rt.a);
                 float ph = 0.8 + 0.4 * pow(max(dot(-V, Ldir), 0.0), 4.0);
-                vec3 rc = rt.rgb * El * lit * ph * abs(dot(Ldir, S)) / max(abs(dot(V, S)), 0.15) * 0.9;
-                Result.rgb += (1.0 - Result.a) * rc * rt.a * expo;
-                Result.a += (1.0 - Result.a) * rt.a;
+                // слой с оптической толщиной tau (rt.a - непрозрачность при взгляде по
+                // нормали): вскользь кольцо плотнее, а не ярче. Отражение слоя частиц -
+                // Ломмель-Зеелигер: mu0 / (mu0 + mu) * (1 - exp(-tau (1/mu + 1/mu0)))
+                float muV = max(abs(dot(V, S)), 0.02), muL = max(abs(dot(Ldir, S)), 0.02);
+                float tau = -log(1.0 - clamp(rt.a, 0.0, 0.999));
+                float aV = 1.0 - exp(-tau / muV);
+                float refl = muL / (muL + muV) * (1.0 - exp(-tau * (1.0 / muV + 1.0 / muL)));
+                vec3 rc = rt.rgb * El * lit * ph * refl * 1.8;
+                Result.rgb += (1.0 - Result.a) * rc * expo;
+                Result.a += (1.0 - Result.a) * aV;
             }
             continue;
         }

@@ -1154,7 +1154,8 @@ inline void UpdateExposure(SimulationState& s, float dt) {
                 double l[3], v[3], ll = 0, vl = 0, dt = 0;
                 for (int k = 0; k < 3; k++) { l[k] = L.pos[k] - b.pos[k]; v[k] = cam[k] - b.pos[k]; ll += l[k] * l[k]; vl += v[k] * v[k]; dt += l[k] * v[k]; }
                 double frac = 0.5 * (1.0 + dt / std::sqrt(ll * vl + 1e-30));
-                target /= std::pow(std::fmax(frac, 0.06), 0.6);
+                // у кольцевых кольца освещены целиком - сильно раскрываться нельзя
+                target /= std::pow(std::fmax(frac, 0.06), HasRings(b) ? 0.2 : 0.6);
             }
         }
     } else if (s.realUnits) {
