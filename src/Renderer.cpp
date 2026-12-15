@@ -134,11 +134,13 @@ void Renderer::Init() {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
     {
-        // Карты планет: Solar System Scope (CC BY 4.0), 2048x1024. Слои:
+        // Карты планет: Solar System Scope (CC BY 4.0), Луна - LRO (NASA), 4096x2048. Слои:
         // 0 луна, 1 марс, 2 меркурий, 3 пусто, 4 юпитер,
         // 5 сатурн, 6 нептун, 7 уран, 8 венера, 9 кольцо сатурна (строка по радиусу).
         // Земля отдельно, 4096x2048: g_earth, слой 0 - день (в альфе облака), 1 - ночь.
-        const int W = 2048, H = 1024, L = 10;
+        // Рельеф - g_relief, те же слои: R, G - наклон на восток и на север (t / (1 + |t|)),
+        // B - высота 0..1. Луна - LOLA, Марс - MOLA, слой 3 - Земля (B - маска воды).
+        const int W = 4096, H = 2048, L = 10;
         std::vector<unsigned char> buf((size_t)W * H * 4 * L, 0);
         auto load = [&](const char* name, int comp, int& w, int& h) -> unsigned char* {
             std::string a = std::string("assets/planets/") + name, b = "../" + a;
@@ -148,6 +150,27 @@ void Renderer::Init() {
             if (!px) std::cerr << "planet texture not found: " << name << "\n";
             return px;
         };
+        // в слой W x H с билинейной выборкой (карты 2k растягиваются без ступенек)
+        auto put = [&](unsigned char* dst, const unsigned char* px, int w, int h, int alpha) {
+            for (int y = 0; y < H; y++) {
+                float fy = std::fmax((y + 0.5f) * h / H - 0.5f, 0.0f);
+                int y0 = (int)fy < h - 1 ? (int)fy : h - 1, y1 = y0 + 1 < h - 1 ? y0 + 1 : h - 1;
+                float ty = fy - y0;
+                for (int x = 0; x < W; x++) {
+                    float fx = (x + 0.5f) * w / W - 0.5f;
+                    if (fx < 0.0f) fx += w;
+                    int x0 = (int)fx % w, x1 = (x0 + 1) % w;
+                    float tx = fx - std::floor(fx);
+                    unsigned char* d = dst + ((size_t)y * W + x) * 4;
+                    for (int c = 0; c < 3; c++) {
+                        float a0 = px[((size_t)y0 * w + x0) * 3 + c] * (1 - tx) + px[((size_t)y0 * w + x1) * 3 + c] * tx;
+                        float a1 = px[((size_t)y1 * w + x0) * 3 + c] * (1 - tx) + px[((size_t)y1 * w + x1) * 3 + c] * tx;
+                        d[c] = (unsigned char)(a0 * (1 - ty) + a1 * ty + 0.5f);
+                    }
+                    d[3] = (unsigned char)alpha;
+                }
+            }
+        };
         const char* rgb[] = {"moon.jpg", "mars.jpg", "mercury.jpg", nullptr, "jupiter.jpg",
                              "saturn.jpg", "neptune.jpg", "uranus.jpg", "venus_atmosphere.jpg"};
         for (int l = 0; l < 9; l++) {
@@ -155,12 +178,7 @@ void Renderer::Init() {
             int w, h;
             unsigned char* px = load(rgb[l], 3, w, h);
             if (!px) continue;
-            unsigned char* dst = &buf[(size_t)W * H * 4 * l];
-            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-                const unsigned char* s = px + ((size_t)(y * h / H) * w + (x * w / W)) * 3;
-                unsigned char* d = dst + ((size_t)y * W + x) * 4;
-                d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
-            }
+            put(&buf[(size_t)W * H * 4 * l], px, w, h, 255);
             stbi_image_free(px);
         }
         {
@@ -210,6 +228,45 @@ void Renderer::Init() {
         glGenTextures(1, &earthArr);
         glBindTexture(GL_TEXTURE_2D_ARRAY, earthArr);
         glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, EW, EH, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, eb.data());
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+
+        // рельеф: ровно (наклон 0) там, где карты нет
+        for (size_t k = 0; k < buf.size(); k += 4) { buf[k] = 128; buf[k + 1] = 128; buf[k + 2] = 128; buf[k + 3] = 255; }
+        const char* rel[] = {"moon_relief.jpg", "mars_relief.jpg", nullptr, "earth_relief.jpg"};
+        for (int l = 0; l < 4; l++) {
+            if (!rel[l]) continue;
+            int w, h;
+            unsigned char* px = load(rel[l], 3, w, h);
+            if (!px) continue;
+            put(&buf[(size_t)W * H * 4 * l], px, w, h, 255);
+            stbi_image_free(px);
+        }
+        {
+            // Солнце: карта всей сферы по снимкам SDO (NASA), R - 304 A, G - HMI
+            int w, h;
+            unsigned char* px = load("sun_map.jpg", 3, w, h);
+            glGenTextures(1, &sunMap);
+            glBindTexture(GL_TEXTURE_2D, sunMap);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            if (px) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, px); stbi_image_free(px); }
+            else { unsigned char grey[3] = {128, 200, 0}; glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, grey); }
+            glGenerateMipmap(GL_TEXTURE_2D);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8.0f);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        glGenTextures(1, &reliefArr);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, reliefArr);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, W, H, L, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
         glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -560,6 +617,12 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 9);
     glBindTexture(GL_TEXTURE_2D_ARRAY, earthArr);
     glUniform1i(glGetUniformLocation(progA, "g_earth"), 9);
+    glActiveTexture(GL_TEXTURE0 + 10);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, reliefArr);
+    glUniform1i(glGetUniformLocation(progA, "g_relief"), 10);
+    glActiveTexture(GL_TEXTURE0 + 11);
+    glBindTexture(GL_TEXTURE_2D, sunMap);
+    glUniform1i(glGetUniformLocation(progA, "g_sunMap"), 11);
     {
         // куски газа разорванной звезды (Tde.h)
         if (!tdeTex) {

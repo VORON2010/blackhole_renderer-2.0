@@ -60,6 +60,8 @@ private:
     GLuint skyTex = 0;
     GLuint planetArr = 0;     // карты планет (assets/planets), слои - см. Renderer::Init
     GLuint earthArr = 0;      // Земля 4k: день с облаками и ночь
+    GLuint sunMap = 0;        // карта Солнца по снимкам SDO
+    GLuint reliefArr = 0;     // рельеф планет: наклоны и высота
     GLuint ehtTex = 0;
     GLuint snapArr = 0, snapFbo = 0, snapTex = 0;
     int snapCount = 0, snapNext = 0;

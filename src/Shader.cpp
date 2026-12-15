@@ -131,6 +131,8 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform float g_exposure;\n"
         "uniform sampler2DArray g_earth;\n"
         "uniform sampler2DArray g_planets;\n"
+        "uniform sampler2DArray g_relief;\n"
+        "uniform sampler2D g_sunMap;\n"
         "uniform float g_bhOn;\n"
         "uniform vec4 g_sheet;\n"
         "uniform vec4 g_sheetC;\n"
