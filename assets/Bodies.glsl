@@ -837,11 +837,22 @@ Atm PlanetAtmo(int i) {
     float sd = g_bodyY[i].x;
     // задаём через оптическую толщину по вертикали tau = beta * H
     vec3 tR = vec3(0.0), tM = vec3(0.0), albM = vec3(0.9), tO = vec3(0.0);
-    if (l == 2) { a.hR = 0.001256; a.hM = 0.000188; tR = vec3(0.0465, 0.1085, 0.2649); tM = vec3(0.0048); albM = vec3(0.9); tO = vec3(0.0052, 0.015, 0.0007); a.g = 0.76; }
-    else if (l == 1) { a.hR = 0.00327; a.hM = 0.00327; tR = vec3(0.002, 0.005, 0.012); tM = vec3(0.45, 0.5, 0.58); albM = vec3(0.95, 0.78, 0.6); a.g = 0.65; }
+    // своя атмосфера (сгенерированные планеты, Bodies.h::Genome): толщина Рэлея в долях
+    // земной, высоты, дымка своего цвета
+    bool own = g_bodyA[i].x > 0.0 || g_bodyA[i].z > 0.0;
+    if (own) {
+        // высоту однородной атмосферы берём вдвое больше: та же толщина по вертикали, но
+        // край диска мягче (как видит камера с длинной выдержкой, а не тонкая линия)
+        a.hR = max(g_bodyA[i].y, 1e-4) * 2.0; a.hM = max(g_bodyA[i].w, 1e-4) * 2.0;
+        tR = vec3(0.0465, 0.1085, 0.2649) * g_bodyA[i].x;
+        tM = vec3(g_bodyA[i].z); albM = g_bodyH[i].rgb; a.g = g_bodyH[i].w;
+        if (l == 12 || l == 26 || l == 27) tO = vec3(0.0052, 0.015, 0.0007) * g_bodyA[i].x;
+    }
+    else if (l == 2) { a.hR = 0.001256; a.hM = 0.000188; tR = vec3(0.0465, 0.1085, 0.2649); tM = vec3(0.0048); albM = vec3(0.9); tO = vec3(0.0052, 0.015, 0.0007); a.g = 0.76; }
+    else if (l == 1) { a.hR = 0.00327; a.hM = 0.00327; tR = vec3(0.002, 0.005, 0.012); tM = vec3(0.26, 0.28, 0.31); albM = vec3(0.95, 0.78, 0.6); a.g = 0.65; }
     else if (l == 7) { a.hR = 0.0012; a.hM = 0.0012; tR = vec3(0.06, 0.14, 0.34); tM = vec3(0.35); albM = vec3(0.98, 0.93, 0.78); a.g = 0.7; }
-    else if (l == 3) { a.hR = 0.00039; a.hM = 0.00039; tR = vec3(0.03, 0.07, 0.17); tM = vec3(0.08); albM = vec3(0.95, 0.85, 0.7); a.g = 0.7; }
-    else if (l == 4) { a.hR = 0.001; a.hM = 0.001; tR = vec3(0.03, 0.07, 0.17); tM = vec3(0.12); albM = vec3(0.96, 0.9, 0.75); a.g = 0.7; }
+    else if (l == 3) { a.hR = 0.00039; a.hM = 0.00039; tR = vec3(0.03, 0.07, 0.17); tM = vec3(0.08); albM = vec3(0.95, 0.92, 0.86); a.g = 0.7; }
+    else if (l == 4) { a.hR = 0.001; a.hM = 0.001; tR = vec3(0.03, 0.07, 0.17); tM = vec3(0.12); albM = vec3(0.95, 0.93, 0.87); a.g = 0.7; }
     else if (l == 5) { a.hR = 0.0008; a.hM = 0.0008; tR = vec3(0.07, 0.16, 0.38); tM = vec3(0.03); albM = vec3(0.8, 0.9, 1.0); a.g = 0.7; }
     else if (l == 6) { a.hR = 0.0011; a.hM = 0.0011; tR = vec3(0.06, 0.14, 0.33); tM = vec3(0.04); albM = vec3(0.85, 0.95, 0.95); a.g = 0.7; }
     else if (l == 9) { a.hR = 0.04; a.hM = 0.04; tR = vec3(0.004, 0.009, 0.022); tM = vec3(0.002); a.g = 0.6; }
@@ -864,6 +875,11 @@ Atm PlanetAtmo(int i) {
         albM = g_bodyY[i].y > 600.0 ? vec3(0.6, 0.5, 0.5) : vec3(0.95, 0.88, 0.75); a.g = 0.7;
     } else if (l == 16) { a.hR = 0.001; a.hM = 0.001; tR = vec3(0.07, 0.16, 0.38); tM = vec3(0.03); albM = vec3(0.85, 0.95, 1.0); }
     else return a;
+    // У гигантов цвет карты - уже тот, что видно с орбиты (у Урана и Нептуна синий от
+    // поглощения метаном, а не от рассеяния). Полная рэлеевская толщина поверх него
+    // съедала синий: Уран выходил жёлто-зелёным, белые облака Нептуна - рыжими.
+    // Оставляем рассеяние для каймы у края, а пропускание почти серое.
+    if (l == 3 || l == 4 || l == 5 || l == 6 || l == 15 || l == 16) tR *= 0.3;
     a.on = 1.0;
     a.bR = tR / a.hR;
     a.bMe = tM / a.hM;
@@ -910,6 +926,10 @@ void AtmChord(Atm a, vec3 o, vec3 d, float tA, float tB, vec3 L, float jit, out 
     S = vec3(0.0);
     float mu = dot(d, L);
     float pR = PhaseR(mu), pM = PhaseM(mu, a.g);
+    // в густой дымке случайный сдвиг точек давал зерно по всему диску: там шаги и так
+    // мелкие у поверхности, берём середину шага
+    float thick = max(max(a.bMe.r, a.bMe.g), a.bMe.b) * a.hM;
+    jit = mix(jit, 0.5, smoothstep(0.3, 1.5, thick));
     for (int k = 0; k < N; k++) {
         bool first = k < N / 2;
         float j = float(first ? k : k - N / 2);
@@ -948,7 +968,14 @@ vec3 BodyLight(int self, vec3 p, out vec3 Ldir, out float angL) {
     float Rl = g_bodyP[li].w;
     Ldir = dl / D;
     angL = asin(clamp(Rl / D, 0.0, 1.0));
-    vec3 E = StarLightCol(li) * (Rl * Rl) / max(D * D, Rl * Rl);
+    // глаз (и камера) подстраивается под цвет звезды: у красного карлика облака всё равно
+    // белые, лишь чуть тёплые. Оставляем пятую часть настоящего оттенка.
+    // Яркость - как считает экспозиция на CPU (StarRadiance), цвет - почти белый.
+    float Tl = g_bodyM[li].z;
+    vec3 kc = KelvinToRgb(clamp(Tl, 1200.0, 40000.0));
+    float kl = max(dot(kc, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float rad = pow(clamp(Tl / 5800.0, 0.4, 5.0), 0.35) * 0.85 * g_bodyM[li].w;
+    vec3 E = mix(vec3(1.0), kc / kl, 0.2) * rad * (Rl * Rl) / max(D * D, Rl * Rl);
     float vis = 1.0;
     for (int k = 0; k < g_bodyN; k++) {
         if (k == li || k == self || BodyType(k) != BT_PLANET) continue;
@@ -1516,6 +1543,8 @@ bool MapRelief(int look, out float layer, out float k, out float hr) {
     return false;
 }
 
+vec4 RingTex(int i, float rho, float R, float lod);
+
 // Поверхность планеты: цвет с освещением (без атмосферы на пути к камере).
 // p - точка на поверхности, n - нормаль, V - к камере, Tv - пропускание к камере.
 vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
@@ -1543,8 +1572,10 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         if (abs(dn) > 1e-3) {
             float t = -dot(p - c, S) / dn;
             if (t > 0.0) {
-                float u = (length(p + Ldir * t - c) / R - 1.24) / 1.03;
-                if (u > 0.0 && u < 1.0) Tsun *= 1.0 - 0.85 * textureLod(g_planets, vec3(u, 0.5, 9.0), 2.0).a;
+                // кольцо F в тень не идёт: его тень на диске - едва заметная нитка, а
+                // у нас выходила пунктирной царапиной
+                float rho = length(p + Ldir * t - c);
+                if (rho < 2.3 * R) Tsun *= 1.0 - 0.85 * RingTex(i, rho, R, 2.0).a;
             }
         }
     }
@@ -1554,7 +1585,70 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     float shadow = 1.0;     // тени гор и валов у терминатора
     vec2 uv = PlanetUV(i, q);
     vec3 col;
-    if (look == 2) {
+    // запечённая карта (процедурные планеты, PlanetBake.glsl)
+    float slot = g_bodyK[i].x;
+    bool baked = slot > -0.5;
+    bool gasB = look == 15 || look == 16 || look == 30;
+    if (baked) {
+        float blod = log2(max(fp / (6.2831853 / 2048.0), 1e-3));
+        vec4 ta = textureLod(g_bakeAlb, vec3(uv, slot), blod);
+        vec4 tr = textureLod(g_bakeRel, vec3(uv, slot), blod);
+        alb = ta.rgb;
+        float hS = g_bodyK[i].y;
+        if (look == 14) {
+            // расплав в трещинах и озёрах: светится и сквозь ночь
+            float melt = smoothstep(0.05, 0.6, tr.a);
+            float Tl = 1100.0 + 400.0 * GNoise(q * 40.0 + SeedOff(sd)) * 0.5 + 300.0 * melt;
+            em = KelvinToRgb(Tl) * pow(Tl / 5800.0, 4.0) * 0.85 * melt * clamp((teq - 300.0) / 600.0, 0.5, 1.5);
+            alb *= 1.0 - 0.6 * melt;
+        } else {
+            // вблизи карта крупнее пикселя: край воды ломаем мелким шумом, иначе ступеньки
+            float wn = GFbmL(q * 2600.0 + SeedOff(sd), 4, fp * 2600.0) * clamp(-blod * 0.5, 0.0, 1.0);
+            water = smoothstep(0.2, 0.8, tr.a + 0.22 * wn);
+        }
+        if (gasB && teq > 1200.0) {
+            // горячий юпитер светится сам: ночная сторона тёмно-красная
+            float Tn = teq * 0.85;
+            em = KelvinToRgb(Tn) * pow(Tn / 5800.0, 4.0) * 0.85 * 0.6 * (0.7 + 0.6 * dot(alb, vec3(0.6)));
+        }
+        if (!gasB) {
+            const float K = 1.5;
+            vec2 sl = ReliefSlope(tr.rg) * K;
+            // ближе карты - мелкий рельеф шумом, чтобы вблизи не было мыла
+            float det = clamp(-blod * 0.6, 0.0, 1.0) * (1.0 - water);
+            vec3 o = SeedOff(sd);
+            if (det > 0.0) {
+                vec3 eq = normalize(cross(S, q) + vec3(1e-6));
+                vec3 nq = cross(q, eq);
+                float fq = 900.0, e = max(fp, 2e-5);
+                float a0 = GFbmL(q * fq + o, 6, fp * fq);
+                float aE = GFbmL(normalize(q + eq * e) * fq + o, 6, fp * fq);
+                float aN = GFbmL(normalize(q + nq * e) * fq + o, 6, fp * fq);
+                float amp = 0.25 / fq * (look == 10 || look == 13 ? 1.0 : 0.7);
+                sl += vec2(aE - a0, aN - a0) / e * amp * det;
+                alb *= 1.0 + det * 0.16 * a0;
+            }
+            nN = TiltNormal(n, S, sl);
+            // тени гор у терминатора: высота в сторону звезды
+            if (mu0 < 0.45 && mu0 > -0.06) {
+                vec3 Lt = normalize(Ldir - n * dot(Ldir, n));
+                float tanE = mu0 / sqrt(max(1.0 - mu0 * mu0, 1e-4));
+                float h0 = (tr.b - 0.5) * 2.0 * hS * K;
+                for (int s = 0; s < 5; s++) {
+                    float dist = clamp(fp * (3.0 + 5.0 * float(s) * float(s)), 0.0008, 0.08);
+                    vec3 qs = BodyRot(normalize(n + Lt * dist), S, -rot);
+                    float hs = (textureLod(g_bakeRel, vec3(PlanetUV(i, qs), slot), blod + 1.0).b - 0.5) * 2.0 * hS * K;
+                    // ширина перехода - не меньше шага 8-битной высоты, иначе тени лесенкой
+                    float sw = max(0.0008, hS * K * 0.035);
+                    shadow = min(shadow, smoothstep(-sw, sw, h0 + dist * tanE - (hs - 0.5 * dist * dist)));
+                }
+            }
+        }
+        // облака плывут чуть быстрее поверхности; у планеты с захватом - стоят
+        float drift = g_bodyK[i].z > 0.5 ? 0.0 : iTime * 0.0012;
+        cl = textureLod(g_bakeAlb, vec3(uv + vec2(drift, 0.0), slot), blod).a;
+        cl = smoothstep(0.03, 0.9, cl);
+    } else if (look == 2) {
         float elod = lod;
         vec4 tx = textureLod(g_earth, vec3(uv, 0.0), elod);
         alb = tx.rgb;
@@ -1566,7 +1660,10 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         cl = smoothstep(0.04, 0.85, textureLod(g_earth, vec3(uv + vec2(drift, 0.0), 0.0), elod).a);
     } else if (look <= 8) {
         alb = textureLod(g_planets, vec3(uv, float(PlanetLayer(look))), lod).rgb;
-        if (look == 1) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.85);
+        // карта Марса пересыщена: глазом он охристо-бурый, а не кирпично-алый
+        if (look == 1) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.42) * vec3(1.0, 0.95, 0.9);
+        // Сатурн глазом бледно-золотистый, карта желтее
+        if (look == 4) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.55);
         // Венера глазом - почти ровная кремовая: узоры облаков видны только в ультрафиолете
         if (look == 7) alb = vec3(0.92, 0.86, 0.7) * (0.84 + 0.55 * (dot(alb, vec3(0.3, 0.5, 0.2)) - 0.54));
         // Нептун и Уран - свои облака поверх карты (карта Нептуна пересвечена в синий)
@@ -1604,6 +1701,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
             }
         }
     } else if (look == 9) alb = SurfPluto(q, S, e1);
+    else if (look >= 26) alb = vec3(0.3);
     else if (look == 10) alb = SurfRock(q, sd, fp);
     else if (look == 11) alb = SurfDesert(q, dot(q, S), sd, teq, fp);
     else if (look == 12) { alb = SurfTerra(q, dot(q, S), sd, teq, fp, water); cl = TerraClouds(q, S, e1, sd, fp); }
@@ -1612,7 +1710,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     else if (look >= 17) alb = SurfMoon(look, q, S, e1, sd, lod, fp);
     else alb = SurfGas(q, e1, S, sd, teq, look == 16, fp);
     // рельеф процедурных тел: нормаль по разностям высот, тени у терминатора
-    if (ProcRelief(look) && fp < 0.03) {
+    if (!baked && ProcRelief(look) && fp < 0.03) {
         const float K = 1.6;
         float fade = smoothstep(0.03, 0.01, fp);
         vec3 eq = cross(S, q);
@@ -1641,8 +1739,10 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     // свой оттенок и отражательная способность из панели
     alb *= g_bodyC[i].rgb * g_bodyC[i].w;
 
-    bool airless = look == 0 || look == 8 || look == 9 || look == 10 || look == 13 || (look >= 17 && look != 21);
-    bool giant = look == 3 || look == 4 || look == 5 || look == 6 || look == 15 || look == 16;
+    if (look == 29) water = 0.0;
+    bool giant = look == 3 || look == 4 || look == 5 || look == 6 || look == 15 || look == 16 || look == 30;
+    bool airless = look == 0 || look == 8 || look == 9 || look == 10 || look == 13 || (look >= 17 && look <= 25 && look != 21)
+                || (baked && !giant && A.on < 0.5);
     float mus = SoftMu(mu0, angL);
     // склон к звезде светлее, от неё темнее; дальше терминатора шара свет не заходит
     float muN0 = dot(nN, Ldir);
@@ -1679,13 +1779,24 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         vec3 Lq = BodyRot(Ldir, S, -rot);
         float shift = 0.0015 * sqrt(max(1.0 - mu0 * mu0, 0.0)) / max(mu0, 0.2);
         vec3 qs = normalize(q + (Lq - dot(Lq, q) * q) * shift);
-        float clS = look == 2 ? smoothstep(0.04, 0.85, textureLod(g_earth, vec3(PlanetUV(i, qs), 0.0), lod).a) : TerraClouds(qs, S, e1, sd, fp * 2.0);
+        float clS;
+        if (baked) clS = smoothstep(0.03, 0.9, textureLod(g_bakeAlb, vec3(PlanetUV(i, qs) + vec2(g_bodyK[i].z > 0.5 ? 0.0 : iTime * 0.0012, 0.0), slot), lod).a);
+        else clS = look == 2 ? smoothstep(0.04, 0.85, textureLod(g_earth, vec3(PlanetUV(i, qs), 0.0), lod).a) : TerraClouds(qs, S, e1, sd, fp * 2.0);
         ground *= 1.0 - 0.55 * clS * (1.0 - cl);
         float cmu = SoftMu(mu0 + 0.03, angL + 0.02);
         // верх облаков на высоте ~1-2 шкал: воздуха над ними втрое меньше
         vec3 Tc = A.on > 0.5 ? exp(-SunTau(A, 1.0 + 1.2 * A.hR, mu0)) : vec3(1.0);
         // облака освещены и сверху, и рассеянным в них самих светом - край не чёрный
-        vec3 cloud = vec3(0.92) * (E * Tc * (0.12 + 0.88 * cmu) * smoothstep(-0.06, 0.1, mu0) + E * sky * 1.3);
+        // объём: сторона клуба к звезде светлее, обратная в собственной тени (у
+        // терминатора тени длиннее - рельеф облаков виден сильнее)
+        float clR = clS;
+        if (baked) {
+            float sr = 0.005 * (1.0 + 2.0 * sqrt(max(1.0 - mu0 * mu0, 0.0)));
+            vec3 qr = normalize(q + (Lq - dot(Lq, q) * q) * sr);
+            clR = smoothstep(0.03, 0.9, textureLod(g_bakeAlb, vec3(PlanetUV(i, qr) + vec2(g_bodyK[i].z > 0.5 ? 0.0 : iTime * 0.0012, 0.0), slot), lod + 0.5).a);
+        }
+        float relief = clamp(1.0 + 1.4 * (cl - clR), 0.55, 1.2);
+        vec3 cloud = vec3(0.92) * (E * Tc * (0.12 + 0.88 * cmu) * smoothstep(-0.06, 0.1, mu0) * relief + E * sky * 1.3);
         // путь к камере над облаками короче; потерянный синий частью возвращает многократное рассеяние
         vec3 Tcv = pow(Tv, vec3(0.33));
         Tcv = mix(Tcv, vec3(dot(Tcv, vec3(0.3333))), 0.5);
@@ -1778,11 +1889,106 @@ vec3 EarthGlow(int i, vec3 o, vec3 d, float tA, float tB, vec3 L, float jit) {
     return col;
 }
 
-// Кольцо: от 1.24 до 2.27 радиуса планеты (как у Сатурна). Цвет и непрозрачность.
+// Где кольца (в радиусах планеты): свои у сгенерированных, иначе как у Сатурна.
+vec2 RingRange(int i) { return g_bodyR[i].y > 0.0 ? g_bodyR[i].xy : vec2(1.24, BodyLook(i) == 4 ? 2.345 : 2.27); }
+
+// Свои кольца: сотни колечек и щели между ними, как на снимках «Кассини» -
+// плотность из шума по радиусу на нескольких масштабах, щели расчищены спутниками-пастухами.
+// Мельче пикселя слои не считаем (иначе муар), их среднее остаётся.
+vec4 RingProc(int i, float x, float lod) {
+    vec4 r4 = g_bodyR[i];
+    float u = (x - r4.x) / (r4.y - r4.x);
+    if (u < 0.0 || u > 1.0) return vec4(0.0);
+    float sd = r4.z;
+    // размер пикселя в долях ширины колец
+    float fu = exp2(lod) * 1.03 / 4096.0 / (r4.y - r4.x);
+    float d = 0.5;
+    float f = 4.0, a = 0.32;
+    for (int k = 0; k < 7; k++) {
+        float vis = smoothstep(1.0, 4.0, 1.0 / (f * max(fu, 1e-7)));
+        d += a * GNoise(vec3(u * f, sd * 1.37, float(k) * 3.1)) * vis;
+        f *= 2.6; a *= 0.72;
+    }
+    // щели: узкие, разной ширины
+    for (int k = 0; k < 9; k++) {
+        float fk = float(k);
+        float g = SeedU(sd, 60.0 + fk);
+        float w = mix(0.002, 0.025, SeedU(sd, 70.0 + fk) * SeedU(sd, 71.0 + fk));
+        w = max(w, fu * 0.7);
+        d *= 1.0 - exp(-pow((u - g) / w, 2.0)) * mix(0.7, 1.0, SeedU(sd, 80.0 + fk));
+    }
+    // плотная середина, разреженные края
+    d *= smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.85, u) * (0.6 + 0.6 * sin(3.14159 * pow(u, 0.8)));
+    float op = clamp(d, 0.0, 1.0) * r4.w;
+    // цвет: от ледяного серо-белого до пыльного рыжего; к краям пыльнее
+    vec3 ice = vec3(0.86, 0.84, 0.8), dust = mix(vec3(0.78, 0.52, 0.3), vec3(0.62, 0.45, 0.38), SeedU(sd, 5.0));
+    float mixk = SeedU(sd, 6.0);
+    vec3 col = mix(ice, dust, clamp(mixk + 0.35 * GNoise(vec3(u * 9.0, sd, 7.0)) + 0.3 * (u - 0.5), 0.0, 1.0));
+    col *= 0.85 + 0.3 * GNoise(vec3(u * 40.0, sd, 9.0)) * smoothstep(1.0, 4.0, 1.0 / (40.0 * max(fu, 1e-7)));
+    return vec4(col, op);
+}
+
+// Кольцо: цвет и непрозрачность на расстоянии rho от центра планеты.
+// Узкая щель в кольце: c - радиус, w - ширина (в радиусах планеты), pix - размер пикселя.
+// Если щель уже пикселя, она не пропадает, а размазывается: прозрачность по доле ширины.
+float RingGap(float x, float c, float w, float pix) {
+    float hw = 0.5 * max(w, pix);
+    float inside = 1.0 - smoothstep(hw - 0.3 * pix, hw + 0.3 * pix, abs(x - c));
+    return 1.0 - (w / max(w, pix)) * inside;
+}
+
 vec4 RingTex(int i, float rho, float R, float lod) {
-    float u = (rho / R - 1.24) / 1.03;
+    if (g_bodyR[i].y > 0.0) return RingProc(i, rho / R, lod);
+    float x = rho / R;
+    float u = (x - 1.24) / 1.03;
+    bool sat = BodyLook(i) == 4;
+    // кольцо F (140 180 км): за краем текстуры, ядро ~50 км и пыльная оболочка
+    if (sat && u > 1.0) {
+        float pix = exp2(lod) * 1.03 / 4096.0;
+        float dx = x - 2.326;
+        float s = max(0.0006, pix * 0.7);
+        float a = 0.4 * (0.0006 / s) * exp(-dx * dx / (s * s)) + 0.04 * exp(-pow(dx / 0.006, 2.0));
+        // ядро неровное: сгустки и пряди
+        a *= 0.75 + 0.5 * GNoise(vec3(x * 3000.0, 4.1, 2.3)) * smoothstep(0.003, 0.0005, pix);
+        return vec4(vec3(0.86, 0.83, 0.79), clamp(a, 0.0, 1.0));
+    }
     if (u < 0.0 || u > 1.0) return vec4(0.0);
     vec4 t = textureLod(g_planets, vec3(u, 0.5, 9.0), lod);
+    // В картинке цвет уже умножен на непрозрачность (и до перевода из sRGB): без этого
+    // разреженные кольцо C и деление Кассини выходили почти чёрными, а при наложении
+    // умножались на неё второй раз. Снимаем, и поднимаем до настоящей яркости: кольцо B
+    // почти такое же светлое, как сам Сатурн (I/F ~0.5), чуть теплее.
+    t.rgb = t.rgb / pow(max(t.a, 0.12), 2.2);
+    t.rgb = min(t.rgb * vec3(1.85, 1.72, 1.5), vec3(0.75));
+    // кольцо C и деление Кассини - серые, темнее (в картинке синеватые)
+    float lumR = dot(t.rgb, vec3(0.3, 0.55, 0.15));
+    float grey = 1.0 - smoothstep(1.5, 1.56, x) + smoothstep(1.95, 1.97, x) * (1.0 - smoothstep(2.01, 2.03, x));
+    t.rgb = mix(mix(vec3(lumR), t.rgb, 0.8), vec3(lumR) * vec3(0.95, 0.95, 0.97) * 0.75, grey);
+    if (sat) {
+        float pix = exp2(lod) * 1.03 / 4096.0;
+        // Тысячи колечек, которых нет в текстуре (точка ~15 км): шум по радиусу, октавы
+        // появляются, только когда пиксель меньше их шага - вдали не рябит.
+        float fn = 0.0, f = 4000.0, a = 0.5;
+        for (int k = 0; k < 6; k++) {
+            float vis = smoothstep(0.5, 0.12, pix * f);
+            fn += a * GNoise(vec3(x * f, float(k) * 3.1, 1.7)) * vis;
+            f *= 2.3; a *= 0.72;
+        }
+        // в плотном кольце B колечки видны по яркости, в прозрачных C и A - по плотности
+        t.rgb *= 1.0 + 0.28 * fn;
+        t.a = clamp(t.a * (1.0 + 0.6 * fn * (1.0 - 0.6 * t.a)), 0.0, 1.0);
+        // плато кольца C: ступеньки плотности с резкими краями
+        if (x < 1.527) {
+            float pl = smoothstep(0.55, 0.62, GNoise(vec3(x * 160.0, 9.0, 4.0)) * 0.5 + 0.5);
+            t.a = clamp(t.a * (1.0 + 1.2 * pl), 0.0, 1.0);
+        }
+        // щели по данным «Кассини» (радиусы / 60 268 км)
+        t.a *= RingGap(x, 1.2909, 0.0025, pix);   // Коломбо
+        t.a *= RingGap(x, 1.4517, 0.0045, pix);   // Максвелл
+        t.a *= RingGap(x, 1.9590, 0.0047, pix);   // Гюйгенс (в делении Кассини)
+        t.a *= RingGap(x, 2.2165, 0.0054, pix);   // Энке
+        t.a *= RingGap(x, 2.2647, 0.0007, pix);   // Килер
+    }
     if (BodyLook(i) != 4) {
         // у чужих гигантов кольца свои: другой оттенок и плотность
         float sd = g_bodyY[i].x;
@@ -1996,7 +2202,8 @@ vec4 BodiesColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float jit, out bo
                     float t = dot(g_bodyP[i].xyz - A, S) / dn;
                     if (t > tCur && t <= len && t < tBest) {
                         float rho = length(A + Dn * t - g_bodyP[i].xyz) / R;
-                        if (rho > 1.24 && rho < 2.27) { tBest = t; iBest = i; kind = 2; }
+                        vec2 rr = RingRange(i);
+                        if (rho > rr.x && rho < rr.y) { tBest = t; iBest = i; kind = 2; }
                     }
                 }
             }

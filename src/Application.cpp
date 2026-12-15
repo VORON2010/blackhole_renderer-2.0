@@ -175,8 +175,18 @@ bool Application::ApplySet(const char* kv) {
     if (k == "fdims") { state.fracDims = (int)v; return true; }
     if (k == "sky") { state.skyMode = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
+    // юлианская дата для Солнечной системы (ставить до bodies=4)
+    if (k == "jd") { state.jd = v; return true; }
     if (k == "bg") { state.showBackground = v > 0.5f; return true; }
-    if (k == "bodies") { bodies::Preset(state, (int)v); return true; }
+    if (k == "bodies") {
+        bodies::Preset(state, (int)v);
+        // список тел - для тестов из командной строки (номер для bodyview)
+        for (int i = 0; i < (int)state.bodies.size(); i++) {
+            const Body& b = state.bodies[i];
+            std::cerr << i << " " << b.name << " look " << b.look << " teq " << (int)b.teqBake << " R " << b.radius * 1000.0f << " km\n";
+        }
+        return true;
+    }
     if (k == "bodyadd") { state.bodyAddRequest = (int)v; return true; }
     if (k == "bodyview") { state.bodyViewRequest = (int)v; return true; }
     if (k == "bh") { state.bhOn = v > 0.5f; return true; }
@@ -496,6 +506,7 @@ bool Application::Init(int argc, char** argv) {
         return false;
     }
     if (!shotPath.empty() && !panelArg) state.showSettings = false;
+    if (!shotPath.empty()) state.bakeAll = true;
     if (!glfwInit()) return false;
     if (!shotPath.empty()) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -586,8 +597,9 @@ void Application::Run() {
         }
         if (state.bodyPresetRequest >= 0) {
             bodies::Preset(state, state.bodyPresetRequest);
+            // кольца J1407b - сразу к планете, остальное - вся сцена
+            if (!shotCam) state.bodyViewRequest = state.bodyPresetRequest == 8 ? 1 : 100;
             state.bodyPresetRequest = -1;
-            if (!shotCam) state.bodyViewRequest = 100;   // вся сцена
         }
         if (!state.bhOn) { state.binary = false; state.starOn = false; state.tdeOn = false; }
         if (state.bodyAddRequest >= 0 && (int)state.bodies.size() < bodies::kMax) {
@@ -640,7 +652,7 @@ void Application::Run() {
                 const Body& b = state.bodies[vi];
                 for (int i = 0; i < 3; i++) c[i] = (float)b.pos[i];
                 if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) D = std::fmax(1.15f * b.beamLen, 14.0f);
-                else if (b.type == bodies::Planet) D = (bodies::HasRings(b) ? 7.0f : 4.0f) * b.radius;
+                else if (b.type == bodies::Planet) D = (bodies::HasRings(b) ? std::fmax(7.0f, 2.4f * b.ring[1]) : 4.0f) * b.radius;
                 else if (b.type == bodies::WhiteDwarf) D = 12.0f * b.radius;
                 else D = 5.5f * b.radius;
                 if (viewDist > 0.0f) D = viewDist * b.radius;

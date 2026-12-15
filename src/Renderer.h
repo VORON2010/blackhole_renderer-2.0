@@ -62,6 +62,16 @@ private:
     GLuint earthArr = 0;      // Земля 4k: день с облаками и ночь
     GLuint sunMap = 0;        // карта Солнца по снимкам SDO
     GLuint reliefArr = 0;     // рельеф планет: наклоны и высота
+    // запечённые процедурные планеты (PlanetBake.glsl): цвет+облака и рельеф, по слою на планету
+    static const int BAKE_W = 2048, BAKE_H = 1024, BAKE_N = 12;
+    GLuint bakeProg = 0, bakeAlb = 0, bakeRel = 0, bakeHeight = 0, bakeFbo0 = 0, bakeFbo1 = 0;
+    unsigned long long bakeKey[BAKE_N] = {};
+    int bakeLastUse[BAKE_N] = {};
+    int bakeSlotOf[64];
+    int bakeFrame = 0;
+    void InitBake();
+    void UpdateBakes(SimulationState& state);
+    void BakePlanet(const Body& b, int slot);
     GLuint ehtTex = 0;
     GLuint snapArr = 0, snapFbo = 0, snapTex = 0;
     int snapCount = 0, snapNext = 0;

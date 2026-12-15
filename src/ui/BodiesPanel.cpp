@@ -1,3 +1,4 @@
+#include <cstring>
 #include "BodiesPanel.h"
 #include <imgui.h>
 #include <cmath>
@@ -31,8 +32,14 @@ void BodiesPanel::Draw(SimulationState& state) {
     ImGui::TextDisabled(u8"Готовые сцены:");
     for (int i = 0; i < bodies::kPresets; i++) {
         if (i % 3 != 0) ImGui::SameLine();
-        if (ImGui::Button(bodies::PresetName(i))) state.bodyPresetRequest = i;
+        if (ImGui::Button(bodies::PresetName(i))) {
+            // случайная система: каждое нажатие - новая
+            if (i == 7) state.addSeed = (int)(((unsigned)state.addSeed * 1103515245u + 12345u) % 1000000u);
+            state.bodyPresetRequest = i;
+        }
     }
+    if (state.realUnits && !state.bodies.empty() && state.bodies[0].type == bodies::Star && std::strcmp(state.bodies[0].name, u8"Солнце") != 0)
+        ImGui::TextDisabled(u8"система %s, зерно %d", state.bodies[0].name, state.addSeed);
     if (state.realUnits) {
         // реальный масштаб: дата, ускорение времени, кто в кадре
         int d, m, y, hh, mm;
@@ -195,12 +202,23 @@ void BodiesPanel::Draw(SimulationState& state) {
     if (b.type == bodies::Planet) ImGui::SliderFloat(u8"Отражает света##b", &b.albedo, 0.1f, 2.0f, "%.2f");
     if (b.type == bodies::Planet) {
         if (ImGui::BeginCombo(u8"Вид##b", bodies::LookName(b.look))) {
-            for (int l = 0; l < bodies::kLooks; l++) if (ImGui::Selectable(bodies::LookName(l), b.look == l)) b.look = l;
+            for (int l = 0; l < bodies::kLooks; l++) if (ImGui::Selectable(bodies::LookName(l), b.look == l)) {
+                b.look = l;
+                if (bodies::Baked(l)) {
+                    // поверхность и атмосфера под новый вид, климат - по месту, где тело сейчас
+                    b.teqBake = b.teq > 0.0f ? b.teq : 288.0f;
+                    bodies::Rng rg((uint32_t)b.seed * 7u + 3u);
+                    bodies::Genome(b, b.mass / bodies::kMearth, rg);
+                } else { for (float& a : b.atm) a = 0.0f; }
+            }
             ImGui::EndCombo();
         }
         if (b.look >= bodies::PRock) {
             ImGui::SameLine();
-            if (ImGui::SmallButton(u8"другая")) b.seed = (int)((unsigned)b.seed * 1103515245u + 12345u) & 0x7fffffff;
+            if (ImGui::SmallButton(u8"другая")) {
+                b.seed = (int)((unsigned)b.seed * 1103515245u + 12345u) & 0x7fffffff;
+                if (bodies::Baked(b.look)) { bodies::Rng rg((uint32_t)b.seed * 7u + 3u); bodies::Genome(b, b.mass / bodies::kMearth, rg); }
+            }
         }
     }
     ImGui::SliderFloat(u8"Наклон оси, °##b", &b.axisTilt, 0.0f, 180.0f, "%.0f");

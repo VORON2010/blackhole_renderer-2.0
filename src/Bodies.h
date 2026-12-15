@@ -29,8 +29,28 @@ enum Look {
     // спутники (рисуются в шейдере по снимкам «Вояджеров», «Галилео», «Кассини», «Новых горизонтов»)
     LIo = 17, LEuropa = 18, LGanymede = 19, LCallisto = 20, LTitan = 21, LEnceladus = 22, LTriton = 23,
     LCharon = 24, LIcyMoon = 25,
-    kLooks = 26
+    // ещё процедурные: океан без суши, «глаз» (приливный захват), замёрзший целиком,
+    // под сплошными облаками (как Венера), мини-нептун
+    POcean = 26, PEyeball = 27, PSnowball = 28, PHazy = 29, PSubNeptune = 30,
+    kLooks = 31
 };
+
+// Процедурные виды, которые запекаются в карту (PlanetBake.glsl).
+inline bool Baked(int l) { return (l >= PRock && l <= PIceGiant) || (l >= POcean && l < kLooks); }
+inline bool Gaseous(int l) { return l == PGas || l == PIceGiant || l == PSubNeptune; }
+// радиус в км (в реальном масштабе 1 единица = 1000 км; в условном - тоже так считаем)
+inline float BakeRkm(const Body& b) { return b.radius * 1000.0f; }
+// перепад высот гор в радиусах (как Relief() в PlanetBake.glsl)
+inline float BakeRelief(const Body& b) { float r = 9.0f / std::fmax(BakeRkm(b), 300.0f); return r < 0.0006f ? 0.0006f : (r > 0.012f ? 0.012f : r); }
+// какой перепад высот кладётся в 8 бит рельефа
+inline float BakeHScale(const Body& b) {
+    if (!Baked(b.look)) return 0.0f;
+    if (Gaseous(b.look)) return 1.0f;
+    float rel = BakeRelief(b);
+    float crk = std::fmin(std::fmax(rel / 0.004f, 0.2f), 1.0f);
+    if (b.look == PRock || b.look == PDesert || b.look == PIce) return std::fmax(0.035f * crk, 2.5f * rel);
+    return 1.8f * rel;
+}
 
 // единицы реального масштаба
 static const double kUnitKm = 1000.0;
@@ -57,7 +77,9 @@ inline const char* LookName(int l) {
                                     u8"каменная без воздуха", u8"пустынная", u8"с океанами и жизнью", u8"ледяная", u8"лавовая",
                                     u8"газовый гигант", u8"ледяной гигант",
                                     u8"Ио", u8"Европа", u8"Ганимед", u8"Каллисто", u8"Титан", u8"Энцелад", u8"Тритон",
-                                    u8"Харон", u8"ледяной спутник"};
+                                    u8"Харон", u8"ледяной спутник",
+                                    u8"океан без суши", u8"«глаз» (одной стороной к звезде)", u8"замёрзшая целиком",
+                                    u8"под сплошными облаками", u8"мини-нептун"};
     return (l >= 0 && l < kLooks) ? n[l] : "";
 }
 
@@ -99,7 +121,7 @@ inline bool Emits(const Body& b) { return b.type == Star || b.type == WhiteDwarf
 
 // Есть ли у планеты кольца.
 inline bool HasRings(const Body& b) {
-    return b.type == Planet && (b.look == LSaturn || ((b.look == PGas || b.look == PIceGiant) && b.seed % 3 == 0));
+    return b.type == Planet && (b.look == LSaturn || b.ring[1] > 0.0f);
 }
 
 // Притягивающие центры, кроме самих тел: дыры.
@@ -242,6 +264,28 @@ inline float Teq(const SimulationState& s, const double p[3], int skip) {
     return t;
 }
 
+inline void Axes(const Body& b, float spin[3], float mag[3]);
+inline void Meridian(const Body& b, const float spin[3], float e1[3]);
+inline int MainLight(const SimulationState& s, const double p[3], int skip, double& E);
+
+// Приливный захват: нулевой меридиан всегда смотрит на звезду (у «глаза» там океан).
+inline void LockFaces(SimulationState& s) {
+    for (int i = 0; i < (int)s.bodies.size(); i++) {
+        Body& b = s.bodies[i];
+        if (!b.locked) continue;
+        double E; int li = MainLight(s, b.pos, i, E);
+        if (li < 0) continue;
+        float sp[3], mg[3], e1[3];
+        Axes(b, sp, mg);
+        Meridian(b, sp, e1);
+        float e2[3] = {sp[1] * e1[2] - sp[2] * e1[1], sp[2] * e1[0] - sp[0] * e1[2], sp[0] * e1[1] - sp[1] * e1[0]};
+        double d[3]; for (int k = 0; k < 3; k++) d[k] = s.bodies[li].pos[k] - b.pos[k];
+        double x = d[0] * e1[0] + d[1] * e1[1] + d[2] * e1[2], y = d[0] * e2[0] + d[1] * e2[1] + d[2] * e2[2];
+        double ph = std::atan2(y, x);
+        b.rotPhase = (float)(ph < 0.0 ? ph + 6.283185307 : ph);
+    }
+}
+
 // Шаг: Верле с подшагами по самому быстрому телу. Возвращает число съеденных дырой.
 inline int Step(SimulationState& s, float dt) {
     std::vector<Body>& bs = s.bodies;
@@ -261,6 +305,7 @@ inline int Step(SimulationState& s, float dt) {
         b.age += dt;
     }
     for (int i = 0; i < (int)bs.size(); i++) if (bs[i].type == Planet) bs[i].teq = Teq(s, bs[i].pos, i);
+    LockFaces(s);
     if (bs.empty() || !run) return 0;
     Attractor hs[2]; int nh = Holes(s, hs);
     double tu = simDt;
@@ -436,9 +481,117 @@ inline double PlanetRadiusRe(double me) {
     return 11.2 * std::pow(me / 318.0, -0.04);
 }
 
+// Шкала высот атмосферы: H = kT / (mu m g), в долях радиуса. g - в земных, T - К.
+inline float ScaleH(double me, double rkm, double T, double mu) {
+    double g = me / std::pow(rkm / 6371.0, 2.0);
+    double Hkm = 8.5 * (T / 255.0) * (28.97 / mu) / std::fmax(g, 0.05);
+    return (float)(Hkm / rkm);
+}
+
+// Вид каменной планеты по температуре: что там может быть, с какими шансами.
+inline int RockyLook(double me, double teq, bool locked, Rng& r) {
+    double u = r.U();
+    if (teq > 900.0) return PLava;
+    if (me < 0.02) return teq < 150.0 ? PIce : PRock;
+    if (me < 0.25) {
+        if (teq > 700.0) return PLava;
+        if (teq < 170.0) return u < 0.55 ? PIce : PRock;
+        return u < 0.5 ? PDesert : PRock;
+    }
+    if (teq > 380.0) return u < 0.55 ? PHazy : (u < 0.85 ? PDesert : PRock);
+    if (teq < 180.0) return u < 0.45 ? PSnowball : (u < 0.75 ? PIce : PDesert);
+    if (locked && teq > 190.0 && teq < 330.0) return u < 0.7 ? PEyeball : (u < 0.85 ? PHazy : PDesert);
+    if (teq > 320.0) return u < 0.45 ? PHazy : (u < 0.75 ? PDesert : POcean);
+    // зона жизни
+    if (u < 0.42) return PTerra;
+    if (u < 0.62) return POcean;
+    if (u < 0.8) return PDesert;
+    if (u < 0.9) return PHazy;
+    return teq < 245.0 ? PSnowball : PTerra;
+}
+
+// Параметры поверхности и атмосферы под вид: всё случайное, но в границах того,
+// что бывает (или могло бы быть) у настоящих планет.
+inline void Genome(Body& b, double me, Rng& r) {
+    double rkm = b.radius * 1000.0;
+    double T = std::fmax((double)b.teqBake, 40.0);
+    for (float& g : b.gen) g = 0.0f;
+    for (float& a : b.atm) a = 0.0f;
+    b.gen[1] = (float)r.R(0.25, 1.0);
+    b.gen[3] = (float)r.U();
+    b.gen[4] = (float)r.U();
+    b.gen[7] = (float)r.U();
+    auto air = [&](double rayl, double mu, double haze, double hazeH, float cr, float cg, float cb, float g) {
+        b.atm[0] = (float)rayl; b.atm[1] = ScaleH(me, rkm, T, mu);
+        b.atm[2] = (float)haze; b.atm[3] = b.atm[1] * (float)hazeH;
+        b.atm[4] = cr; b.atm[5] = cg; b.atm[6] = cb; b.atm[7] = g;
+    };
+    switch (b.look) {
+        case PTerra: case POcean: case PEyeball: case PSnowball: {
+            bool ocean = b.look == POcean;
+            b.gen[0] = (float)(ocean ? r.R(0.93, 0.985) : (b.look == PSnowball ? r.R(0.55, 0.85) : r.R(0.45, 0.8)));
+            b.gen[2] = r.U() < 0.15 ? (float)r.R(0.1, 0.5) : 0.0f;
+            // растительность: чаще зелёная, иногда бордовая, жёлтая или почти чёрная
+            b.gen[4] = (float)(r.U() < 0.7 ? r.R(0.0, 0.6) : r.R(0.62, 1.0));
+            b.gen[5] = (float)(ocean ? r.R(0.55, 0.85) : r.R(0.3, 0.75));
+            b.gen[6] = (float)(b.look == PSnowball ? r.R(0.0, 0.25) : (r.U() < 0.8 ? r.R(0.6, 1.0) : r.R(0.0, 0.35)));
+            double rayl = r.LogR(0.6, 2.4);
+            air(rayl, 29.0, r.R(0.003, 0.015), 0.15, 0.9f, 0.9f, 0.9f, 0.76f);
+            // парниковый эффект: средняя температура у поверхности (у Земли 288 К при 255)
+            double Ts = b.look == PSnowball ? r.R(215.0, 250.0) : (b.look == PEyeball ? T + 30.0 : r.R(272.0, 298.0));
+            b.gen[7] = (float)(std::fmin(std::fmax(Ts - T, 5.0), 120.0) / 100.0);
+            break;
+        }
+        case PDesert:
+            b.gen[2] = (float)r.R(0.2, 1.0);
+            b.gen[5] = (float)r.R(0.0, 0.7);
+            air(r.LogR(0.02, 0.4), 43.0, r.R(0.15, 0.7), 1.0, 0.95f, (float)r.R(0.7, 0.85), (float)r.R(0.5, 0.65), 0.65f);
+            break;
+        case PHazy: {
+            b.gen[0] = 0.2f; b.gen[6] = 0.0f; b.gen[5] = 1.0f;
+            // серная (кремовая, как Венера) или органическая (рыжая, как Титан) дымка
+            // у Титана сквозь дымку видно поверхность, у Венеры - только облака
+            bool org = r.U() < 0.4 || T < 250.0;
+            if (org) { b.gen[5] = 0.2f; b.gen[0] = (float)r.R(0.15, 0.35); air(r.R(1.0, 2.5), 28.0, r.R(0.5, 1.1), 2.0, 0.97f, 0.66f, 0.3f, 0.6f); }
+            else air(r.R(1.5, 3.0), 44.0, r.R(0.4, 0.9), 1.0, 0.98f, 0.93f, 0.8f, 0.7f);
+            break;
+        }
+        case PRock: b.gen[2] = (float)r.R(0.4, 1.0); break;
+        case PIce: b.gen[2] = (float)r.R(0.0, 1.0); break;
+        case PLava:
+            air(0.15, 44.0, 0.15, 1.0, 0.7f, 0.55f, 0.45f, 0.6f);
+            break;
+        case PGas: {
+            // кольца: обычные (как у Сатурна) у трети холодных гигантов, гигантская система
+            // (как у J1407 b) - редко
+            if (T < 700.0 && r.U() < 0.35) { b.ring[0] = (float)r.R(1.25, 1.6); b.ring[1] = (float)r.R(2.0, 3.4); b.ring[2] = (float)r.R(1.0, 900.0); b.ring[3] = (float)r.R(0.5, 1.0); }
+            else if (r.U() < 0.05) { b.ring[0] = (float)r.R(1.6, 3.0); b.ring[1] = (float)r.R(25.0, 70.0); b.ring[2] = (float)r.R(1.0, 900.0); b.ring[3] = (float)r.R(0.6, 0.95); }
+            // необычная дымка в верхних облаках (фиолетовая, синяя, бирюзовая, розовая)
+            b.gen[7] = (float)(r.U() < 0.4 ? r.R(0.56, 1.0) : r.R(0.0, 0.5));
+            float cr = 0.95f, cg = 0.88f, cb = 0.75f;
+            if (T > 1400.0) { cr = 0.6f; cg = 0.5f; cb = 0.5f; }
+            else if (T > 900.0) { cr = 0.4f; cg = 0.32f; cb = 0.32f; }
+            else if (T > 350.0) { cr = 0.75f; cg = 0.85f; cb = 0.98f; }
+            else if (T > 160.0) { cr = 0.95f; cg = 0.95f; cb = 0.96f; }
+            air(0.65, 2.3, 0.1, 1.0, cr, cg, cb, 0.7f);
+            b.atm[1] = 0.0006f; b.atm[3] = 0.0006f;
+            break;
+        }
+        case PIceGiant:
+            if (r.U() < 0.3) { b.ring[0] = (float)r.R(1.4, 1.8); b.ring[1] = (float)r.R(1.9, 2.6); b.ring[2] = (float)r.R(1.0, 900.0); b.ring[3] = (float)r.R(0.25, 0.7); }
+            air(1.45, 2.6, 0.03, 1.0, 0.85f, 0.95f, 1.0f, 0.7f);
+            b.atm[1] = 0.001f; b.atm[3] = 0.001f;
+            break;
+        case PSubNeptune:
+            air(1.2, 2.5, r.R(0.25, 0.8), 1.0, 0.9f, 0.92f, 0.95f, 0.7f);
+            b.atm[1] = 0.002f; b.atm[3] = 0.002f;
+            break;
+    }
+}
+
 // Тело по одной массе (в массах Земли): звезда главной последовательности, коричневый
 // карлик или планета, вид - по массе и температуре там, где она окажется.
-inline Body MakeByMass(double me, uint32_t seed, float teq) {
+inline Body MakeByMass(double me, uint32_t seed, float teq, bool locked = false) {
     Rng r(seed);
     Body b = Make(Planet);
     b.seed = (int)(seed & 0x7fffffff);
@@ -474,21 +627,26 @@ inline Body MakeByMass(double me, uint32_t seed, float teq) {
         return b;
     }
     b.mass = (float)(me * kMearth);
-    b.radius = (float)(PlanetRadiusRe(me) * kRearth * r.R(0.93, 1.07));
+    double re = PlanetRadiusRe(me);
     int look;
-    if (me < 0.02) look = teq < 130.0f ? PIce : PRock;
-    else if (me < 0.5) look = teq > 700.0f ? PLava : (teq < 150.0f ? PIce : (r.U() < 0.45 ? PDesert : PRock));
-    else if (me < 8.0) {
-        if (teq > 700.0f) look = PLava;
-        else if (teq > 200.0f && teq < 340.0f) look = r.U() < 0.75 ? PTerra : PDesert;
-        else if (teq < 170.0f) look = PIce;
-        else look = PDesert;
-    } else if (me < 40.0) look = PIceGiant;
+    double u = r.U();
+    if (me < 2.5) look = RockyLook(me, teq, locked, r);
+    else if (me < 10.0) look = u < 0.4 ? RockyLook(me, teq, locked, r) : PSubNeptune;
+    else if (me < 40.0) look = (teq > 500.0 || u < 0.3) ? PSubNeptune : PIceGiant;
     else look = PGas;
+    // каменная суперземля плотнее, чем по общей зависимости (там и мини-нептуны)
+    if (me >= 2.5 && !Gaseous(look)) re = 1.07 * std::pow(me, 0.27);
+    // горячие юпитеры раздуты
+    if (look == PGas && teq > 1000.0) re *= 1.0 + 0.35 * std::fmin((teq - 1000.0) / 1000.0, 1.0);
+    b.radius = (float)(re * kRearth * r.R(0.95, 1.05));
     b.look = look;
     b.teq = teq;
-    bool giant = look == PGas || look == PIceGiant;
+    b.teqBake = teq;
+    b.locked = locked && !Gaseous(look);
+    if (b.locked) b.axisTilt = (float)r.R(0.0, 3.0);
+    bool giant = Gaseous(look);
     b.period = (float)((giant ? r.R(9.0, 18.0) : r.R(14.0, 40.0)) * 3600.0);
+    Genome(b, me, r);
     std::snprintf(b.name, sizeof(b.name), u8"Планета %.3g M⊕", me);
     return b;
 }
@@ -677,43 +835,159 @@ inline void SolarSystem(SimulationState& s) {
     s.bodySel = earthIdx;
 }
 
-// Случайная звёздная система: звезда и планеты, вид каждой - по массе и температуре.
+// Каталожное имя звезды, как у настоящих систем с планетами.
+inline void CatalogName(Rng& r, char* out, size_t n) {
+    int k = (int)(r.U() * 7.0);
+    switch (k) {
+        case 0: std::snprintf(out, n, "Kepler-%d", 100 + (int)(r.U() * 1900)); break;
+        case 1: std::snprintf(out, n, "HD %d", 1000 + (int)(r.U() * 229000)); break;
+        case 2: std::snprintf(out, n, "GJ %d", 100 + (int)(r.U() * 1200)); break;
+        case 3: std::snprintf(out, n, "TOI-%d", 100 + (int)(r.U() * 6000)); break;
+        case 4: std::snprintf(out, n, "K2-%d", 10 + (int)(r.U() * 400)); break;
+        case 5: std::snprintf(out, n, "LHS %d", 1000 + (int)(r.U() * 3000)); break;
+        default: std::snprintf(out, n, "WASP-%d", 10 + (int)(r.U() * 190)); break;
+    }
+}
+
+// Случайная звёздная система. Сначала - какая звезда (красные карлики встречаются
+// чаще всего), потом - какой «архитектуры» система: плотная цепочка мелких планет
+// у красного карлика (как TRAPPIST-1), горячий юпитер, суперземли и мини-нептуны
+// (самый частый тип у Kepler) или как наша. Вид каждой планеты - по массе,
+// температуре и случаю; у гигантов - спутники.
 inline void RandomSystem(SimulationState& s, uint32_t seed) {
     s.bodies.clear();
     s.bhOn = false; s.binary = false; s.realUnits = true;
     Rng r(seed);
-    double ms = r.LogR(0.35, 1.6);
+    double u = r.U(), ms;
+    if (u < 0.32) ms = r.R(0.12, 0.5);         // M
+    else if (u < 0.6) ms = r.R(0.5, 0.82);     // K
+    else if (u < 0.88) ms = r.R(0.82, 1.15);   // G
+    else ms = r.R(1.15, 1.6);                  // F
     Body st = MakeByMass(ms * 332946.0, seed ^ 0x9e3779b9u, 0.0f);
+    char sys[24];
+    CatalogName(r, sys, sizeof(sys));
+    std::snprintf(st.name, sizeof(st.name), "%s", sys);
     s.bodies.push_back(st);
     double L = (double)st.radius * st.radius / (kRsun * kRsun) * std::pow(st.temp / 5772.0, 4.0);
-    double snow = 2.7 * std::sqrt(L) * kAU;
-    double a = r.R(0.25, 0.45) * std::sqrt(L) * kAU;
-    int np = 4 + (int)(r.U() * 4.0);
-    for (int k = 0; k < np && (int)s.bodies.size() < kMax - 2; k++) {
-        double me = a < snow ? r.LogR(0.05, 6.0) : (r.U() < 0.6 ? r.LogR(8.0, 1200.0) : r.LogR(0.05, 3.0));
-        double ang = r.R(0.0, 6.2831853), inc = r.R(-0.04, 0.04);
+    double sl = std::sqrt(L);
+    double snow = 2.7 * sl * kAU;
+    double amin = 3.0 * st.radius;
+
+    // орбиты (а.е.) и массы (земные)
+    struct Pl { double a, me; };
+    std::vector<Pl> pl;
+    double au = r.U();
+    if (ms < 0.5 && au < 0.45) {
+        // плотная цепочка: резонансы, периоды относятся как 1.3-1.6
+        int n = 5 + (int)(r.U() * 3.0);
+        double a = r.R(0.010, 0.02) * std::sqrt(ms / 0.1);
+        for (int k = 0; k < n; k++) { pl.push_back({a, r.LogR(0.3, 1.8)}); a *= std::pow(r.R(1.3, 1.65), 2.0 / 3.0); }
+    } else if (au < 0.62) {
+        // суперземли и мини-нептуны близко к звезде
+        int n = 3 + (int)(r.U() * 4.0);
+        double a = r.R(0.04, 0.09) * std::pow(ms, 0.5);
+        for (int k = 0; k < n; k++) { pl.push_back({a, r.LogR(1.2, 16.0)}); a *= r.R(1.35, 1.9); }
+        if (r.U() < 0.4) pl.push_back({r.R(1.5, 4.0) * sl, r.LogR(60.0, 900.0)});
+    } else if (au < 0.8) {
+        // горячий юпитер и холодные соседи далеко
+        pl.push_back({r.R(0.025, 0.06) * std::pow(ms, 0.33), r.LogR(100.0, 1500.0)});
+        int n = 1 + (int)(r.U() * 3.0);
+        double a = r.R(0.8, 1.6) * sl;
+        for (int k = 0; k < n; k++) { pl.push_back({a, r.U() < 0.5 ? r.LogR(10.0, 40.0) : r.LogR(80.0, 1000.0)}); a *= r.R(1.6, 2.4); }
+    } else {
+        // как Солнечная: каменные внутри, за снеговой линией - гиганты
+        int n = 5 + (int)(r.U() * 4.0);
+        double a = r.R(0.3, 0.45) * sl;
+        bool first = true;
+        for (int k = 0; k < n; k++) {
+            double me;
+            if (a * kAU < snow) me = r.LogR(0.05, 3.0);
+            else if (first) { me = r.LogR(80.0, 1200.0); first = false; }
+            else me = r.U() < 0.55 ? r.LogR(10.0, 30.0) : r.LogR(40.0, 400.0);
+            pl.push_back({a, me});
+            a *= r.R(1.5, 2.0);
+        }
+    }
+
+    int baked = 0;
+    char letter = 'b';
+    for (const Pl& P : pl) {
+        if ((int)s.bodies.size() >= kMax - 1 || baked >= 12) break;
+        double a = std::fmax(P.a * kAU, amin);
+        double ang = r.R(0.0, 6.2831853), inc = r.R(-0.03, 0.03);
         double p[3] = {a * std::cos(ang), a * std::sin(inc) * std::sin(ang), a * std::sin(ang) * std::cos(inc)};
-        Body b = MakeByMass(me, r.Next(), Teq(s, p, -1));
+        // приливный захват: время ~ a^6 / M^2 - у близких к звезде планет он быстрый
+        bool locked = P.a < 0.12 * std::pow(ms, 0.4);
+        Body b = MakeByMass(P.me, r.Next(), Teq(s, p, -1), locked);
         for (int i = 0; i < 3; i++) b.pos[i] = p[i];
+        std::snprintf(b.name, sizeof(b.name), "%s %c", sys, letter++);
         s.bodies.push_back(b);
-        CircularVelocity(s, s.bodies.back().pos, (int)s.bodies.size() - 1, s.bodies.back().vel);
-        // у гиганта иногда спутник
-        if (me > 15.0 && (int)s.bodies.size() < kMax - 1 && r.U() < 0.7) {
-            const Body pl = s.bodies.back();
-            double mm = r.LogR(0.002, 0.03);
-            double dm = pl.radius * r.R(6.0, 18.0);
+        int pi = (int)s.bodies.size() - 1;
+        CircularVelocity(s, s.bodies.back().pos, pi, s.bodies.back().vel);
+        if (Baked(b.look)) baked++;
+        // спутники у гигантов: ближний иногда вулканический (приливный нагрев, как Ио)
+        int nm = 0;
+        if (P.me > 40.0) nm = (int)(r.U() * 4.0);
+        else if (P.me > 10.0) nm = (int)(r.U() * 2.5);
+        double dm = s.bodies[pi].radius * r.R(4.0, 7.0);
+        static const char* roman[] = {"I", "II", "III", "IV"};
+        for (int k = 0; k < nm && (int)s.bodies.size() < kMax && baked < 12; k++) {
+            const Body pb = s.bodies[pi];
+            double mm = r.LogR(0.003, 0.04);
             double ph = r.R(0.0, 6.2831853);
-            Body m = MakeByMass(mm, r.Next(), pl.teq);
-            m.pos[0] = pl.pos[0] + dm * std::cos(ph); m.pos[1] = pl.pos[1]; m.pos[2] = pl.pos[2] + dm * std::sin(ph);
-            std::snprintf(m.name, sizeof(m.name), u8"Спутник");
+            Body m = MakeByMass(mm, r.Next(), pb.teq, true);
+            double mu = r.U();
+            if (k == 0 && mu < 0.45 && pb.teq < 400.0) m.look = PLava;
+            else if (mm > 0.015 && mu < 0.2 && pb.teq < 200.0) m.look = PHazy;
+            else if (pb.teq < 200.0) m.look = mu < 0.7 ? PIce : PRock;
+            m.radius = (float)(PlanetRadiusRe(mm) * kRearth);
+            Rng rg((uint32_t)m.seed * 3u + 1u);
+            m.teqBake = pb.teq;
+            Genome(m, mm, rg);
+            if (m.look == PLava) { m.atm[0] = 0.0f; m.atm[2] = 0.0f; }
+            m.locked = false;   // к планете одной стороной - это не к звезде
+            for (int i = 0; i < 3; i++) m.pos[i] = pb.pos[i];
+            m.pos[0] += dm * std::cos(ph); m.pos[2] += dm * std::sin(ph);
+            std::snprintf(m.name, sizeof(m.name), "%s %s", s.bodies[pi].name, roman[k]);
             s.bodies.push_back(m);
             CircularVelocity(s, s.bodies.back().pos, (int)s.bodies.size() - 1, s.bodies.back().vel);
+            baked++;
+            dm *= r.R(1.5, 2.2);
         }
-        a *= r.R(1.45, 2.1);
     }
     s.timeWarp = 3600.0;
     s.followBody = -1;
     s.bodySel = 0;
+}
+
+// Гигантские кольца, как у J1407 b: в 2012 году звезду J1407 на 56 дней закрыла
+// система колец радиусом ~0.6 а.е. вокруг невидимого спутника (Mamajek и др. 2012,
+// Kenworthy и Mamajek 2015). Кольца в 200 раз больше, чем у Сатурна, с щелями, где
+// могли сформироваться спутники. Здесь размеры уменьшены, чтобы планета была видна.
+inline void RingGiant(SimulationState& s) {
+    s.bodies.clear();
+    s.bhOn = false; s.binary = false; s.realUnits = true;
+    Body st = MakeByMass(0.9 * 332946.0, 1407u, 0.0f);
+    std::snprintf(st.name, sizeof(st.name), "J1407");
+    s.bodies.push_back(st);
+    double a = 3.9 * kAU, ang = 0.6;
+    double p[3] = {a * std::cos(ang), 0.0, a * std::sin(ang)};
+    Body b = MakeByMass(20.0 * 317.8, 14071u, Teq(s, p, -1));
+    b.look = PGas; b.seed = 1407;
+    b.radius = (float)(1.1 * kRjup);
+    b.teqBake = b.teq;
+    Rng rg(77u);
+    Genome(b, 20.0 * 317.8, rg);
+    b.gen[7] = 0.2f; b.gen[4] = 0.3f;
+    b.ring[0] = 2.2f; b.ring[1] = 64.0f; b.ring[2] = 37.0f; b.ring[3] = 0.9f;
+    b.axisTilt = 32.0f; b.axisYaw = 40.0f;
+    for (int i = 0; i < 3; i++) b.pos[i] = p[i];
+    std::snprintf(b.name, sizeof(b.name), "J1407 b");
+    s.bodies.push_back(b);
+    CircularVelocity(s, s.bodies.back().pos, 1, s.bodies.back().vel);
+    s.timeWarp = 60.0;
+    s.followBody = 1;
+    s.bodySel = 1;
 }
 
 // Готовые сцены.
@@ -788,16 +1062,18 @@ inline void Preset(SimulationState& s, int id) {
             break;
         }
         case 7: RandomSystem(s, (uint32_t)s.addSeed * 2654435761u + 17u); break;
+        case 8: RingGiant(s); break;
     }
     for (Body& b : s.bodies) { b.trailN = 0; b.trailHead = 0; }
 }
 
 inline const char* PresetName(int id) {
     static const char* n[] = {u8"Пульсар у дыры", u8"Пульсар", u8"Двойной пульсар", u8"Магнетар",
-                              u8"Солнечная система (сегодня)", u8"Звёзды у дыры", u8"Белый карлик и звезда", u8"Случайная система"};
-    return (id >= 0 && id < 8) ? n[id] : "";
+                              u8"Солнечная система (сегодня)", u8"Звёзды у дыры", u8"Белый карлик и звезда", u8"Случайная система",
+                              u8"Гигантские кольца (J1407 b)"};
+    return (id >= 0 && id < 9) ? n[id] : "";
 }
-static const int kPresets = 8;
+static const int kPresets = 9;
 
 // Для шейдера: период, вспышка маяка (луч направлен на камеру), запаздывание луча.
 inline void PulsarExtra(const Body& b, const float cam[3], float slow, float out[4]) {
@@ -868,6 +1144,9 @@ inline void UpdateExposure(SimulationState& s, float dt) {
             // глаз подстраивается и под то, насколько тело светлое: тёмный Титан под
             // дымкой (альбедо 0.22) и Фобос не должны выглядеть провалом
             double dim = b.look == LTitan ? 2.2 : (b.look == LCallisto ? 1.4 : 1.0);
+            // ледяные и укрытые облаками - светлее средней планеты, глаз прикрывается
+            if (b.look == PIce || b.look == PSnowball || b.look == LEuropa || b.look == LEnceladus) dim *= 0.6;
+            else if (b.look == PHazy) dim *= 0.75;
             target *= dim / std::fmin(std::fmax((double)b.albedo, 0.4), 1.5);
             if (li >= 0) {
                 // видна в основном ночная сторона - глаз раскрывается шире
