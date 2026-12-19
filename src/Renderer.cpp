@@ -276,6 +276,38 @@ void Renderer::Init() {
             glBindTexture(GL_TEXTURE_2D, 0);
         }
         {
+            // объёмы туманностей: заголовок N, N, D, K и float16 [K][D][N][N]
+            std::vector<uint16_t> v;
+            int hd[4] = {0, 0, 0, 0};
+            for (const char* path : {"assets/sky/deepsky_vol.bin", "../assets/sky/deepsky_vol.bin"}) {
+                FILE* f = std::fopen(path, "rb");
+                if (!f) continue;
+                if (std::fread(hd, 4, 4, f) == 4 && hd[0] > 0 && hd[2] > 0 && hd[3] > 0) {
+                    v.resize((size_t)hd[0] * hd[1] * hd[2] * hd[3]);
+                    if (std::fread(v.data(), 2, v.size(), f) != v.size()) v.clear();
+                }
+                std::fclose(f);
+                break;
+            }
+            glGenTextures(1, &dsVol);
+            glBindTexture(GL_TEXTURE_3D, dsVol);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            if (!v.empty()) {
+                glTexImage3D(GL_TEXTURE_3D, 0, GL_R16F, hd[0], hd[1], hd[2] * hd[3], 0, GL_RED, GL_HALF_FLOAT, v.data());
+                dsVolN = hd[3]; dsVolD = hd[2];
+            } else {
+                float z = 0.0f;
+                glTexImage3D(GL_TEXTURE_3D, 0, GL_R16F, 1, 1, 1, 0, GL_RED, GL_FLOAT, &z);
+                std::cerr << "sky volumes not found: deepsky_vol.bin\n";
+            }
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_3D, 0);
+        }
+        {
             // галактики: квадраты 512x512 друг под другом (assets/sky/galaxies.jpg)
             int w = 0, h = 0, n = 0;
             unsigned char* px = stbi_load("assets/sky/galaxies.jpg", &w, &h, &n, 4);
@@ -859,6 +891,11 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glBindTexture(GL_TEXTURE_2D_ARRAY, galArr);
     glUniform1i(glGetUniformLocation(progA, "g_galTex"), 14);
     glUniform1i(glGetUniformLocation(progA, "g_galN"), state.skyPhotos ? galLayers : 0);
+    glActiveTexture(GL_TEXTURE0 + 15);
+    glBindTexture(GL_TEXTURE_3D, dsVol);
+    glUniform1i(glGetUniformLocation(progA, "g_dsVol"), 15);
+    glUniform1i(glGetUniformLocation(progA, "g_dsVolN"), dsVolN);
+    glUniform1f(glGetUniformLocation(progA, "g_dsVolD"), (float)dsVolD);
     {
         // объёмные галактики и туманности
         float vol[16][4] = {}, volA[16][4] = {}, volB[16][4] = {};

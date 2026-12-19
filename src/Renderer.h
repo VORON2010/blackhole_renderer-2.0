@@ -62,6 +62,8 @@ private:
     GLuint earthArr = 0;      // Земля 4k: день с облаками и ночь
     GLuint sunMap = 0;        // карта Солнца по снимкам SDO
     GLuint galArr = 0;        // снимки галактик (Хаббл и др.) - для процедурного неба
+    GLuint dsVol = 0;         // объёмы туманностей по снимкам (tools/make_deepsky_volumes.py)
+    int dsVolN = 0, dsVolD = 1;
     int galLayers = 0;
     GLuint reliefArr = 0;     // рельеф планет: наклоны и высота
     // запечённые процедурные планеты (PlanetBake.glsl): цвет+облака и рельеф, по слою на планету

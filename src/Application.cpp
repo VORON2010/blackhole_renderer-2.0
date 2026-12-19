@@ -180,6 +180,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "sky") { state.skyMode = (int)v; return true; }
     if (k == "skyseed") { state.skySeed = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
+    if (k == "around") { state.teleportOrbit = v; return true; }
     if (k == "goto") { state.teleportRequest = (int)v; state.skyObject = (int)v; return true; }
     // юлианская дата для Солнечной системы (ставить до bodies=4)
     if (k == "jd") { state.jd = v; return true; }
@@ -668,7 +669,11 @@ void Application::Run() {
                 int ty = skyobj::kVols[vi].type;
                 float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
                 if (ty == skyobj::VT_PHOTO) k = 1.55f;   // снимок целиком в кадре, смотрим с той же стороны, откуда снимали
-                float pos[3] = {vp.c.x - d.x * vp.R * k, vp.c.y - d.y * vp.R * k, vp.c.z - d.z * vp.R * k};
+                // orbit: обойти объект на угол вокруг вертикали (для снимков сбоку)
+                skyobj::V3 o = d * (-vp.R * k);
+                float oa = state.teleportOrbit * 0.017453293f, co = std::cos(oa), so = std::sin(oa);
+                o = skyobj::V3{o.x * co + o.z * so, o.y, -o.x * so + o.z * co};
+                float pos[3] = {vp.c.x + o.x, vp.c.y + o.y, vp.c.z + o.z};
                 float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
                 PlaceCamera(pos, tgt);
                 state.fovDeg = 60.0f;
@@ -813,6 +818,18 @@ void Application::Run() {
         }
         if (state.realUnits && state.autoCamSpeed) state.camSpeedEff = bodies::CamSpeed(state);
         else state.camSpeedEff = state.moveSpeed;
+        if (state.skyVolumes && !state.realUnits) {
+            // у галактики или туманности летим со скоростью по её размеру: облёт за полминуты
+            for (int i = 0; i < skyobj::kVolN; i++) {
+                skyobj::VolPlace vp = skyobj::Place(skyobj::kVols[i], state.skySeed);
+                float dx = state.camPos[0] - vp.c.x, dy = state.camPos[1] - vp.c.y, dz = state.camPos[2] - vp.c.z;
+                float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (dist < 4.0f * vp.R) {
+                    float v = std::fmax(0.06f * dist, 0.02f * vp.R) * state.moveSpeed / 10.0f;
+                    state.camSpeedEff = std::fmax(state.camSpeedEff, v);
+                }
+            }
+        }
         bodies::UpdateExposure(state, shotPath.empty() ? dt : 10.0f);   // в снимке глаз уже привык
         star::Step(state, dt);
         tde::Step(state, dt);

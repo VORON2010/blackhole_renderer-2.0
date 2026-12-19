@@ -333,39 +333,35 @@ vec3 PhotoColumn(vec3 c0, float k) {
     return InvTone(disp) / max(g_skyExposure, 1e-3);
 }
 
-// где по глубине середина столбика и какой он толщины (в своих единицах)
-void PhotoDepth(vec2 q, float lumB, vec4 A, vec4 B, out float h, out float th) {
-    int kind = int(B.z + 0.5);
-    float r = length(q);
-    if (kind == 1) {
-        h = dot(q, A.xy);
-        th = A.z + 0.14 * exp(-VSq(r / 0.12));
-    } else if (kind == 2) {
-        h = 0.0;
-        th = A.z * sqrt(max(1.0 - r * r / 0.7, 0.03));
-    } else {
-        // яркое ближе к нам: светлые стенки, обращённые к звёздам, тёмная пыль глубже
-        h = 0.14 * SkyFbmN(vec3(q * 1.6, B.x), 3) - 0.14 * (sqrt(lumB) - 0.3);
-        th = A.z * (0.55 + 0.9 * sqrt(lumB)) + 0.04;
-    }
+// Объёмы туманностей и эллиптических заранее собраны tools/make_deepsky_volumes.py:
+// g_dsVol хранит, как свет пикселя снимка распределён по глубине (по столбику сумма 1).
+// Слоты стопкой по z, у каждого g_dsVolD слоёв от z = -1 (к Земле) до +1.
+float PhotoShape(vec2 uv, float z, float slot) {
+    float k = clamp((z + 1.0) * 0.5, 0.5 / g_dsVolD, 1.0 - 0.5 / g_dsVolD);
+    return texture(g_dsVol, vec3(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5, (slot + k) / float(g_dsVolN))).r;
 }
 
 void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, float pix, float jit,
               out vec3 Eo, out vec3 To) {
     Eo = vec3(0.0); To = vec3(1.0);
     int kind = int(B.z + 0.5);
-    // слой вокруг средней плоскости, где вообще есть газ
-    vec3 np = vec3(-A.x, A.y, 1.0);
-    float hmax = kind == 1 ? 0.03 + 0.14 * 3.0 : (kind == 2 ? 3.0 * A.z : 0.14 + 0.2 + 3.0 * (A.z * 1.45 + 0.04));
+    bool disk = kind == 1;
+    if (!disk && g_dsVolN <= 0) return;
     float ta = t0, tb = t1;
-    float f0 = dot(lo, np), f1 = dot(ld, np);
-    float Hs = hmax * length(np);
-    if (abs(f1) > 1e-7) {
-        float u0 = (-Hs - f0) / f1, u1 = (Hs - f0) / f1;
-        ta = max(ta, min(u0, u1)); tb = min(tb, max(u0, u1));
-    } else if (abs(f0) > Hs) return;
-    if (tb <= ta) return;
-    const int N = 48;
+    if (disk) {
+        // у диска идём только через слой у его плоскости
+        vec3 np = vec3(-A.x, A.y, 1.0);
+        float f0 = dot(lo, np), f1 = dot(ld, np);
+        float Hs = (0.03 + 0.42) * length(np);
+        if (abs(f1) > 1e-7) {
+            float u0 = (-Hs - f0) / f1, u1 = (Hs - f0) / f1;
+            ta = max(ta, min(u0, u1)); tb = min(tb, max(u0, u1));
+        } else if (abs(f0) > Hs) return;
+        if (tb <= ta) return;
+    }
+    // насколько смотрим сбоку: 0 - с линии съёмки, 1 - поперёк
+    float side = disk ? 0.0 : smoothstep(0.05, 0.5, 1.0 - abs(normalize(ld).z));
+    const int N = 64;
     float dt = (tb - ta) / float(N);
     float dsl = dt / R;
     float layer = B.y;
@@ -374,24 +370,35 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
         vec3 p = lo + ld * t;
         float zv = p.z + PH_V;
         if (zv < 0.05) continue;
+        // столбики сходятся в точку съёмки: оттуда вид в точности снимок
         vec2 q = vec2(p.x, -p.y) * (PH_V / zv);
+        float lod = log2(max(pix * t * PH_S * 512.0 / R, 1.0));
+        // сбоку цвет столбика вытянулся бы в полосы: путаем его вихрем вдоль глубины.
+        // С линии съёмки вихря нет, вид точный
+        if (side > 0.0) {
+            vec3 wq = p * 5.0 + B.x;
+            q += side * 0.06 * vec2(SkyFbmN(wq, 3), SkyFbmN(wq + 7.3, 3));
+            lod += side * 2.5;   // сбоку мелкий узор снимка не виден: форму даёт сам объём
+        }
         vec2 uv = q * PH_S;
         if (max(abs(uv.x), abs(uv.y)) >= 1.0) continue;
-        // детализация снимка по размеру пикселя на этой глубине
-        float lod = log2(max(pix * t * PH_S * 512.0 / R, 1.0));
-        vec3 c0 = PhotoTex(uv, layer, lod);
-        float lumB = dot(PhotoTex(uv, layer, 5.5), vec3(0.3, 0.55, 0.15));
-        float h, th;
-        PhotoDepth(q, lumB, A, B, h, th);
-        float x = (p.z - h) / th;
-        if (abs(x) > 3.0) continue;
+        float prof;
+        if (disk) {
+            float h = dot(q, A.xy);
+            float th = A.z + 0.14 * exp(-VSq(length(q) / 0.12));
+            float x = (p.z - h) / th;
+            if (abs(x) > 3.0) continue;
+            prof = exp(-x * x) / (th * 1.7724539);
+        } else {
+            prof = PhotoShape(uv, p.z, A.x);
+            if (prof < 1e-4) continue;
+        }
         // по лучу из точки съёмки путь через столбик длиннее в 1/cos раз
-        float prof = exp(-x * x) / (th * 1.7724539) * zv / length(vec3(p.xy, zv));
-        // комки газа внутри столбика: вдоль луча с Земли они усредняются, сбоку дают объём
-        if (kind != 1) prof *= max(0.0, 1.0 + 0.75 * SkyFbmN(p * 11.0 + B.x, VolOct(lod, 4)));
+        prof *= zv / length(vec3(p.xy, zv));
+        vec3 c0 = PhotoTex(uv, layer, lod);
         Eo += PhotoColumn(c0, B.w) * prof * dsl;
-        // фон за плотной частью чуть гаснет, собственный свет не гасим: снимок уже итог
-        To *= exp(-vec3(1.6) * smoothstep(0.03, 0.25, lumB) * prof * dsl);
+        // фон за плотным газом гаснет; свой свет не гасим - снимок уже итог
+        To *= exp(-vec3(1.2) * smoothstep(0.01, 0.15, dot(c0, vec3(0.3, 0.55, 0.15))) * prof * dsl);
     }
 }
 
