@@ -269,6 +269,26 @@ void Renderer::Init() {
             glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8.0f);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
+        {
+            // галактики: квадраты 512x512 друг под другом (assets/sky/galaxies.jpg)
+            int w = 0, h = 0, n = 0;
+            unsigned char* px = stbi_load("assets/sky/galaxies.jpg", &w, &h, &n, 4);
+            if (!px) px = stbi_load("../assets/sky/galaxies.jpg", &w, &h, &n, 4);
+            galLayers = px && w > 0 ? h / w : 0;
+            glGenTextures(1, &galArr);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, galArr);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            if (galLayers > 0) glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, w, w, galLayers, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            else { unsigned char z[4] = {0, 0, 0, 0}; glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 1, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, z); }
+            if (px) stbi_image_free(px);
+            else std::cerr << "sky texture not found: galaxies.jpg\n";
+            glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        }
         glGenTextures(1, &reliefArr);
         glBindTexture(GL_TEXTURE_2D_ARRAY, reliefArr);
         glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, W, H, L, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
@@ -832,6 +852,10 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 11);
     glBindTexture(GL_TEXTURE_2D, sunMap);
     glUniform1i(glGetUniformLocation(progA, "g_sunMap"), 11);
+    glActiveTexture(GL_TEXTURE0 + 14);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, galArr);
+    glUniform1i(glGetUniformLocation(progA, "g_galTex"), 14);
+    glUniform1i(glGetUniformLocation(progA, "g_galN"), galLayers);
     glActiveTexture(GL_TEXTURE0 + 12);
     glBindTexture(GL_TEXTURE_2D_ARRAY, bakeAlb);
     glUniform1i(glGetUniformLocation(progA, "g_bakeAlb"), 12);

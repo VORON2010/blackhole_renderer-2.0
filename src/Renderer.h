@@ -61,6 +61,8 @@ private:
     GLuint planetArr = 0;     // карты планет (assets/planets), слои - см. Renderer::Init
     GLuint earthArr = 0;      // Земля 4k: день с облаками и ночь
     GLuint sunMap = 0;        // карта Солнца по снимкам SDO
+    GLuint galArr = 0;        // снимки галактик (Хаббл и др.) - для процедурного неба
+    int galLayers = 0;
     GLuint reliefArr = 0;     // рельеф планет: наклоны и высота
     // запечённые процедурные планеты (PlanetBake.glsl): цвет+облака и рельеф, по слою на планету
     static const int BAKE_W = 2048, BAKE_H = 1024, BAKE_N = 12;

@@ -787,6 +787,9 @@ vec3 SkyNebulaField(vec3 d, vec3 gN, float seed, float pix) {
         vec3 nc = normalize(cc + 0.2 + 0.6 * h);
         // в ячейке точка вне сферы направлений - пропуск (иначе на гранях куба густо)
         if (abs(length(cc + 0.5) - S) > 1.2) continue;
+        // центр на сфере должен лежать в своей ячейке: иначе туманность может оказаться
+        // дальше соседних ячеек и обрежется по их границе
+        if (any(notEqual(floor(nc * S), cc))) continue;
         float b = asin(clamp(dot(nc, gN), -1.0, 1.0));
         float disk = exp(-abs(b) / 0.22);
         vec3 h2 = Hash33(cc * 1.37 + seed + 55.0);
@@ -794,7 +797,7 @@ vec3 SkyNebulaField(vec3 d, vec3 gN, float seed, float pix) {
         // тип: у плоскости - звездообразование и пыль, вдали - планетарные и остатки
         int ty;
         // вне полосы Млечного Пути туманностей мало: там мало газа и молодых звёзд
-        float t0 = 0.5 * disk, t1 = t0 + 0.015 + 0.06 * disk, t2 = t1 + 0.05, t3 = t2 + 0.02 + 0.08 * disk, t4 = t3 + 0.03;
+        float t0 = 0.16 * disk, t1 = t0 + 0.004 + 0.02 * disk, t2 = t1 + 0.015, t3 = t2 + 0.004 + 0.025 * disk, t4 = t3 + 0.008;
         if (t < t0) ty = h2.z < 0.62 ? 0 : 1;      // HII / тёмное облако
         else if (t < t1) ty = 2;                   // отражательная
         else if (t < t2) ty = 3;                   // планетарная
@@ -893,6 +896,23 @@ vec3 GalaxyModel(vec2 uv, int t, float incl, float seed, float detail) {
     return c;
 }
 
+// Галактика по настоящему снимку (атлас g_galTex: Хаббл, ESA/NASA; Андромеда - Adam
+// Evans). R - половина стороны квадрата снимка. Снимок поворачиваем и отражаем, чтобы
+// одна и та же галактика в разных местах неба не узнавалась сразу.
+vec3 SkyGalaxyPhoto(vec3 d, vec3 c, vec3 up, float R, float layer, float flip, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > 2.0 * R * R || g_galN <= 0) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up)), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    if (max(abs(uv.x), abs(uv.y)) >= 1.0) return vec3(0.0);
+    if (flip > 0.5) uv.x = -uv.x;
+    // уровень детализации: сколько пикселей снимка приходится на пиксель экрана
+    float lod = log2(max(pix / (2.0 * R / 512.0), 1.0));
+    vec3 c0 = textureLod(g_galTex, vec3(uv * 0.5 + 0.5, layer), lod).rgb;
+    // снимки Хаббла обработаны насыщенно; на глаз галактики бледнее
+    return mix(vec3(dot(c0, vec3(0.2126, 0.7152, 0.0722))), c0, 0.8);
+}
+
 // Одна галактика на небе: c - направление, R - угловой радиус диска.
 vec3 SkyGalaxyAt(vec3 d, vec3 c, vec3 up, float R, int t, float incl, float seed, float pix) {
     vec3 dv = d - c;
@@ -945,6 +965,7 @@ vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float s
         vec3 h = Hash33(cc + seed);
         if (h.x > dens) continue;
         vec3 g = normalize(cc + h);
+        if (any(notEqual(floor(g * S), cc))) continue;
         vec3 h2 = Hash33(cc * 2.3 + seed + 5.0);
         float R = Rmin * pow(Rmax / Rmin, h2.x * h2.x);
         vec3 dv = d - g;
@@ -954,13 +975,18 @@ vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float s
         float incl = mix(0.08, 1.0, h.z);
         float sd = h.y * 91.0 + seed;
         vec3 gc;
-        if (tt > 0.975 && R > 0.01) gc = SkyGalaxyPair(d, g, up, R, sd, pix);
-        else {
-            int t = tt < 0.3 ? 0 : (tt < 0.42 ? 1 : (tt < 0.74 ? 2 : (tt < 0.9 ? 3 : (tt < 0.925 ? 4 : 5))));
-            gc = SkyGalaxyAt(d, g, up, R, t, incl, sd, pix);
+        // эллиптические и линзовидные гладкие - их точно описывает закон Серсика;
+        // остальные - по снимкам настоящих галактик
+        // снимок - только если галактика больше нескольких пикселей и целиком в соседних ячейках
+        float Rp = min(R * 1.6, 0.65 / S);
+        if (tt < 0.35 || g_galN < 11 || Rp < 6.0 * pix) {
+            int t = tt < 0.25 ? 0 : (tt < 0.35 ? 1 : 2);
+            gc = SkyGalaxyAt(d, g, up, R, t, incl, sd, pix) * 0.11;
+        } else {
+            float layer = floor(fract(h.y * 7.31 + h.z) * 10.999);
+            gc = SkyGalaxyPhoto(d, g, up, Rp, layer, step(0.5, fract(h.z * 3.7)), pix) * 0.3;
         }
-        // большие - ярче по поверхности не становятся, но и тусклее не делаем
-        col += gc * 0.11;
+        col += gc;
     }
     return col;
 }
@@ -971,6 +997,7 @@ vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float s
 vec3 SkyGalaxyCluster(vec3 d, vec3 c, float R, float seed, float pix) {
     vec3 dv = d - c;
     if (dot(dv, dv) > R * R) return vec3(0.0);
+    if (g_galN >= 13) return SkyGalaxyPhoto(d, c, vec3(0.0, 1.0, 0.1), R, 12.0, 0.0, pix) * 0.4;
     // гуще к центру скопления
     float cf = smoothstep(R, 0.1 * R, length(dv));
     vec3 col = SkyGalaxyLayer(d, 260.0, 0.3 * cf, 0.0008, 0.004, seed + 3.0, pix) * 1.2;
@@ -1088,16 +1115,18 @@ vec3 ProceduralSky(vec3 d, float variant) {
     {
         vec3 aC = normalize(alt ? vec3(-0.4, 0.55, -0.73) : vec3(0.62, -0.18, 0.76));
         if (g_skySeed > 0.5) aC = normalize(Hash33(vec3(g_skySeed, 3.0, 9.0)) - 0.5);
-        col += SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13 * clear_;
+        col += (g_galN >= 12 ? SkyGalaxyPhoto(d, aC, gN, 0.3, 11.0, 0.0, pix) * 0.55 : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
         vec3 e1 = normalize(cross(aC, gN)), e2 = cross(e1, aC);
-        col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
-        col += SkyGalaxyAt(d, normalize(aC - e1 * 0.05 + e2 * 0.09), e1, 0.016, 0, 0.5, 2.0, pix) * 0.05 * clear_;
+        if (g_galN < 12) {
+            col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
+            col += SkyGalaxyAt(d, normalize(aC - e1 * 0.05 + e2 * 0.09), e1, 0.016, 0, 0.5, 2.0, pix) * 0.05 * clear_;
+        }
         col += SkyDwarf(d, normalize(-gN * 0.62 + gC * 0.25 - gE * 0.74), 0.09, 3.0 + sk);
         col += SkyDwarf(d, normalize(-gN * 0.8 + gC * 0.1 - gE * 0.58), 0.045, 8.0 + sk);
     }
     // далёкие галактики трёх размеров и одно скопление
-    col += clear_ * SkyGalaxyLayer(d, 55.0, 0.05, 0.0015, 0.006, 71.0 + sk, pix);
-    col += clear_ * SkyGalaxyLayer(d, 12.0, 0.12, 0.008, 0.035, 171.0 + sk, pix);
+    col += clear_ * SkyGalaxyLayer(d, 55.0, 0.035, 0.0015, 0.006, 71.0 + sk, pix);
+    col += clear_ * SkyGalaxyLayer(d, 12.0, 0.08, 0.008, 0.03, 171.0 + sk, pix);
     col += clear_ * SkyGalaxyLayer(d, 4.0, 0.1, 0.03, 0.07, 271.0 + sk, pix);
     col += clear_ * SkyGalaxyCluster(d, normalize(Hash33(vec3(sk, 17.0, 5.0)) - 0.5 + gN * 0.8), 0.06, sk, pix);
 

@@ -165,6 +165,8 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform int g_skyMode;\n"
         "uniform float g_skyExposure;\n"
         "uniform float g_skySeed;\n"
+        "uniform sampler2DArray g_galTex;\n"
+        "uniform int g_galN;\n"
         "uniform mat3 g_skyRot;\n"
         "#define iBlackHoleMassSol g_iBlackHoleMassSol\n"
         "#define iSpin g_iSpin\n"
