@@ -2379,7 +2379,13 @@ float SheetH(vec2 xz) {
         h += SheetDent(length(xz), CONST_M, 2.0 * CONST_M, edge);
         if (BH2_ON) h += SheetDent(length(xz - g_bh2Pos.xz), g_bh2Mass, 2.0 * g_bh2Mass, edge);
     }
-    for (int i = 0; i < g_bodyN; i++) h += SheetDent(length(xz - g_bodyP[i].xz), g_bodyM[i].x, g_bodyP[i].w, edge);
+    for (int i = 0; i < g_bodyN; i++) {
+        float rho = length(xz - g_bodyP[i].xz), R = g_bodyP[i].w;
+        h += SheetDent(rho, g_bodyM[i].x, R, edge);
+        // настоящий прогиб от планеты в миллионы раз меньше её размера и не виден;
+        // на схемах его рисуют чашей шириной в несколько радиусов - так и тут
+        if (BodyType(i) != BT_HOLE) h -= 1.1 * R * exp(-pow(rho / (3.0 * R), 2.0)) / max(g_sheet.y, 0.05);
+    }
     for (int i = 0; i < 2; i++) h += SheetDent(length(xz - g_sheetS[i].xy), g_sheetS[i].z, g_sheetS[i].w, edge);
     // гравитационные волны рябят лист (точка - в осях мира: центр масс в g_sheetC)
     float w = GwSheet(vec3(xz.x, g_sheet.x, xz.y) - g_sheetC.xyz);
@@ -2392,8 +2398,9 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     float edge = g_sheet.z;
     // у горла дыры воронка уходит вниз - там сетка гаснет в темноту
     float throat = 1.0;
-    if (g_bhOn > 0.5) throat *= smoothstep(1.02, 1.8, length(p.xz) / (2.0 * CONST_M));
-    if (BH2_ON) throat *= smoothstep(1.02, 1.8, length(p.xz - g_bh2Pos.xz) / (2.0 * g_bh2Mass));
+    // сетка уходит в горло до самого горизонта и только там гаснет
+    if (g_bhOn > 0.5) throat *= smoothstep(1.0, 1.12, length(p.xz) / (2.0 * CONST_M));
+    if (BH2_ON) throat *= smoothstep(1.0, 1.12, length(p.xz - g_bh2Pos.xz) / (2.0 * g_bh2Mass));
 
     float step_ = g_sheet.w;
     vec3 V = cam - p;
@@ -2405,25 +2412,26 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     float fpA = dist * gPixAng;
     float fp = fpA / cosv * max(n.y, 0.25);
 
-    // уровни клеток: мелкие проступают вблизи, крупные остаются вдали до горизонта
-    float lines = 0.0;
-    for (int k = 0; k < 4; k++) {
-        float sp = step_ * (k == 0 ? 0.2 : (k == 1 ? 1.0 : (k == 2 ? 5.0 : 25.0)));
-        float wgt = k == 0 ? 0.35 : (k == 1 ? 0.7 : (k == 2 ? 1.0 : 0.9));
+    // ровная сетка, как на схемах кривизны. Где клетки мельче пары пикселей, их
+    // сменяет сетка в 5 раз крупнее - так сетка видна и вблизи, и с высоты, без муара
+    vec2 vx = normalize(V.xz + 1e-6);
+    float fx = mix(fpA, fp, abs(vx.x)), fz = mix(fpA, fp, abs(vx.y));
+    float lines = 0.0, carry = 1.0;
+    for (int k = 0; k < 3; k++) {
+        float sp = step_ * (k == 0 ? 1.0 : (k == 1 ? 5.0 : 25.0));
         vec2 cell = abs(fract(uv / sp + 0.5) - 0.5) * sp;
-        float hw = max(0.6 * fpA, 0.012 * sp * (k >= 2 ? 1.4 : 1.0));
-        // линия, бегущая к горизонту, сжата меньше, чем поперечная: каждой свой размер пикселя
-        vec2 vx = normalize(V.xz + 1e-6);
-        float fx = mix(fpA, fp, abs(vx.x)), fz = mix(fpA, fp, abs(vx.y));
-        float lx = (1.0 - smoothstep(0.5 * hw, 0.5 * hw + fx, cell.x)) * min(hw / max(fx, 1e-5), 1.0) * smoothstep(0.35 * sp, 0.08 * sp, fx);
-        float lz = (1.0 - smoothstep(0.5 * hw, 0.5 * hw + fz, cell.y)) * min(hw / max(fz, 1e-5), 1.0) * smoothstep(0.35 * sp, 0.08 * sp, fz);
-        lines = max(lines, max(lx, lz) * wgt);
+        float hw = clamp(0.9 * fpA, 0.035 * sp, 0.2 * sp);
+        float lx = 1.0 - smoothstep(0.5 * hw - 0.5 * fx, 0.5 * hw + 0.5 * fx, cell.x);
+        float lz = 1.0 - smoothstep(0.5 * hw - 0.5 * fz, 0.5 * hw + 0.5 * fz, cell.y);
+        float blur = smoothstep(0.1 * sp, 0.35 * sp, max(fx, fz));   // клетки мельче пикселя
+        lines += carry * (1.0 - blur) * max(lx, lz);
+        carry *= blur;
     }
+    lines += carry * 0.1;   // совсем вдали - ровный средний тон
 
     // глубина ямы: чем глубже, тем холоднее, у самого горла - фиолетовое свечение
     float depth = clamp((g_sheet.x - p.y) / max(6.0 * g_sheet.y * sqrt(2.0 * CONST_M * edge), 1.0), 0.0, 1.0);
-    vec3 col = mix(vec3(0.8, 0.87, 0.96), vec3(0.4, 0.58, 1.0), depth);
-    col = mix(col, vec3(0.62, 0.42, 1.0), smoothstep(0.6, 1.0, depth) * 0.6);
+    vec3 col = mix(vec3(0.62, 0.78, 0.9), vec3(0.42, 0.6, 0.95), depth);
     // крутые стенки чуть ярче - так лучше читается изгиб
     col *= 0.85 + 0.45 * (1.0 - n.y);
 
@@ -2453,16 +2461,19 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
 
     // лист бесконечный: вдали растворяется, как в дымке, а не обрывается краем
     float far_ = 6.0 * edge;
-    float fade = exp(-dist / far_) * smoothstep(1.0, 0.75, dist / (5.0 * far_)) * throat;
-    float a = lines * fade * (1.0 - 0.35 * depth);
-    vec3 lineCol = (col * 0.5 + Ls * 0.8) * g_sheetC.w;
+    float fade = exp(-dist / (4.0 * far_)) * smoothstep(1.0, 0.75, dist / (5.0 * far_)) * throat;
+    float a = lines * fade;
+    vec3 lineCol = (col * 0.55 + Ls * 0.8) * g_sheetC.w;
     // гребни гравволн светятся, впадины темнее - спираль видна и там, где рябь пологая
     float gw = GwSheet(p - g_sheetC.xyz) / max(g_sheet.w, 1e-3);
     lineCol *= 1.0 + 0.6 * clamp(gw, -0.7, 0.9);
     Ls += vec3(0.3, 0.5, 1.0) * clamp(gw, 0.0, 1.0) * 0.25 * fade;
-    float fill = 0.045 * fade;
-    Result.rgb += (1.0 - Result.a) * (lineCol * a + Ls * fill * 0.6);
-    Result.a += (1.0 - Result.a) * (a * 0.5 + fill);
+    // сам лист - тёмно-синяя ткань, почти непрозрачная: звёзды под ним не видны;
+    // стенки воронки темнее (свет падает сверху), горло уходит в черноту
+    float fill = 0.92 * smoothstep(1.0, 0.7, dist / (5.0 * far_)) * throat;
+    vec3 fillCol = vec3(0.018, 0.03, 0.05) * (0.5 + 0.5 * n.y) + Ls * 0.05;
+    Result.rgb += (1.0 - Result.a) * mix(fillCol * fill, lineCol, a);
+    Result.a += (1.0 - Result.a) * max(fill, a);
     return Result;
 }
 

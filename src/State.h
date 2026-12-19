@@ -167,8 +167,8 @@ struct SimulationState {
     // гравитационные волны: видимость на небе и звук
     int   gridMode = 0;          // сетка: 0 нет, 1 небесная сфера, 2 лист кривизны, 3 поверхности Керра
     float sheetY = -7.0f;        // лист кривизны: высота ровной части, Rs
-    float sheetDepth = 0.55f;    // во сколько раз углубить прогиб (по Фламму)
-    float sheetStep = 2.0f;      // шаг клеток, Rs
+    float sheetDepth = 2.5f;     // во сколько раз углубить прогиб (по Фламму)
+    float sheetStep = 1.5f;      // шаг клеток, Rs
     float sheetBright = 1.0f;
     // Тела: звёзды, пульсары и т.д. (Bodies.h)
     std::vector<Body> bodies;
