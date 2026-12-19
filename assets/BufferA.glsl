@@ -1213,14 +1213,16 @@ vec3 ProceduralSky(vec3 d, float variant) {
     col += clear_ * SkyGalaxyCluster(d, normalize(Hash33(vec3(sk, 17.0, 5.0)) - 0.5 + gN * 0.8), 0.015, sk, pix);
 
     // туманности: случайное поле, у плоскости Галактики их больше
-    col += SkyNebulaField(d, gN, sk, pix);
+    // туманности в пространстве (DeepSky.glsl) заменяют нарисованные на небе
+    if (g_volN == 0) col += SkyNebulaField(d, gN, sk, pix);
     col += SkyFamous(d, gC, gN, gE, sk, pix, ext);
 
     // Звёзды: у полосы их больше, далёкие слои гаснут за пылью.
     float dens = clamp(0.25 + 1.6 * light, 0.25, 2.2);
-    col += SkyStars(d, 22.0, 0.14, 0.10, 5.0, 1.0 + sd, pix);
-    col += SkyStars(d, 70.0, 0.22 * min(dens, 1.6), 0.035, 1.2, 7.0 + sd, pix) * mix(vec3(1.0), ext, 0.5);
-    col += SkyStars(d, 200.0, 0.24 * min(dens, 2.2) / 2.2, 0.007, 0.2, 13.0 + sd, pix) * ext;
+    col += SkyStars(d, 22.0, 0.06, 0.10, 5.0, 1.0 + sd, pix);
+    // как на настоящем небе: тусклых звёзд тьма, ярких единицы
+    col += SkyStars(d, 70.0, 0.22 * min(dens, 1.6), 0.016, 1.2, 7.0 + sd, pix) * mix(vec3(1.0), ext, 0.5);
+    col += SkyStars(d, 200.0, 0.24 * min(dens, 2.2) / 2.2, 0.004, 0.2, 13.0 + sd, pix) * ext;
     col += SkyStars(d, 520.0, 0.22 * smoothstep(0.15, 1.6, light), 0.0025, 0.03, 19.0 + sd, pix) * ext;
     return col;
 }
@@ -2475,23 +2477,14 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
     vec3 gw = vec3(StarAa(95.0), StarAa(95.0 * 2.3), StarAa(95.0 * 5.1));
     float ga = StarGran(pg, fi, gw), gb = StarGran(pg, fi + 1.0, gw);
     float gran = STAR_GRAN_MEAN + (mix(ga, gb, w) - STAR_GRAN_MEAN) / sqrt(w * w + (1.0 - w) * (1.0 - w));
-    float mot = StarFbm(n * 14.0 + warp * 1.5 + vec3(0.0, t * 1.5, 0.0), 3) * StarAa(28.0);
-    float net = StarFbm(n * 6.0 + warp * 1.0 + 40.0, 2);
-    float f1 = 1.0 - abs(PerlinNoise(n * 30.0 + warp * 3.0 + cw * 1.5));
-    float fib = mix(0.355, f1 * f1 * f1 * f1, StarAa(30.0));    // 0.355 - среднее (1-|шум|)^4
-    // активные области - белые пятна, в них волокна ярче; корональные дыры темнее
-    float act = smoothstep(0.2, 0.48, StarFbm(n * 1.9 + 11.0, 3));
-    act *= 0.9 + 0.1 * PerlinNoise(n * 9.0 + vec3(0.0, 0.0, tt * 0.5));   // вспышки в активных областях
-    float hole = smoothstep(0.18, 0.45, StarFbm(n * 1.3 + 31.0, 2));
-    // тонкие нити: издали шире и слабее, чтобы не рвались на пиксели
-    float filW = max(0.09, 5.0 * gStarFp * 1.5);
-    float fil = (1.0 - smoothstep(0.0, filW, abs(PerlinNoise(n * 5.0 + warp * 2.5 + vec3(t * 0.4, 0.0, 0.0))))) * (0.09 / filW);
-    // у острия L1 волокна вытянуты к струе
-    vec3 et = length(neckDir) > 0.5 ? neckDir - dot(neckDir, n) * n : vec3(0.0);
-    et = length(et) > 1e-4 ? normalize(et) : vec3(0.0, 1.0, 0.0);
-    vec3 qf = n * 17.0 + warp * 2.6 + et * (tt * 0.25 * neck);   // у горла волокна текут к струе
-    qf -= et * dot(qf, et) * mix(0.25, 0.88, neck);
-    float fn = 1.0 - abs(PerlinNoise(qf)); fn = mix(0.355, fn * fn * fn * fn, StarAa(17.0));
+    // У гиганта конвекция - несколько огромных ячеек на всю звезду (как у Бетельгейзе
+    // на снимках VLT), поверх них мелкое зерно. Волокон и прожилок на фотосфере нет.
+    vec3 qc = n * 2.6 + warp * 0.5 + vec3(0.0, t * 0.3, 0.0);
+    // |шум| у нуля - тёмные узкие стыки, вдали от нуля - светлые широкие середины
+    float cellA = smoothstep(0.0, 0.7, abs(PerlinNoise(qc))), cellB = smoothstep(0.0, 0.7, abs(PerlinNoise(qc * 2.1 + 9.0)));
+    float cells = 0.6 * cellA + 0.4 * cellB;
+    float mot = StarFbm(n * 9.0 + warp * 1.2 + vec3(0.0, t * 1.5, 0.0), 3) * StarAa(18.0);
+    float act = 0.0;
     // Пятна: тёмная тень и волокнистая полутень, вокруг - яркие факелы.
     // Сидят в поясах активности, как на Солнце (широты 10-35 градусов).
     float spot = 1.0, fac = 0.0;
@@ -2515,10 +2508,11 @@ float StarSurfaceT(vec3 n, float gRatio, vec3 neckDir) {
         float umb = mix(0.6, 1.0, smoothstep(0.25, 0.48, x));                    // тень
         spot = min(spot, min(pen, umb));
     }
-    act = max(act, min(fac, 1.0));
-    float T = g_starC.y * (0.84 + 0.2 * gran + 0.05 * mot + 0.03 * net + 0.012 * fib
-                           + act * (0.045 + 0.03 * fib + 0.03 * gran)
-                           - 0.04 * hole * (1.0 - act) - 0.018 * fil * (1.0 - act) + 0.05 * fn * neck);
+    act = min(fac, 1.0);
+    float T = g_starC.y * (0.84 + 0.07 * cells + 0.05 * gran + 0.025 * mot + 0.03 * act);
+    // сторону к дыре греет излучение диска (рентген): там звезда горячее и светлее
+    float irr = length(neckDir) > 0.5 ? max(dot(n, neckDir), 0.0) : 0.0;
+    T *= 1.0 + 0.18 * irr * irr * smoothstep(0.0, 0.3, g_starC.w + 0.1);
     return T * spot * pow(max(gRatio, 0.03), 0.08);   // гравитационное потемнение (фон Цейпель, b = 0.08)
 }
 
@@ -2595,7 +2589,7 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     float sp = max((u - 0.8) / 0.2, 0.0);
     float spread = 1.0 + 2.2 * sp * sp;
     float core = exp(-best * best * 1.6) * dens * mix(1.6, 0.6, u) / (spread * spread);
-    float tauOpt = core * fCore * flow * 2.4 / sinT;
+    float tauOpt = core * fCore * flow * 4.0 / sinT;
     float glowA = 0.2 * exp(-best * best / 2.2) * (0.6 + 0.4 * dens) * fGlow * flow / sinT / spread;
     float alpha = 1.0 - exp(-tauOpt);
 
@@ -2603,10 +2597,10 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     vec3 pw = StarUnrot(pc);
     float g = StarFreqRatio(pw, vel, P, E);
     // газ греется, пока падает: у звезды её цвет, к диску жёлто-оранжевый
-    float T = mix(g_starC.y * 0.97, 6200.0, u * u) + 700.0 * sp;   // у диска тормозится и греется
+    float T = mix(g_starC.y * 0.97, 7800.0, u * u) + 2500.0 * sp;   // разогревается, падая, и у диска тормозится
     float hot = 0.84 + 0.3 * exp(-best * best * 1.6) * dens;     // к краю холоднее и краснее
     float gs = exp(0.6 * log(max(g, 1e-3)));
-    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.45, 1.8);
+    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.45, 1.8) * (1.6 + 3.0 * u * u);
     // у горла это ещё вещество фотосферы: тот же насыщенный цвет и яркость, что у
     // поверхности, иначе основание струи ложилось на звезду серым пятном
     float base = 1.0 - smoothstep(0.0, 0.3, u);
@@ -2756,7 +2750,7 @@ vec4 SpiralSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
 // Цвет точки поверхности: потемнение и покраснение к краю, доплер и красное смещение.
 vec3 StarSurfaceColor(float T, float mu, float g) {
     float lm = 1.0 - mu;
-    float limb = max(1.0 - 0.32 * lm - 0.12 * lm * lm, 0.0);
+    float limb = max(1.0 - 0.55 * lm - 0.22 * lm * lm, 0.0);     // холодный гигант темнеет к краю сильнее Солнца
     float Tseen = T * (0.82 + 0.18 * sqrt(mu));        // у края видны верхние, холодные слои
     float I = pow(T / g_starC.y, 4.0) * limb;
     // своя насыщенность: звезда глубже оранжевая, светлые места уходят в жёлтый
@@ -2769,7 +2763,8 @@ vec3 StarSurfaceColor(float T, float mu, float g) {
 // Свечение над поверхностью на единицу длины (в радиусах): хромосфера, рваная плазма
 // и редкие высокие выбросы (протуберанцы), сверху широкое красное сияние.
 vec3 StarHalo(vec3 n, float hs) {
-    float chromo = exp(-hs / 0.02) * 0.45;
+    // у гиганта хромосфера тусклая на фоне фотосферы: светлой каймы по краю нет
+    float chromo = exp(-hs / 0.015) * 0.05;
     float plasma = 0.0;
     if (hs < 0.6) {
         float tt = g_starD.y * 0.004 + iTime * 0.03;
@@ -2777,9 +2772,9 @@ vec3 StarHalo(vec3 n, float hs) {
         float tong = StarFbm(n * 5.0 + vec3(tt * 0.5, 0.0, 0.0), 2) * 0.5 + 0.5;
         float prom = smoothstep(0.62, 0.8, StarFbm(n * 3.0 + vec3(3.0, tt * 0.3, 0.0), 3) * 0.5 + 0.5);
         float H = 0.02 + 0.06 * rn * rn * tong + 0.1 * prom * rn;
-        plasma = exp(-hs / H) * (0.25 + 0.75 * rn) * 1.3;
+        plasma = exp(-hs / H) * (0.25 + 0.75 * rn) * 0.12;
     }
-    float glow = 0.07 * exp(-hs / 0.3) + 0.08 * exp(-hs / 0.07);
+    float glow = 0.03 * exp(-hs / 0.35) + 0.02 * exp(-hs / 0.08);
     return (DonorColor(g_starC.y * 0.85) * (chromo + plasma) + DonorColor(g_starC.y * 0.62) * glow) * g_starC.z * 0.9;
 }
 

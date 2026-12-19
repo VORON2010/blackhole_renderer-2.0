@@ -368,6 +368,12 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
     for (int s = 0; s < N; s++) {
         float t = ta + (float(s) + jit) * dt;
         vec3 p = lo + ld * t;
+        // случайные туманности: снимок повёрнут и отражён (у известных A.y = A.z = 0)
+        if (!disk) {
+            float cr = cos(A.y), sr = sin(A.y);
+            p.xy = vec2(cr * p.x - sr * p.y, sr * p.x + cr * p.y);
+            if (A.z > 0.5) p.x = -p.x;
+        }
         float zv = p.z + PH_V;
         if (zv < 0.05) continue;
         // столбики сходятся в точку съёмки: оттуда вид в точности снимок
@@ -406,7 +412,7 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
 void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
     E = vec3(0.0);
     T = vec3(1.0);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 32; i++) {
         if (i >= g_volN) break;
         vec3 C = g_vol[i].xyz;
         float R = g_vol[i].w;

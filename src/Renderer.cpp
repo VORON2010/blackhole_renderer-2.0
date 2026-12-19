@@ -898,7 +898,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glUniform1f(glGetUniformLocation(progA, "g_dsVolD"), (float)dsVolD);
     {
         // объёмные галактики и туманности
-        float vol[16][4] = {}, volA[16][4] = {}, volB[16][4] = {};
+        float vol[32][4] = {}, volA[32][4] = {}, volB[32][4] = {};
         int nv = 0;
         for (int i = 0; i < skyobj::kVolN && nv < 16 && state.skyVolumes; i++, nv++) {
             const skyobj::VolDesc& v = skyobj::kVols[i];
@@ -908,10 +908,19 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
             if (v.type == skyobj::VT_PHOTO) skyobj::PhotoShape(v, volA[nv]);
             volB[nv][0] = (float)(v.obj * 17 % 23) + 0.37f * state.skySeed; volB[nv][1] = v.p1; volB[nv][2] = v.p2; volB[nv][3] = v.bright;
         }
+        if (state.skyVolumes) {
+            skyobj::RandNeb rn[skyobj::kRandNebN];
+            int k = skyobj::RandomNebulae(state.skySeed, rn);
+            for (int i = 0; i < k && nv < 32; i++, nv++) {
+                vol[nv][0] = rn[i].c.x; vol[nv][1] = rn[i].c.y; vol[nv][2] = rn[i].c.z; vol[nv][3] = rn[i].R;
+                volA[nv][0] = rn[i].A[0]; volA[nv][1] = rn[i].A[1]; volA[nv][2] = rn[i].A[2]; volA[nv][3] = (float)skyobj::VT_PHOTO;
+                volB[nv][0] = rn[i].seed; volB[nv][1] = rn[i].layer; volB[nv][2] = 0.0f; volB[nv][3] = rn[i].bright;
+            }
+        }
         glUniform1i(glGetUniformLocation(progA, "g_volN"), nv);
-        glUniform4fv(glGetUniformLocation(progA, "g_vol"), 16, &vol[0][0]);
-        glUniform4fv(glGetUniformLocation(progA, "g_volA"), 16, &volA[0][0]);
-        glUniform4fv(glGetUniformLocation(progA, "g_volB"), 16, &volB[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_vol"), 32, &vol[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_volA"), 32, &volA[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_volB"), 32, &volB[0][0]);
     }
     glActiveTexture(GL_TEXTURE0 + 12);
     glBindTexture(GL_TEXTURE_2D_ARRAY, bakeAlb);

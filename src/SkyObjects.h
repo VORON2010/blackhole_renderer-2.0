@@ -140,6 +140,56 @@ inline VolPlace Place(const VolDesc& v, int skySeed) {
     p.axis = Norm(dir * (-std::cos(a)) + up * std::sin(a));
     return p;
 }
+// Случайные туманности номера неба: облака в пространстве, у плоскости Галактики гуще.
+// Каждая собрана из объёма по настоящему снимку (deepsky_vol.bin), но повёрнута,
+// отражена и своего размера - одна и та же туманность в разных местах не узнаётся.
+struct RandNeb { V3 c; float R; float A[3]; float layer, bright, seed; };
+constexpr int kRandNebN = 16;
+inline int RandomNebulae(int skySeed, RandNeb* out) {
+    V3 gC = Norm({0.09f, 0.15f, -0.98f});
+    V3 gN = Norm({0.55f, 0.8f, 0.2f});
+    gN = Norm(gN - gC * Dot(gN, gC));
+    V3 gE = {gN.y * gC.z - gN.z * gC.y, gN.z * gC.x - gN.x * gC.z, gN.x * gC.y - gN.y * gC.x};
+    // слот объёма, слой снимка, угловой размер (от, до), доля
+    struct Kind { int slot, layer; float a0, a1, w; };
+    static const Kind K[] = {
+        {2, 30, 0.02f, 0.06f, 0.16f},   // как Карина
+        {4, 32, 0.02f, 0.05f, 0.16f},   // как Орион
+        {3, 31, 0.01f, 0.03f, 0.10f},   // столбы
+        {1, 29, 0.01f, 0.03f, 0.12f},   // тёмная голова на светящемся фоне
+        {5, 33, 0.005f, 0.012f, 0.09f}, // планетарные
+        {6, 34, 0.004f, 0.01f, 0.09f},
+        {7, 35, 0.004f, 0.01f, 0.07f},
+        {0, 28, 0.008f, 0.025f, 0.10f}, // остатки сверхновых
+        {8, 36, 0.015f, 0.04f, 0.11f},
+    };
+    int n = 0;
+    for (int i = 0; i < 64 && n < kRandNebN; i++) {
+        V3 h = Hash33({(float)i * 7.13f + 1.0f, (float)skySeed * 3.7f + 11.0f, 5.3f});
+        V3 h2 = Hash33({(float)i * 3.31f + 9.0f, 2.0f, (float)skySeed * 1.9f + 4.0f});
+        float l = h.x * 6.2831853f;
+        float b = (h.y < 0.5f ? -1.0f : 1.0f) * -0.18f * std::log(std::fmax(1e-3f, std::fabs(2.0f * h.y - 1.0f)));
+        if (std::fabs(b) > 1.2f) continue;
+        V3 d = Norm((gC * std::cos(l) + gE * std::sin(l)) * std::cos(b) + gN * std::sin(b));
+        float t = h.z, acc = 0.0f;
+        int k = 0;
+        for (int j = 0; j < 9; j++) { acc += K[j].w; if (t < acc) { k = j; break; } k = j; }
+        RandNeb r;
+        float ang = (K[k].a0 + (K[k].a1 - K[k].a0) * h2.x) * 2.5f;
+        float dist = 150000.0f + 350000.0f * h2.z;
+        r.c = d * dist;
+        r.R = ang * dist;
+        r.A[0] = (float)K[k].slot;
+        r.A[1] = h2.y * 6.2831853f;          // поворот снимка
+        r.A[2] = Fract(h2.y * 7.3f) < 0.5f ? 1.0f : 0.0f;   // отражение
+        r.layer = (float)K[k].layer;
+        r.bright = 0.55f + 0.3f * Fract(h.z * 13.1f);
+        r.seed = (float)(i * 13 % 29) + 0.37f * (float)skySeed + 3.0f;
+        out[n++] = r;
+    }
+    return n;
+}
+
 inline int VolOf(int obj) {
     for (int i = 0; i < kVolN; i++) if (kVols[i].obj == obj) return i;
     return -1;
