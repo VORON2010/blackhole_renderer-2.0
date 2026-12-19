@@ -667,6 +667,7 @@ void Application::Run() {
                 // галактику видно целиком, туманность - крупно
                 int ty = skyobj::kVols[vi].type;
                 float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
+                if (ty == skyobj::VT_PHOTO) k = 1.55f;   // снимок целиком в кадре, смотрим с той же стороны, откуда снимали
                 float pos[3] = {vp.c.x - d.x * vp.R * k, vp.c.y - d.y * vp.R * k, vp.c.z - d.z * vp.R * k};
                 float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
                 PlaceCamera(pos, tgt);

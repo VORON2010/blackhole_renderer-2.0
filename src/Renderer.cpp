@@ -868,6 +868,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
             skyobj::VolPlace p = skyobj::Place(v, state.skySeed);
             vol[nv][0] = p.c.x; vol[nv][1] = p.c.y; vol[nv][2] = p.c.z; vol[nv][3] = p.R;
             volA[nv][0] = p.axis.x; volA[nv][1] = p.axis.y; volA[nv][2] = p.axis.z; volA[nv][3] = (float)v.type;
+            if (v.type == skyobj::VT_PHOTO) skyobj::PhotoShape(v, volA[nv]);
             volB[nv][0] = (float)(v.obj * 17 % 23) + 0.37f * state.skySeed; volB[nv][1] = v.p1; volB[nv][2] = v.p2; volB[nv][3] = v.bright;
         }
         glUniform1i(glGetUniformLocation(progA, "g_volN"), nv);

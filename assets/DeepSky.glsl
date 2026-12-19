@@ -7,7 +7,7 @@
 // g_volN, g_vol[16] (центр, радиус), g_volA[16] (ось, тип), g_volB[16] (зерно, параметры,
 // яркость) объявлены в заголовке шейдера (Shader.cpp)
 
-const int VT_SPIRAL = 0, VT_ELLIPT = 1, VT_HII = 2, VT_PN = 3, VT_SNR = 4, VT_DARK = 5, VT_QSO = 6;
+const int VT_SPIRAL = 0, VT_ELLIPT = 1, VT_HII = 2, VT_PN = 3, VT_SNR = 4, VT_DARK = 5, VT_QSO = 6, VT_PHOTO = 7;
 
 // цвета линий излучения газа (как их видит глаз и цветная камера, без «палитры Хаббла»)
 const vec3 C_HA = vec3(1.0, 0.2, 0.3);     // водород H-альфа и H-бета: розово-красный
@@ -309,6 +309,92 @@ void VolSample(int type, vec3 p, vec4 B, int oct, inout vec3 em, inout vec3 ext)
     }
 }
 
+// ---------------------------------------------------------------- объём по снимку
+// Настоящий снимок (Хаббл, Webb, ESO) - это свет, сложенный вдоль луча зрения. Каждый
+// его пиксель раскладываем по глубине в столбик газа с нормированным профилем: с той
+// стороны, откуда снимали, сумма по лучу даёт ровно снимок, а сбоку видна толщина.
+// Туманность - толстое облако, рельеф по яркости и шуму; галактика - наклонный диск
+// с толстым балджем; эллиптическая - эллипсоид.
+// Свои координаты: x - вправо по снимку, -y - вверх, z - вглубь от Земли.
+const float PH_S = 1.2;   // половина снимка = радиус / PH_S
+// точка съёмки: туда же ставит камеру телепорт. Столбики сходятся в неё, поэтому оттуда
+// снимок точный при любой толщине
+const float PH_V = 1.55;
+
+vec3 PhotoTex(vec2 uv, float layer, float lod) {
+    if (max(abs(uv.x), abs(uv.y)) >= 1.0) return vec3(0.0);
+    return textureLod(g_galTex, vec3(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5, layer), lod).rgb;
+}
+
+// цвет столбика: снимок в линейный свет, который после тонмаппинга вернётся к снимку
+vec3 PhotoColumn(vec3 c0, float k) {
+    if (max(c0.r, max(c0.g, c0.b)) < 1e-5) return vec3(0.0);
+    vec3 disp = pow(c0, vec3(1.0 / 2.2)) * k * (g_skyExposure / 2.5);
+    return InvTone(disp) / max(g_skyExposure, 1e-3);
+}
+
+// где по глубине середина столбика и какой он толщины (в своих единицах)
+void PhotoDepth(vec2 q, float lumB, vec4 A, vec4 B, out float h, out float th) {
+    int kind = int(B.z + 0.5);
+    float r = length(q);
+    if (kind == 1) {
+        h = dot(q, A.xy);
+        th = A.z + 0.14 * exp(-VSq(r / 0.12));
+    } else if (kind == 2) {
+        h = 0.0;
+        th = A.z * sqrt(max(1.0 - r * r / 0.7, 0.03));
+    } else {
+        // яркое ближе к нам: светлые стенки, обращённые к звёздам, тёмная пыль глубже
+        h = 0.14 * SkyFbmN(vec3(q * 1.6, B.x), 3) - 0.14 * (sqrt(lumB) - 0.3);
+        th = A.z * (0.55 + 0.9 * sqrt(lumB)) + 0.04;
+    }
+}
+
+void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, float pix, float jit,
+              out vec3 Eo, out vec3 To) {
+    Eo = vec3(0.0); To = vec3(1.0);
+    int kind = int(B.z + 0.5);
+    // слой вокруг средней плоскости, где вообще есть газ
+    vec3 np = vec3(-A.x, A.y, 1.0);
+    float hmax = kind == 1 ? 0.03 + 0.14 * 3.0 : (kind == 2 ? 3.0 * A.z : 0.14 + 0.2 + 3.0 * (A.z * 1.45 + 0.04));
+    float ta = t0, tb = t1;
+    float f0 = dot(lo, np), f1 = dot(ld, np);
+    float Hs = hmax * length(np);
+    if (abs(f1) > 1e-7) {
+        float u0 = (-Hs - f0) / f1, u1 = (Hs - f0) / f1;
+        ta = max(ta, min(u0, u1)); tb = min(tb, max(u0, u1));
+    } else if (abs(f0) > Hs) return;
+    if (tb <= ta) return;
+    const int N = 48;
+    float dt = (tb - ta) / float(N);
+    float dsl = dt / R;
+    float layer = B.y;
+    for (int s = 0; s < N; s++) {
+        float t = ta + (float(s) + jit) * dt;
+        vec3 p = lo + ld * t;
+        float zv = p.z + PH_V;
+        if (zv < 0.05) continue;
+        vec2 q = vec2(p.x, -p.y) * (PH_V / zv);
+        vec2 uv = q * PH_S;
+        if (max(abs(uv.x), abs(uv.y)) >= 1.0) continue;
+        // детализация снимка по размеру пикселя на этой глубине
+        float lod = log2(max(pix * t * PH_S * 512.0 / R, 1.0));
+        vec3 c0 = PhotoTex(uv, layer, lod);
+        float lumB = dot(PhotoTex(uv, layer, 5.5), vec3(0.3, 0.55, 0.15));
+        float h, th;
+        PhotoDepth(q, lumB, A, B, h, th);
+        float x = (p.z - h) / th;
+        if (abs(x) > 3.0) continue;
+        // по лучу из точки съёмки путь через столбик длиннее в 1/cos раз
+        float prof = exp(-x * x) / (th * 1.7724539) * zv / length(vec3(p.xy, zv));
+        // комки газа внутри столбика: вдоль луча с Земли они усредняются, сбоку дают объём
+        if (kind != 1) prof *= max(0.0, 1.0 + 0.75 * SkyFbmN(p * 11.0 + B.x, VolOct(lod, 4)));
+        Eo += PhotoColumn(c0, B.w) * prof * dsl;
+        // фон за плотной частью чуть гаснет, собственный свет не гасим: снимок уже итог
+        To *= exp(-vec3(1.6) * smoothstep(0.03, 0.25, lumB) * prof * dsl);
+    }
+}
+
 // Луч из O в направлении d через все объекты: E - свет, T - пропускание
 void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
     E = vec3(0.0);
@@ -327,7 +413,8 @@ void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
         if (t1 <= 0.0) continue;
         int type = int(g_volA[i].w + 0.5);
         vec4 B = g_volB[i];
-        vec3 n = normalize(g_volA[i].xyz);
+        // у снимка ось - луч зрения с Земли (из начала координат)
+        vec3 n = type == VT_PHOTO ? normalize(C) : normalize(g_volA[i].xyz);
         vec3 ex = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
         vec3 ey = cross(n, ex);
         mat3 W = transpose(mat3(ex, ey, n));          // мир -> свои координаты
@@ -336,6 +423,13 @@ void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
         float tc = max(-b, 1e-3);
         float lod = log2(max(pix * tc / R * 400.0, 1.0));
         int oct = VolOct(lod, 5);
+        if (type == VT_PHOTO) {
+            vec3 Eo, To;
+            PhotoVol(lo, ld, t0, t1, R, g_volA[i], B, pix, jit, Eo, To);
+            E += T * Eo;
+            T *= To;
+            continue;
+        }
         // у плоской галактики идём только через слой у диска и балдж
         float ta = t0, tb = t1;
         if (type == VT_SPIRAL) {
