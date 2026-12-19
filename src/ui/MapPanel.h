@@ -19,6 +19,8 @@ public:
         ImVec2 P(const float* q, float* depth = nullptr) const;
         ImVec2 P(float x, float y, float z, float* depth = nullptr) const;
         ImVec2 Pl(const float* p, float* depth = nullptr) const;   // в осях карты (уже без центра)
+        // обратно: точка экрана -> точка плоскости y = Y (оси сцены); false - мимо плоскости
+        bool Unproject(ImVec2 m, double Y, double out[3]) const;
     };
 
 private:
@@ -27,6 +29,8 @@ private:
     struct Dot { ImVec2 c; int idx; float r; };
 
     void HandleMouse();
+    void HandlePlace();     // расстановка тел мышью
+    void DrawPlace();
     void Layout();
     void DrawOrbits();
     void DrawSheet();
@@ -55,4 +59,7 @@ private:
     float h1[3] = {0, 0, 0}, h2[3] = {0, 0, 0}, m1 = 0.5f, m2 = 0.0f, disk1 = 0.0f, disk2 = 0.0f;
     std::vector<Dot> dots;
     std::vector<ImVec4> labels;   // занятые подписями прямоугольники
+    bool placing = false;          // кнопка зажата: точка поставлена, тянем скорость
+    ImVec2 placeFrom;
+    double placePos[3] = {0, 0, 0};
 };

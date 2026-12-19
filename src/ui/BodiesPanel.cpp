@@ -105,6 +105,31 @@ void BodiesPanel::Draw(SimulationState& state) {
         if (ImGui::Button((std::string(bodies::TypeName(t)) + "##add").c_str())) state.bodyAddRequest = t;
         ImGui::EndDisabled();
     }
+    ImGui::TextDisabled(u8"Поставить мышью на карте (щелчок - место, тянуть - скорость):");
+    for (int t = 0; t < bodies::TypeCount; t++) {
+        if (t != 0) ImGui::SameLine();
+        bool on = state.placeType == t;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button((std::string(bodies::TypeName(t)) + "##place").c_str())) { state.placeType = on ? -1 : t; state.showMap = true; }
+        if (on) ImGui::PopStyleColor();
+    }
+    if (state.placeType >= 0) { if (ImGui::SmallButton(u8"хватит ставить")) state.placeType = -1; }
+    ImGui::TextDisabled(u8"Гравитация: Ньютон + поправки ОТО (1PN - поворот орбит,");
+    ImGui::TextDisabled(u8"2.5PN - потеря энергии на волны: пары сходятся и сливаются)");
+    if (state.gw2Amp > 0.0f) {
+        // волна от самой громкой пары: частота и сколько до слияния по Петерсу
+        double fHz = state.gw2Omega / 6.283185307 * (state.realUnits ? bodies::kSecond : 1.0);
+        ImGui::Text(u8"Волны: h*R = %.3g, частота %.3g %s", state.gw2Amp, fHz, state.realUnits ? u8"Гц" : u8"1/ед.");
+        if (state.gwMergeFlash > 0.0f) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), u8"звон после слияния"); }
+    }
+    ImGui::Checkbox(u8"Показывать волны##b", &state.gwShow);
+    if (state.gwShow) {
+        ImGui::SameLine(); ImGui::SetNextItemWidth(120);
+        ImGui::SliderFloat(u8"на листе##gws", &state.gwSheet, 0.0f, 4.0f, "%.1f");
+        ImGui::SetNextItemWidth(220);
+        ImGui::SliderFloat(u8"усиление для глаза##gwb", &state.gwVisBoost, 1.0f, 400.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        if (state.gridMode != 2) { ImGui::SameLine(); if (ImGui::SmallButton(u8"включить лист")) state.gridMode = 2; }
+    }
     if (state.bodies.empty()) return;
     if (!state.realUnits) {
         ImGui::SliderFloat(u8"Скорость орбит", &state.bodiesSpeed, 0.0f, 6.0f);
@@ -141,7 +166,11 @@ void BodiesPanel::Draw(SimulationState& state) {
         // в привычных единицах
         double me = b.mass / bodies::kMearth;
         float rk = b.radius * 1000.0f;
-        if (b.type == bodies::Star || b.type == bodies::WhiteDwarf) {
+        if (b.type == bodies::Hole) {
+            float msun = (float)(b.mass / bodies::kMsun);
+            if (ImGui::SliderFloat(u8"Масса, M☉##bh", &msun, 3.0f, 1e10f, "%.4g", ImGuiSliderFlags_Logarithmic)) { b.mass = (float)(msun * bodies::kMsun); b.radius = 2.0f * b.mass; }
+            ImGui::TextDisabled(u8"горизонт %.4g км", b.radius * 1000.0f);
+        } else if (b.type == bodies::Star || b.type == bodies::WhiteDwarf) {
             float msun = (float)(b.mass / bodies::kMsun);
             if (ImGui::SliderFloat(u8"Масса, M☉##b", &msun, 0.01f, 60.0f, "%.3f", ImGuiSliderFlags_Logarithmic)) b.mass = (float)(msun * bodies::kMsun);
             float rs = b.radius / (float)bodies::kRsun;
@@ -157,9 +186,24 @@ void BodiesPanel::Draw(SimulationState& state) {
         ImGui::TextDisabled(u8"скорость %.2f км/с", v);
         if (b.type == bodies::Planet) ImGui::TextDisabled(u8"равновесная температура %.0f К (%.0f °C)", b.teq, b.teq - 273.15f);
     } else {
-        ImGui::SliderFloat(u8"Масса (доля массы дыры)##b", &b.mass, 0.0002f, 0.6f, "%.4f", ImGuiSliderFlags_Logarithmic);
-        ImGui::SliderFloat(u8"Радиус, Rs##b", &b.radius, 0.2f, 8.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        if (b.type == bodies::Hole) {
+            if (ImGui::SliderFloat(u8"Масса (доля массы главной дыры)##bh", &b.mass, 0.005f, 4.0f, "%.3f", ImGuiSliderFlags_Logarithmic)) b.radius = 2.0f * b.mass;
+            ImGui::TextDisabled(u8"горизонт %.3f Rs", b.radius);
+        } else {
+            ImGui::SliderFloat(u8"Масса (доля массы дыры)##b", &b.mass, 0.0002f, 0.6f, "%.4f", ImGuiSliderFlags_Logarithmic);
+            ImGui::SliderFloat(u8"Радиус, Rs##b", &b.radius, 0.2f, 8.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        }
     }
+    {
+        // точная расстановка: положение и скорость числами
+        float sp = state.realUnits ? 1000.0f : 0.05f;
+        ImGui::DragScalarN(u8"Положение##bp", ImGuiDataType_Double, b.pos, 3, sp, nullptr, nullptr, "%.3f");
+        ImGui::DragScalarN(u8"Скорость, c##bv", ImGuiDataType_Double, b.vel, 3, 0.0005f, nullptr, nullptr, "%.4f");
+        if (ImGui::SmallButton(u8"скорость круговой орбиты")) bodies::CircularVelocity(state, b.pos, state.bodySel, b.vel);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(u8"остановить")) { for (int k = 0; k < 3; k++) b.vel[k] = 0.0; }
+    }
+    if (b.type == bodies::Hole) return;
     ImGui::SliderFloat(u8"Яркость##b", &b.bright, 0.1f, 4.0f);
     if (b.type == bodies::Star || b.type == bodies::WhiteDwarf) {
         ImGui::SliderFloat(u8"Температура, К##b", &b.temp, 800.0f, 40000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);

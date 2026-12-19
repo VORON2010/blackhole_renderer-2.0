@@ -255,6 +255,79 @@ vec3 GwDeflect(vec3 n, vec3 camPos) {
     return normalize(n + dn);
 }
 
+// То же для пары тел (Gw.h): источник в c, ось орбиты ax, фаза ph0 = 2 * угол орбиты
+// в базисе (e1, e2 = ax x e1).
+void GwBasis(vec3 n, out vec3 e1, out vec3 e2) {
+    vec3 t = abs(n.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    e1 = normalize(t - dot(t, n) * n);
+    e2 = cross(n, e1);
+}
+vec3 GwDeflectSrc(vec3 n, vec3 camPos, vec3 c, vec3 ax, float A0, float ph0, float om, float M) {
+    vec3 d = camPos - c;
+    float R = max(length(d), 4.0 * M);
+    vec3 p = d / max(length(d), 1e-6);
+    vec3 e1, e2; GwBasis(ax, e1, e2);
+    float cosI = dot(p, ax);
+    float phiObs = atan(dot(p, e2), dot(p, e1));
+    float ph = ph0 - om * R - 2.0 * phiObs;
+    float A = A0 / R;
+    float hp = A * 0.5 * (1.0 + cosI * cosI) * cos(ph);
+    float hx = A * cosI * sin(ph);
+    vec3 ex = cross(ax, p);
+    ex = length(ex) < 1e-3 ? e1 : normalize(ex);
+    vec3 ey = cross(p, ex);
+    float a = dot(ex, n), b = dot(ey, n);
+    float hnn = hp * (a * a - b * b) + 2.0 * hx * a * b;
+    vec3 hn = hp * (a * ex - b * ey) + hx * (b * ex + a * ey);
+    vec3 dn = (n + p) / (2.0 * max(1.0 + dot(p, n), 0.05)) * hnn - 0.5 * hn;
+    return normalize(n + dn);
+}
+
+// Высота гравволны на листе кривизны в точке pw (оси мира): h+ с запаздыванием -
+// узор расходится спиралью. g_gw2C.z - усиление для глаза.
+float GwSheetOne(vec3 pw, vec3 c, vec3 ax, float A, float ph0, float om, float M) {
+    vec3 d = pw - c;
+    float R = length(d);
+    vec3 e1, e2; GwBasis(ax, e1, e2);
+    float ci = dot(d, ax) / max(R, 1e-6);
+    float phi = atan(dot(d, e2), dot(d, e1));
+    float ph = ph0 - om * R - 2.0 * phi;
+    float near_ = 1.0 - exp(-R * om);
+    return A * 0.5 * (1.0 + ci * ci) * cos(ph) / max(R, 4.0 * M) * near_;
+}
+// История волны пары тел: отсчёт k - k единиц времени назад (= k единиц пути света).
+float GwHA(int k) { return g_gwHA[k >> 2][k & 3]; }
+float GwHP(int k) { return g_gwHP[k >> 2][k & 3]; }
+void GwHist(float R, out float A, out float P) {
+    float u = max(R, 0.0);
+    int k = int(u);
+    if (k >= 255) { A = GwHA(255); P = GwHP(255); return; }
+    float f = u - float(k);
+    A = mix(GwHA(k), GwHA(k + 1), f);
+    P = mix(GwHP(k), GwHP(k + 1), f);
+}
+// Пара тел на листе: с запаздыванием, из истории.
+float GwSheetHist(vec3 pw) {
+    vec3 d = pw - g_gw2A.xyz;
+    float R = length(d);
+    float A, P; GwHist(R, A, P);
+    vec3 ax = g_gw2B.xyz;
+    vec3 e1, e2; GwBasis(ax, e1, e2);
+    float ci = dot(d, ax) / max(R, 1e-6);
+    float phi = atan(dot(d, e2), dot(d, e1));
+    float M = g_gw2C.y;
+    // 1/R, но не ближе ~12M: там ближняя зона, волны ещё нет (иначе центр пересвечен)
+    return A * g_gw2A.w * 0.5 * (1.0 + ci * ci) * cos(P - 2.0 * phi) / max(R, 12.0 * M) * (1.0 - exp(-R / (6.0 * M)));
+}
+
+float GwSheet(vec3 pw) {
+    if (g_gw2C.z <= 0.0) return 0.0;
+    float h = 0.0;
+    if (g_gwAmpR > 0.0) h += GwSheetOne(pw, vec3(0.0), vec3(0.0, -1.0, 0.0), g_gwAmpR, g_gw2C.w, g_gwOmega, CONST_M);
+    if (g_gw2A.w > 0.0) h += GwSheetHist(pw);
+    return h * g_gw2C.z;
+}
+
 // Небо NASA (Deep Star Maps 2020, равнопромежуточная проекция).
 vec2 SkyUv(vec3 d) {
     d = g_skyRot * normalize(d);
@@ -924,7 +997,7 @@ void BodyTerm(int i, vec3 X, out vec3 l, out float f) {
 // Гнут свет заметно только нейтронные звёзды (R ~ 3 rs). У Солнца отклонение у края
 // 1.75 угловой секунды, у белого карлика - доли градуса на самом краю: глазом не видно.
 bool gBodyForceOff = false;   // на последнем прямом шаге тела луч не тянут
-bool BodyLenses(int i) { int t = int(g_bodyM[i].y + 0.5); return t == 2 || t == 3; }
+bool BodyLenses(int i) { int t = int(g_bodyM[i].y + 0.5); return t == 2 || t == 3 || t == 5; }
 
 void BodiesDeriv(vec4 X, vec4 P, inout State deriv) {
     for (int i = 0; i < g_bodyN; i++) {
@@ -2739,7 +2812,9 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             for (int bi = 0; bi < g_bodyN; bi++) {
                 if (!BodyLenses(bi)) continue;
                 vec3 y = X.xyz - g_bodyP[bi].xyz;
-                if (dot(y, y) < 1e4 * g_bodyP[bi].w * g_bodyP[bi].w || dot(y, mv) < 0.0) { away = false; break; }
+                // у дыры радиус - горизонт, линза достаёт дальше
+                float far_ = g_bodyM[bi].y > 4.5 ? 1e5 : 1e4;
+                if (dot(y, y) < far_ * g_bodyP[bi].w * g_bodyP[bi].w || dot(y, mv) < 0.0) { away = false; break; }
             }
             if (away) { dLambda = 2.5 * RaymarchingBoundary / (length(k1.X.xyz) + 1e-9); gBodyForceOff = true; k1.P = vec4(0.0, 0.0, 0.0, k1.P.w); }
         }
@@ -3228,6 +3303,11 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
         vec3 CurrentDir = res.EscapeDir;
         CurrentShift = res.FreqShift;
         if (g_gwAmpR > 0.0 && length(CurrentDir) > 0.5) CurrentDir = GwDeflect(CurrentDir, CamPosWorld);
+        if (g_gw2A.w > 0.0 && length(CurrentDir) > 0.5) {
+            // у камеры - волна, излучённая R назад
+            float hA, hP; GwHist(length(CamPosWorld - g_gw2A.xyz), hA, hP);
+            if (hA > 0.0) CurrentDir = GwDeflectSrc(CurrentDir, CamPosWorld, g_gw2A.xyz, g_gw2B.xyz, hA * g_gw2A.w, hP, 0.0, g_gw2C.y);
+        }
 
         // Сетка на небесной сфере: широты и долготы через 15 градусов по направлению ухода луча.
         if (g_grid == 1) {

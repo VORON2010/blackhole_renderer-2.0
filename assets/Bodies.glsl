@@ -17,6 +17,7 @@
 #define BT_PULSAR 2
 #define BT_MAGNETAR 3
 #define BT_PLANET 4
+#define BT_HOLE 5
 
 int BodyType(int i) { return int(g_bodyM[i].y + 0.5); }
 bool IsCompact(int i) { int t = BodyType(i); return t == BT_PULSAR || t == BT_MAGNETAR; }
@@ -2038,6 +2039,7 @@ vec4 OrbitLines(vec4 Result, vec3 A, vec3 Dn, float segEnd) {
             float ph = 0.5 * (1.0 + dot(V, Ld));       // освещённая доля диска
             L = E * 0.3 * ph * g_bodyC[i].rgb * g_bodyC[i].w;
         } else if (ty == BT_STAR || ty == BT_WD) L = StarLightCol(i) * g_bodyC[i].rgb;
+        else if (ty == BT_HOLE) L = vec3(0.0);
         else L = vec3(0.5, 0.7, 1.0) * g_bodyM[i].w;
         float flux = R * R / (pix * pix);
         float k = flux * exp(-perp * perp / (pix * pix)) * smoothstep(1.5, 0.8, R / pix);
@@ -2140,7 +2142,7 @@ vec4 BodiesGlow(vec4 Result, vec3 A, vec3 Dn, float segEnd, float jit) {
     float gexp = min(expo, 4.0);
     for (int i = 0; i < g_bodyN; i++) {
         int ty = BodyType(i);
-        if (ty == BT_PLANET) continue;
+        if (ty == BT_PLANET || ty == BT_HOLE) continue;
         vec3 c = g_bodyP[i].xyz;
         float tc = clamp(dot(c - A, Dn), 0.0, segEnd);
         float dmin = length(A + Dn * tc - c);
@@ -2318,7 +2320,8 @@ vec4 BodiesColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float jit, out bo
         float g = clamp(BodyFreq(i, p, P, E), 0.3, 3.0);
         int ty = BodyType(i);
         vec3 col;
-        if (ty == BT_PULSAR || ty == BT_MAGNETAR) col = PulsarSurface(i, n, mu, g);
+        if (ty == BT_HOLE) col = vec3(0.0);   // горизонт: свет оттуда не выходит
+        else if (ty == BT_PULSAR || ty == BT_MAGNETAR) col = PulsarSurface(i, n, mu, g);
         else if (ty == BT_PLANET) { Atm none = PlanetAtmo(i); none.on = 0.0; col = PlanetSurface(i, p, n, V, none, vec3(1.0)); }
         else col = StarSurface(i, n, mu, g, length(p - gCamPos) * gPixAng / (R * max(mu, 0.15)));
         Result.rgb += (1.0 - Result.a) * min(col * expo, vec3(3e4));
@@ -2360,7 +2363,9 @@ float SheetH(vec2 xz) {
     }
     for (int i = 0; i < g_bodyN; i++) h += SheetDent(length(xz - g_bodyP[i].xz), g_bodyM[i].x, g_bodyP[i].w, edge);
     for (int i = 0; i < 2; i++) h += SheetDent(length(xz - g_sheetS[i].xy), g_sheetS[i].z, g_sheetS[i].w, edge);
-    return g_sheet.x + g_sheet.y * h;
+    // гравитационные волны рябят лист (точка - в осях мира: центр масс в g_sheetC)
+    float w = GwSheet(vec3(xz.x, g_sheet.x, xz.y) - g_sheetC.xyz);
+    return g_sheet.x + g_sheet.y * h + w;
 }
 
 // Цвет листа в точке p с нормалью n.
@@ -2408,7 +2413,7 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     vec3 Ls = vec3(0.0);
     for (int j = 0; j < g_bodyN; j++) {
         int tj = BodyType(j);
-        if (tj == BT_PLANET) continue;
+        if (tj == BT_PLANET || tj == BT_HOLE) continue;
         vec3 d = g_bodyP[j].xyz - p;
         float r2 = dot(d, d);
         float R = g_bodyP[j].w;
@@ -2433,6 +2438,10 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     float fade = exp(-dist / far_) * smoothstep(1.0, 0.75, dist / (5.0 * far_)) * throat;
     float a = lines * fade * (1.0 - 0.35 * depth);
     vec3 lineCol = (col * 0.5 + Ls * 0.8) * g_sheetC.w;
+    // гребни гравволн светятся, впадины темнее - спираль видна и там, где рябь пологая
+    float gw = GwSheet(p - g_sheetC.xyz) / max(g_sheet.w, 1e-3);
+    lineCol *= 1.0 + 0.6 * clamp(gw, -0.7, 0.9);
+    Ls += vec3(0.3, 0.5, 1.0) * clamp(gw, 0.0, 1.0) * 0.25 * fade;
     float fill = 0.045 * fade;
     Result.rgb += (1.0 - Result.a) * (lineCol * a + Ls * fill * 0.6);
     Result.a += (1.0 - Result.a) * (a * 0.5 + fill);
@@ -2440,7 +2449,10 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
 }
 
 vec4 SheetColor(vec4 Result, vec3 A, vec3 B, vec3 cam, inout float lastF) {
-    float fa = lastF > 1e8 ? A.y - SheetH(A.xz) : lastF;
+    // высоту в начале шага считаем заново: запомненная с прошлого шага бывает не от
+    // этой точки (часть шагов лист пропускает) - тогда «пересечение» находилось там,
+    // где его нет, и перед камерой вырастал клин
+    float fa = A.y - SheetH(A.xz);
     float fb = B.y - SheetH(B.xz);
     lastF = fb;
     if (fa * fb > 0.0) return Result;

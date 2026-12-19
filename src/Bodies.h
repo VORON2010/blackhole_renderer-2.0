@@ -18,7 +18,7 @@
 
 namespace bodies {
 
-enum Type { Star = 0, WhiteDwarf = 1, Pulsar = 2, Magnetar = 3, Planet = 4, TypeCount = 5 };
+enum Type { Star = 0, WhiteDwarf = 1, Pulsar = 2, Magnetar = 3, Planet = 4, Hole = 5, TypeCount = 6 };
 static const int kMax = 24;
 
 // Виды планет: 0-9 - настоящие тела (карты Solar System Scope), дальше - процедурные.
@@ -67,6 +67,7 @@ inline const char* TypeName(int t) {
         case WhiteDwarf: return u8"Белый карлик";
         case Pulsar: return u8"Пульсар";
         case Magnetar: return u8"Магнетар";
+        case Hole: return u8"Чёрная дыра";
         default: return u8"Планета";
     }
 }
@@ -104,6 +105,9 @@ inline Body Make(int type) {
         case Magnetar:
             b.mass = 0.08f; b.radius = 0.5f; b.temp = 3.0e6f; b.period = 5.0f; b.magTilt = 20.0f;
             b.beamLen = 16.0f; b.beamWidth = 1.4f; b.magneto = 1.0f; b.nebula = 0.0f; break;
+        case Hole:
+            // радиус тела - горизонт, 2m; он сам меняется вместе с массой
+            b.mass = 0.12f; b.radius = 0.24f; b.temp = 0.0f; b.period = 1e4f; b.bright = 0.0f; break;
         default:
             b.mass = 0.002f; b.radius = 1.1f; b.temp = 0.0f; b.period = 600.0f; b.corona = 0.0f; b.look = LEarth; b.axisTilt = 23.0f; break;
     }
@@ -196,6 +200,16 @@ inline bool Osculating(const SimulationState& s, int i, int p, double n[3], doub
     return true;
 }
 
+// Круговая орбита пары с поправкой 1PN (в тех же гармонических координатах, что PnAccel):
+// v^2 = u (1 - (4 + 2e) u) / (1 - (1 + 3e) u), u = M / r. Возвращает v^2 / (M / r).
+inline double PnCircular(double M, double r, double eta) {
+    double u = M / std::fmax(r, 1e-12);
+    if (u > 0.2) u = 0.2;
+    double fade = std::fmin(std::fmax((1.0 / std::fmax(u, 1e-12) - 3.0) / 3.0, 0.0), 1.0);
+    double k = (1.0 - (4.0 + 2.0 * eta) * u) / (1.0 - (1.0 + 3.0 * eta) * u);
+    return 1.0 + (k - 1.0) * fade;
+}
+
 // Скорость круговой орбиты вокруг того, кто сильнее всех тянет в этой точке.
 inline void CircularVelocity(const SimulationState& s, const double p[3], int skip, double v[3]) {
     double ap[3], av[3], am = 0; bool hole = false;
@@ -207,6 +221,7 @@ inline void CircularVelocity(const SimulationState& s, const double p[3], int sk
     double t[3] = {d[2] / std::fmax(rho, 1e-9), 0.0, -d[0] / std::fmax(rho, 1e-9)};
     if (rho < 1e-6 * r) { t[0] = 1; t[2] = 0; }
     double sp = hole ? std::sqrt(am * r) / std::fmax(r - 2.0 * am, 0.1 * r) : std::sqrt(am / std::fmax(r, 1e-9));
+    if (!hole) sp *= std::sqrt(PnCircular(am, r, 0.0));
     for (int i = 0; i < 3; i++) v[i] = av[i] + sp * t[i];
 }
 
@@ -214,6 +229,37 @@ inline void PushTrail(Body& b) {
     for (int i = 0; i < 3; i++) b.trail[b.trailHead][i] = (float)b.pos[i];
     b.trailHead = (b.trailHead + 1) % Body::kTrail;
     if (b.trailN < Body::kTrail) b.trailN++;
+}
+
+// Поправки ОТО к притяжению пары (постньютоновские, гармонические координаты):
+//   1PN  - смещение перицентра, как у Меркурия и двойных пульсаров;
+//   2.5PN - реакция излучения гравитационных волн: пара теряет энергию и сходится.
+// Ускорение относительного вектора x = x_i - x_j (Blanchet 2014, Living Rev. Rel. 17, 2):
+//   a = -(M / r^2) [ (1 + A) n + B v ],
+//   A1 = (1 + 3e) v^2 - 3/2 e rdot^2 - (4 + 2e) M/r,  B1 = -(4 - 2e) rdot,
+//   A25 = -8/5 e (M/r) rdot (17/3 M/r + 3 v^2),     B25 = 8/5 e (M/r) (3 M/r + v^2),
+// e = m_i m_j / M^2. Телу i достаётся доля m_j / M. Ближе ~4M ряд не работает -
+// там поправка гаснет (дальше тела всё равно сливаются).
+inline void PnAccel(const Body& bi, const Body& bj, double a[3]) {
+    double M = (double)bi.mass + bj.mass;
+    if (M <= 0.0) return;
+    double x[3], v[3];
+    for (int k = 0; k < 3; k++) { x[k] = bi.pos[k] - bj.pos[k]; v[k] = bi.vel[k] - bj.vel[k]; }
+    double r = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    // тела, которые касаются друг друга, - не точки: там только Ньютон
+    if (r < 1e-12 || r < 1.2 * (bi.radius + bj.radius) && !(bi.type == Hole && bj.type == Hole)) return;
+    double n[3] = {x[0] / r, x[1] / r, x[2] / r};
+    double v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    double rd = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+    double eta = (double)bi.mass * bj.mass / (M * M);
+    double u = M / r;
+    double A = (1.0 + 3.0 * eta) * v2 - 1.5 * eta * rd * rd - (4.0 + 2.0 * eta) * u;
+    double B = -(4.0 - 2.0 * eta) * rd;
+    A += -1.6 * eta * u * rd * (17.0 / 3.0 * u + 3.0 * v2);
+    B += 1.6 * eta * u * (3.0 * u + v2);
+    double fade = std::fmin(std::fmax((r / M - 3.0) / 3.0, 0.0), 1.0);
+    double k = -(M / (r * r)) * ((double)bj.mass / M) * fade;
+    for (int c = 0; c < 3; c++) a[c] += k * (A * n[c] + B * v[c]);
 }
 
 inline void Accel(const Attractor* hs, int nh, const std::vector<Body>& bs, int i, const double p[3], double a[3]) {
@@ -233,6 +279,7 @@ inline void Accel(const Attractor* hs, int nh, const std::vector<Body>& bs, int 
         r2 += soft * soft;
         double g = bs[k].mass / (r2 * std::sqrt(r2));
         for (int j = 0; j < 3; j++) a[j] += g * d[j];
+        PnAccel(bs[i], bs[k], a);
     }
 }
 
@@ -286,6 +333,8 @@ inline void LockFaces(SimulationState& s) {
     }
 }
 
+inline double eta2(float a, float b) { double M = (double)a + b; return M > 0.0 ? (double)a * b / (M * M) * 4.0 : 0.0; }
+
 // Шаг: Верле с подшагами по самому быстрому телу. Возвращает число съеденных дырой.
 inline int Step(SimulationState& s, float dt) {
     std::vector<Body>& bs = s.bodies;
@@ -305,6 +354,7 @@ inline int Step(SimulationState& s, float dt) {
         b.age += dt;
     }
     for (int i = 0; i < (int)bs.size(); i++) if (bs[i].type == Planet) bs[i].teq = Teq(s, bs[i].pos, i);
+    for (Body& b : bs) if (b.type == Hole) b.radius = 2.0f * b.mass;
     LockFaces(s);
     if (bs.empty() || !run) return 0;
     Attractor hs[2]; int nh = Holes(s, hs);
@@ -361,16 +411,25 @@ inline int Step(SimulationState& s, float dt) {
     for (int i = 0; i < (int)bs.size(); i++)
         for (int k = (int)bs.size() - 1; k > i; k--) {
             double d2 = 0; for (int j = 0; j < 3; j++) d2 += (bs[i].pos[j] - bs[k].pos[j]) * (bs[i].pos[j] - bs[k].pos[j]);
-            if (std::sqrt(d2) > 0.8 * (bs[i].radius + bs[k].radius)) continue;
+            // две дыры сливаются, дойдя до последней устойчивой орбиты (~6M): дальше -
+            // нырок, который ряд по 1/c уже не описывает
+            double touch = (bs[i].type == Hole && bs[k].type == Hole) ? 5.0 * ((double)bs[i].mass + bs[k].mass) : 0.8 * (bs[i].radius + bs[k].radius);
+            if (std::sqrt(d2) > touch) continue;
             Body& a = bs[i]; Body& b = bs[k];
             double M = (double)a.mass + b.mass;
             Body keep = a.mass >= b.mass ? a : b;
+            bool holes = a.type == Hole && b.type == Hole;
+            // дыра проглатывает всё, что в неё попало, и остаётся дырой
+            if (a.type == Hole || b.type == Hole) keep = a.type == Hole && (b.type != Hole || a.mass >= b.mass) ? a : b;
             for (int j = 0; j < 3; j++) {
                 keep.pos[j] = (a.pos[j] * a.mass + b.pos[j] * b.mass) / M;
                 keep.vel[j] = (a.vel[j] * a.mass + b.vel[j] * b.mass) / M;
             }
             keep.radius = std::cbrt(a.radius * a.radius * a.radius + (keep.type == Planet || keep.type == Star ? b.radius * b.radius * b.radius : 0.0f));
+            // при слиянии двух дыр около 5% массы уходит волнами (GW150914: 3 из 65 M☉)
+            if (holes) { double q4 = eta2(a.mass, b.mass); M *= 1.0 - 0.048 * q4 * q4; s.gwMergeFlash = 1.0f; }
             keep.mass = (float)M;
+            if (keep.type == Hole) keep.radius = 2.0f * keep.mass;
             bs[i] = keep;
             bs.erase(bs.begin() + k);
             if (s.followBody == k) s.followBody = i;
@@ -660,6 +719,29 @@ inline Body MakeByMass(double me, uint32_t seed, float teq, bool locked = false)
 struct Elem { double a, e, I, L, w, O, da, de, dI, dL, dw, dO; };
 
 // эклиптика (x, y, z) -> сцена: эклиптика в плоскости xz, север вверх (+y)
+// Тело типа t в точке p: в масштабе дыры - как Make, в реальном - с настоящими
+// массой и радиусом (планета - по массе из панели, как «новое тело по массе»).
+inline Body MakeAt(const SimulationState& s, int t, const double p[3]) {
+    Body b = Make(t);
+    if (s.realUnits) {
+        switch (t) {
+            case Star: b.mass = (float)kMsun; b.radius = (float)kRsun; b.temp = 5772.0f; b.corona = 0.35f; b.period = 2.2e6f; break;
+            case WhiteDwarf: b.mass = (float)(0.6 * kMsun); b.radius = 7.0f; b.temp = 25000.0f; b.period = 3600.0f; break;
+            case Pulsar: case Magnetar: b.mass = (float)(1.4 * kMsun); b.radius = 0.012f; break;
+            case Hole: b.mass = (float)(10.0 * kMsun); b.radius = 2.0f * b.mass; break;
+            case Planet: {
+                static const double unit[3] = {1.0, 317.83, 332946.0};
+                double me = s.addMass * unit[s.addMassUnit < 0 || s.addMassUnit > 2 ? 0 : s.addMassUnit];
+                uint32_t seed = (uint32_t)s.addSeed * 2246822519u + (uint32_t)s.bodies.size() * 374761393u;
+                b = MakeByMass(me, seed, Teq(s, p, -1));
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < 3; i++) b.pos[i] = p[i];
+    return b;
+}
+
 inline void EclToScene(const double e[3], double o[3]) { o[0] = e[0]; o[1] = e[2]; o[2] = -e[1]; }
 
 // экватор (J2000) -> эклиптика
@@ -1011,7 +1093,7 @@ inline void Preset(SimulationState& s, int id) {
     };
     auto pair = [&](Body a, Body b, double sep, double ang) {
         double M = (double)a.mass + b.mass;
-        double v = std::sqrt(M / sep);
+        double v = std::sqrt(M / sep * PnCircular(M, sep, (double)a.mass * b.mass / (M * M)));
         double dx = std::cos(ang), dz = std::sin(ang);
         double ra = sep * b.mass / M, rb = sep * a.mass / M;
         a.pos[0] = -ra * dx; a.pos[2] = -ra * dz; b.pos[0] = rb * dx; b.pos[2] = rb * dz;
@@ -1065,6 +1147,28 @@ inline void Preset(SimulationState& s, int id) {
         }
         case 7: RandomSystem(s, (uint32_t)s.addSeed * 2654435761u + 17u); break;
         case 8: RingGiant(s); break;
+        case 9: {   // две дыры сходятся из-за излучения волн и сливаются (как GW150914)
+            s.bhOn = false; s.binary = false;
+            Body a = Make(Hole), b = Make(Hole);
+            a.mass = 0.28f; b.mass = 0.22f;
+            std::snprintf(a.name, sizeof(a.name), u8"Дыра A"); std::snprintf(b.name, sizeof(b.name), u8"Дыра B");
+            pair(a, b, 5.0, 0.3);
+            s.gridMode = 2;
+            break;
+        }
+        case 10: {   // три дыры: задача трёх тел - сближения, пращи, выброс
+            s.bhOn = false; s.binary = false;
+            Body a = Make(Hole), b = Make(Hole), c = Make(Hole);
+            a.mass = 0.3f; b.mass = 0.24f; c.mass = 0.18f;
+            std::snprintf(a.name, sizeof(a.name), u8"Дыра A"); std::snprintf(b.name, sizeof(b.name), u8"Дыра B"); std::snprintf(c.name, sizeof(c.name), u8"Дыра C");
+            pair(a, b, 9.0, 0.0);
+            // третья падает на пару издалека, почти без скорости по орбите
+            c.pos[0] = -34.0; c.pos[1] = 2.0; c.pos[2] = 18.0;
+            c.vel[0] = 0.035; c.vel[2] = -0.06;
+            s.bodies.push_back(c);
+            s.gridMode = 2;
+            break;
+        }
     }
     for (Body& b : s.bodies) { b.trailN = 0; b.trailHead = 0; }
 }
@@ -1072,10 +1176,10 @@ inline void Preset(SimulationState& s, int id) {
 inline const char* PresetName(int id) {
     static const char* n[] = {u8"Пульсар у дыры", u8"Пульсар", u8"Двойной пульсар", u8"Магнетар",
                               u8"Солнечная система (сегодня)", u8"Звёзды у дыры", u8"Белый карлик и звезда", u8"Случайная система",
-                              u8"Гигантские кольца (J1407 b)"};
-    return (id >= 0 && id < 9) ? n[id] : "";
+                              u8"Гигантские кольца (J1407 b)", u8"Слияние двух дыр", u8"Три чёрные дыры"};
+    return (id >= 0 && id < 11) ? n[id] : "";
 }
-static const int kPresets = 9;
+static const int kPresets = 11;
 
 // Для шейдера: период, вспышка маяка (луч направлен на камеру), запаздывание луча.
 inline void PulsarExtra(const Body& b, const float cam[3], float slow, float out[4]) {

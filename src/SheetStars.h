@@ -6,6 +6,7 @@
 #include "Star.h"
 #include "Tde.h"
 #include "Bodies.h"
+#include "Gw.h"
 
 namespace sheet {
 
@@ -39,6 +40,8 @@ inline float Height(const SimulationState& s, float x, float z, float edge) {
     float st[2][4];
     int n = Stars(s, st);
     for (int i = 0; i < n; i++) h += s.sheetDepth * bodies::Dent(std::hypot(x - st[i][0], z - st[i][1]), st[i][2], st[i][3], edge);
+    // рябь гравволн (карта - в осях мира, как и волны)
+    h += gw::SheetWave(s, x, s.sheetY * s.bhSize, z);
     return h;
 }
 

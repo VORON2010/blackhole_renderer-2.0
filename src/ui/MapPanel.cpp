@@ -60,6 +60,24 @@ ImVec2 MapPanel::Proj::Pl(const float* p, float* depth) const {
     return ImVec2(c.x + vx * scale * k, c.y - up * scale * k);
 }
 
+bool MapPanel::Proj::Unproject(ImVec2 m, double Y, double out[3]) const {
+    // Pl: vx = x cy - z sy, vz = x sy + z cy, up = y cp + vz sp, dz = vz cp - y sp,
+    // k = 1 / (1 + q dz), экран = c + (vx k, -up k) * scale. Решаем для vz, потом vx.
+    double y = Y - o3[1];
+    double u = (m.x - c.x) / scale, v = -(m.y - c.y) / scale;
+    double q = 0.22 / ext;
+    double den = v * q * cp - sp;
+    if (std::fabs(den) < 1e-9) return false;
+    double vz = (y * cp + v * q * y * sp - v) / den;
+    double k = 1.0 / (1.0 + q * (vz * cp - y * sp));
+    if (k <= 0.0) return false;
+    double vx = u / k;
+    out[0] = vx * cy + vz * sy + o3[0];
+    out[1] = Y;
+    out[2] = -vx * sy + vz * cy + o3[2];
+    return true;
+}
+
 // ---------- кадр карты ----------
 void MapPanel::Draw(SimulationState& st) {
     if (!st.showMap) return;
@@ -75,6 +93,7 @@ void MapPanel::Draw(SimulationState& st) {
 
     HandleMouse();
     Layout();
+    HandlePlace();
     dl->PushClipRect(o, ImVec2(o.x + W, o.y + H), true);
     if (real) DrawOrbits(); else DrawSheet();
 
@@ -115,6 +134,7 @@ void MapPanel::Draw(SimulationState& st) {
         }
     }
     DrawEdgeArrow();
+    DrawPlace();
     dl->PopClipRect();
     PickBody();
     DrawCaptions();
@@ -125,14 +145,21 @@ void MapPanel::HandleMouse() {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetCursorScreenPos(o);
     ImGui::InvisibleButton("mapdrag", ImVec2(W, H));
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f)) {
+    if (s->placeType < 0 && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f)) {
         s->mapYaw -= io.MouseDelta.x * 0.01f;
         s->mapPitch = std::fmin(std::fmax(s->mapPitch + io.MouseDelta.y * 0.008f, 0.05f), 1.5f);
         s->mapFollow = false;
     }
     if (ImGui::IsItemHovered()) {
         if (io.MouseWheel != 0.0f) s->mapZoom = std::fmin(std::fmax(s->mapZoom * std::pow(1.15f, io.MouseWheel), 0.2f), s->realUnits ? 4000.0f : 8.0f);
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { s->mapFollow = true; s->mapZoom = 1.0f; s->mapCenter = -1; }
+        if (s->placeType < 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { s->mapFollow = true; s->mapZoom = 1.0f; s->mapCenter = -1; }
+        // правая кнопка: поворот карты в режиме расстановки, а щелчок - выйти из него
+        if (s->placeType >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Right, 1.0f)) {
+            s->mapYaw -= io.MouseDelta.x * 0.01f;
+            s->mapPitch = std::fmin(std::fmax(s->mapPitch + io.MouseDelta.y * 0.008f, 0.05f), 1.5f);
+            s->mapFollow = false;
+        }
+        if (s->placeType >= 0 && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && io.MouseDragMaxDistanceSqr[1] < 16.0f) s->placeType = -1;
     }
     // вслед за камерой: то, куда она смотрит, на карте уходит вглубь
     if (s->mapFollow) s->mapYaw = std::atan2(s->camFwd[0], s->camFwd[2]);
@@ -316,6 +343,16 @@ void MapPanel::DrawBody(int idx) {
     }
     if (!real) DropLine(b.pos);
     ImVec2 c = pr.P(b.pos);
+    if (b.type == bodies::Hole) {
+        // дыра-тело: чёрный круг с горячим краем, как главная
+        float rp = std::fmax(b.radius * pr.scale, 4.0f);
+        dl->AddCircleFilled(c, rp, IM_COL32(0, 0, 0, 255), 24);
+        dl->AddCircle(c, rp, IM_COL32(255, 120, 80, 220), 24, 1.5f);
+        if (idx == s->bodySel) dl->AddCircle(c, rp + 4.0f, IM_COL32(255, 255, 255, 150), 24, 1.0f);
+        dots.push_back({c, idx, rp});
+        Label(c, rp, b.name, !real || idx == s->bodySel);
+        return;
+    }
     if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) {
         float sp[3], mg[3];
         bodies::Axes(b, sp, mg);
@@ -468,7 +505,7 @@ void MapPanel::DrawEdgeArrow() {
 
 // щелчок по телу на карте: выбрать его и поставить в центр карты
 void MapPanel::PickBody() {
-    if (!real || !ImGui::IsItemHovered() || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+    if (!real || s->placeType >= 0 || !ImGui::IsItemHovered() || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
     ImVec2 m = ImGui::GetIO().MousePos;
     int hit = -1; float bd2 = 1e9f;
     for (const Dot& d : dots) {
@@ -517,4 +554,58 @@ void MapPanel::DrawCaptions() {
     const char* cn = mapC >= 0 ? s->bodies[mapC].name : "";
     char hd[80]; std::snprintf(hd, sizeof(hd), u8"система: %s", cn);
     dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), hd);
+}
+
+// Расстановка: щелчок по карте ставит тело выбранного типа на плоскость карты
+// (плоскость диска, в реальном масштабе - плоскость центра карты). Если тянуть,
+// стрелка задаёт скорость: её длина в четверть карты - скорость круговой орбиты.
+void MapPanel::HandlePlace() {
+    if (s->placeType < 0) { placing = false; return; }
+    ImGuiIO& io = ImGui::GetIO();
+    double Y = real ? pr.o3[1] : 0.0;
+    bool hov = io.MousePos.x >= o.x && io.MousePos.x < o.x + W && io.MousePos.y >= o.y && io.MousePos.y < o.y + H;
+    if (!placing && hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (pr.Unproject(io.MousePos, Y, placePos)) { placing = true; placeFrom = io.MousePos; }
+    }
+    if (!placing || !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
+    placing = false;
+    if ((int)s->bodies.size() >= bodies::kMax) return;
+    Body b = bodies::MakeAt(*s, s->placeType, placePos);
+    s->bodies.push_back(b);
+    Body& nb = s->bodies.back();
+    int me = (int)s->bodies.size() - 1;
+    double vc[3];
+    bodies::CircularVelocity(*s, nb.pos, me, vc);
+    double end[3];
+    float drag = std::hypot(io.MousePos.x - placeFrom.x, io.MousePos.y - placeFrom.y);
+    if (drag > 6.0f && pr.Unproject(io.MousePos, Y, end)) {
+        // скорость по стрелке относительно того, кто здесь сильнее тянет
+        double ap[3], av[3], am = 0; bool hole = false;
+        bodies::Dominant(*s, nb.pos, me, ap, av, am, hole);
+        double vcl = 0, dl2 = 0, d[3];
+        for (int k = 0; k < 3; k++) { double rel = vc[k] - av[k]; vcl += rel * rel; d[k] = end[k] - nb.pos[k]; dl2 += d[k] * d[k]; }
+        vcl = std::sqrt(vcl);
+        double k = vcl / (0.25 * ext);
+        for (int j = 0; j < 3; j++) nb.vel[j] = av[j] + d[j] * k;
+    } else for (int j = 0; j < 3; j++) nb.vel[j] = vc[j];
+    s->bodySel = me;
+}
+
+void MapPanel::DrawPlace() {
+    if (s->placeType < 0) return;
+    ImGuiIO& io = ImGui::GetIO();
+    if (placing) {
+        ImVec2 a = pr.P(placePos);
+        dl->AddCircleFilled(a, 4.0f, IM_COL32(255, 255, 255, 200), 12);
+        ImVec2 b = io.MousePos;
+        float L = std::hypot(b.x - a.x, b.y - a.y);
+        if (L > 6.0f) {
+            dl->AddLine(a, b, IM_COL32(120, 190, 255, 230), 2.0f);
+            float ux = (b.x - a.x) / L, uy = (b.y - a.y) / L;
+            dl->AddTriangleFilled(b, ImVec2(b.x - 9 * ux + 5 * uy, b.y - 9 * uy - 5 * ux), ImVec2(b.x - 9 * ux - 5 * uy, b.y - 9 * uy + 5 * ux), IM_COL32(120, 190, 255, 230));
+        }
+    }
+    char t[160];
+    std::snprintf(t, sizeof(t), u8"ставим: %s - щелчок по карте, тянуть - скорость; правая кнопка - выход", bodies::TypeName(s->placeType));
+    dl->AddText(ImVec2(o.x + 10, o.y + H - 40), IM_COL32(190, 215, 255, 230), t);
 }

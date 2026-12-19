@@ -14,6 +14,7 @@
 #include "Star.h"
 #include "Tde.h"
 #include "Bodies.h"
+#include "Gw.h"
 #include "FreeFall.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -213,6 +214,9 @@ bool Application::ApplySet(const char* kv) {
     if (k == "viewdist") { viewDist = v; return true; }
     if (k == "viewup") { viewUp = v; return true; }
     if (k == "lookat") { lookAt = (int)v; return true; }
+    if (k == "gw") { state.gwShow = v > 0.5f; return true; }
+    if (k == "gwsheet") { state.gwSheet = v; return true; }
+    if (k == "gwboost") { state.gwVisBoost = v; return true; }
     if (k.compare(0, 4, "body") == 0 && k.size() > 5 && std::isdigit((unsigned char)k[4]) && k.find('.') != std::string::npos) {
         // body0.radius=... - поле тела по номеру (для тестов)
         size_t dot = k.find('.');
@@ -605,6 +609,7 @@ void Application::Run() {
         if (state.bodyAddRequest >= 0 && (int)state.bodies.size() < bodies::kMax) {
             // как в gravity_sim: новое тело - перед камерой, на круговой орбите
             Body b = bodies::Make(state.bodyAddRequest);
+            if (b.type == bodies::Hole && state.realUnits) { b.mass = (float)(10.0 * bodies::kMsun); b.radius = 2.0f * b.mass; }
             float d = (b.type == bodies::Pulsar || b.type == bodies::Magnetar) ? 0.5f * b.beamLen : 9.0f * b.radius;
             d = std::fmax(d, 12.0f);
             for (int i = 0; i < 3; i++) b.pos[i] = state.camPos[i] + d * state.camFwd[i];
@@ -644,6 +649,7 @@ void Application::Run() {
         }
         state.bodyAddByMass = false;
         if (bodies::Step(state, dt) > 0) std::cerr << "body fell into the hole at frame " << frame << "\n";
+        gw::Update(state, state.bodiesPause ? 0.0 : dt * bodies::TimeScale(state));
         if (state.bodyViewRequest >= 0) {
             int vi = state.bodyViewRequest;
             state.bodyViewRequest = -1;
@@ -880,6 +886,7 @@ void Application::Run() {
             bool withUi = state.showSingMap || state.showSettings || state.showMap;   // окна снимаем вместе с кадром
             if (withUi) ui.EndFrame();
             bool ok = renderer.SaveBackBuffer(shotPath.c_str(), state.windowWidth, state.windowHeight);
+            if (state.gw2Amp > 0.0f) std::cerr << "gw pair hR " << state.gw2Amp << " omega " << state.gw2Omega << (state.gwMergeFlash > 0.0f ? " ringdown" : "") << " bodies " << state.bodies.size() << "\n";
             std::cerr << (ok ? "saved " : "FAILED ") << shotPath << " cam " << state.camPos[0] << "," << state.camPos[1] << "," << state.camPos[2]
                       << " tess " << state.tessBlend << " trace_ms " << renderer.GpuTraceMs()
                       << " r " << state.readR << " dtdtau " << state.readDtdtau << " uni " << state.uniSign

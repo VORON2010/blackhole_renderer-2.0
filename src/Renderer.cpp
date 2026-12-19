@@ -12,6 +12,7 @@
 #include "Tde.h"
 #include "Bodies.h"
 #include "SheetStars.h"
+#include "Gw.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../extern/glfw/deps/stb_image_write.h"
@@ -740,6 +741,18 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
         glUniform1f(glGetUniformLocation(prog, "g_gwAmpR"), state.gwShow ? state.gwAmp * state.gwVisBoost : 0.0f);
         glUniform1f(glGetUniformLocation(prog, "g_gwPhase"), state.gwPhase);
         glUniform1f(glGetUniformLocation(prog, "g_gwOmega"), state.gwOmega);
+        {
+            // волны от пары тел (Gw.h): источник в осях мира; на листе - смещение по высоте
+            // история волны пары (Gw.h): на расстоянии R - то, что излучено R назад
+            float a2 = state.gwShow && gw::Active() ? state.gwVisBoost : 0.0f;
+            const gw::Hist& gh = gw::H();
+            glUniform4fv(glGetUniformLocation(prog, "g_gwHA"), gw::kHist / 4, gh.A);
+            glUniform4fv(glGetUniformLocation(prog, "g_gwHP"), gw::kHist / 4, gh.P);
+            glUniform4f(glGetUniformLocation(prog, "g_gw2A"), state.gw2Pos[0], state.gw2Pos[1], state.gw2Pos[2], a2);
+            glUniform4f(glGetUniformLocation(prog, "g_gw2B"), state.gw2Axis[0], state.gw2Axis[1], state.gw2Axis[2], state.gw2Phase);
+            float ph1 = state.binary ? 2.0f * std::atan2(-std::cos(state.bh2Phase), -std::sin(state.bh2Phase)) : state.gwPhase;
+            glUniform4f(glGetUniformLocation(prog, "g_gw2C"), state.gw2Omega, std::fmax(state.gw2M, 1e-6f), state.gwShow ? state.gwSheet * kGwSheetGain : 0.0f, ph1);
+        }
         glUniform3f(glGetUniformLocation(prog, "g_camVel"), state.camVel[0], state.camVel[1], state.camVel[2]);
         glUniform1i(glGetUniformLocation(prog, "g_forcePosOnly"), state.forcePosOnly ? 1 : 0);
         glUniform1f(glGetUniformLocation(prog, "g_fovDeg"), state.fovDeg);
