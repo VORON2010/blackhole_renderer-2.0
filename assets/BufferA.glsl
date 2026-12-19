@@ -991,9 +991,9 @@ const int GAL_RANDOM = 24, GAL_M31 = 24, GAL_CLUSTER = 25;
 // Размер - половина стороны снимка в радианах, крупнее настоящего в 2-3 раза: так они
 // выглядят на снимках с длинной выдержкой.
 vec3 SkyFamous(vec3 d, vec3 gC, vec3 gN, vec3 gE, float sk, float pix, vec3 ext) {
-    if (g_galN < 37) return vec3(0.0);
+    if (g_galN < 44) return vec3(0.0);
     // слой, l, b, размер, яркость, туманность ли (её не гасит пыль на луче - она в ней)
-    const int NF = 11;
+    const int NF = 14;
     const vec4 F[NF] = vec4[NF](
         vec4(26.0, 133.6, -31.3, 0.03),    // Треугольник M33
         vec4(27.0, -50.5, 19.4, 0.014),    // Центавр A
@@ -1005,7 +1005,10 @@ vec3 SkyFamous(vec3 d, vec3 gC, vec3 gN, vec3 gE, float sk, float pix, vec3 ext)
         vec4(33.0, 36.2, -57.1, 0.01),     // Улитка
         vec4(34.0, 63.2, 14.0, 0.003),     // Кольцо M57
         vec4(35.0, 96.5, 29.9, 0.0025),    // Кошачий Глаз
-        vec4(36.0, 74.0, -8.5, 0.02));     // Вуаль
+        vec4(36.0, 74.0, -8.5, 0.02),      // Вуаль
+        vec4(41.0, 31.2, 29.0, 0.008),     // Геркулес A: джеты в миллион световых лет
+        vec4(42.0, -70.0, 64.4, 0.003),    // квазар 3C 273
+        vec4(43.0, -76.8, 74.5, 0.016));   // M87
     vec3 col = vec3(0.0);
     for (int i = 0; i < NF; i++) {
         float l = radians(F[i].y), b = radians(F[i].z);
@@ -1013,16 +1016,18 @@ vec3 SkyFamous(vec3 d, vec3 gC, vec3 gN, vec3 gE, float sk, float pix, vec3 ext)
             vec3 h = Hash33(vec3(sk, float(i) * 7.1, 41.0));
             l = 6.2831853 * h.x;
             // туманности - в полосе Млечного Пути, галактики - вдали от неё
-            b = i < 2 ? (h.y - 0.5) * 2.4 : (i > 6 && i != 10 ? (h.y - 0.5) * 1.4 : (h.y - 0.5) * 0.25);
+            bool gal = i < 2 || i > 10;
+            b = gal ? sign(h.y - 0.5) * mix(0.35, 1.4, abs(h.y - 0.5) * 2.0) : (i > 6 && i != 10 ? (h.y - 0.5) * 1.4 : (h.y - 0.5) * 0.25);
         }
         vec3 c = normalize(cos(b) * (cos(l) * gC + sin(l) * gE) + sin(b) * gN);
         vec3 dv = d - c;
         float R = F[i].w;
         if (dot(dv, dv) > 2.0 * R * R) continue;
         vec3 up = normalize(gN + 0.6 * (Hash33(vec3(float(i), 3.0, sk)) - 0.5));
-        vec3 g = SkyGalaxyPhoto(d, c, up, R, F[i].x, 0.0, pix, i < 2 ? 0.7 : 0.75);
+        bool galaxy = i < 2 || i > 10;
+        vec3 g = SkyGalaxyPhoto(d, c, up, R, F[i].x, 0.0, pix, galaxy ? 0.7 : 0.75);
         // галактики за пылью Млечного Пути тускнеют; туманности сами в ней
-        col += i < 2 ? g * (0.15 + 0.85 * ext.b) : g;
+        col += galaxy ? g * (0.15 + 0.85 * ext.b) : g;
     }
     return col;
 }
@@ -1058,7 +1063,7 @@ vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float s
             // неправильные и сливающиеся
             float u = fract(h.y * 7.31 + h.z);
             float layer = tt < 0.3 ? (u < 0.4 ? 22.0 : (u < 0.65 ? 21.0 : (u < 0.85 ? 10.0 : 7.0)))
-                                   : floor(u * 21.999);
+                                   : (u < 0.8 ? floor(u / 0.8 * 21.999) : 37.0 + floor((u - 0.8) / 0.2 * 3.999));
             if (tt >= 0.3 && (layer == 10.0 || layer == 21.0)) layer = 23.0;
             gc = SkyGalaxyPhoto(d, g, up, Rp, layer, step(0.5, fract(h.z * 3.7)), pix, 0.55);
         }
