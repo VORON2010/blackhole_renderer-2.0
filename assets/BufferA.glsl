@@ -991,7 +991,7 @@ const int GAL_RANDOM = 24, GAL_M31 = 24, GAL_CLUSTER = 25;
 // Размер - половина стороны снимка в радианах, крупнее настоящего в 2-3 раза: так они
 // выглядят на снимках с длинной выдержкой.
 vec3 SkyFamous(vec3 d, vec3 gC, vec3 gN, vec3 gE, float sk, float pix, vec3 ext) {
-    if (g_galN < 44) return vec3(0.0);
+    if (g_galN < 44 || g_volN > 0) return vec3(0.0); // объёмные объекты рисует DeepSky
     // слой, l, b, размер, яркость, туманность ли (её не гасит пыль на луче - она в ней)
     const int NF = 14;
     const vec4 F[NF] = vec4[NF](
@@ -1196,7 +1196,7 @@ vec3 ProceduralSky(vec3 d, float variant) {
     {
         vec3 aC = normalize(alt ? vec3(-0.4, 0.55, -0.73) : vec3(0.62, -0.18, 0.76));
         if (g_skySeed > 0.5) aC = normalize(Hash33(vec3(g_skySeed, 3.0, 9.0)) - 0.5);
-        col += (g_galN > GAL_M31 ? SkyGalaxyPhoto(d, aC, gN, 0.1, float(GAL_M31), 0.0, pix, 0.75) : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
+        if (g_volN == 0) col += (g_galN > GAL_M31 ? SkyGalaxyPhoto(d, aC, gN, 0.1, float(GAL_M31), 0.0, pix, 0.75) : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
         vec3 e1 = normalize(cross(aC, gN)), e2 = cross(e1, aC);
         if (g_galN <= GAL_M31) {
             col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
@@ -3145,6 +3145,7 @@ vec4 TdeColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase, vec3 dp
 }
 
 //@bodies
+//@deepsky
 
 TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBlackHoleRelativePosRs, vec4 iBlackHoleRelativeDiskNormal, vec4 iBlackHoleRelativeDiskTangen, float iUniverseSign)
 {
@@ -3995,6 +3996,13 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
             bool OtherUniverse = mod(floor(CurrentStatus + 0.01), 3.0) == 2.0;
             vec4 Bg = (g_skyMode == 1 && !OtherUniverse) ? SampleSkyTexture(CurrentDir, CurrentShift, SkyUV, sdx, sdy)
                                        : SampleBackground(CurrentDir, CurrentShift, CurrentStatus);
+            // галактики и туманности в пространстве: фон за ними гаснет в их пыли
+            if (g_volN > 0 && g_skyMode == 0 && !OtherUniverse && length(CurrentDir) > 0.5) {
+                vec3 VE, VT;
+                float jit = fract(52.9829189 * fract(dot(FragCoord.xy, vec2(0.06711056, 0.00583715))) + float(iFrame % 64) * 0.618034);
+                DeepSky(CamPosWorld, normalize(CurrentDir), gPixAng, jit, VE, VT);
+                Bg.rgb = Bg.rgb * VT + VE * g_skyExposure;
+            }
             FinalColor += 0.9999 * Bg * vec4(pow((1.0 - FinalColor.a),1.0+0.3*(1.0-1.0)),pow((1.0 - FinalColor.a),1.0+0.3*(3.0-1.0)),pow((1.0 - FinalColor.a),1.0+0.3*(6.0-1.0)),1.0);
         }
     }
@@ -4035,5 +4043,6 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     // планета вращается или летит: если поверхность сдвинулась за кадр больше чем на
     // полпикселя, старый кадр смазал бы её (огни городов тянулись хвостами)
     if (gHitBody >= 0) bw = max(bw, clamp(g_bodyY[gHitBody].w / max(gHitDist * gPixAng, 1e-9) * 0.8, 0.0, 1.0));
+    if (g_camMoving > 1.2) bw = 1.0;
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

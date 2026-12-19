@@ -72,7 +72,9 @@ struct SimulationState {
     bool showMap = false;
     bool showBackground = true;
     int skySeed = 0;            // номер процедурного неба: где какие туманности и галактики
-    int skyObject = 0;          // выбранный объект неба (SkyObjects.h)
+    int skyObject = 0;
+    bool skyVolumes = true;     // галактики и туманности - объёмные облака в пространстве (DeepSky.glsl)
+    bool skyPhotos = false;     // мелкие далёкие галактики по снимкам (иначе по формулам)          // выбранный объект неба (SkyObjects.h)
     int teleportRequest = -1;   // из панели: перенести камеру к объекту неба
     int skyMode = 1;            // 1 - небо NASA, 0 - старый процедурный фон
     float skyExposure = 2.5f;

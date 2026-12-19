@@ -152,6 +152,8 @@ bool Application::ApplySet(const char* kv) {
     if (k == "tdeview") { state.tdeViewRequest = v > 0.5f; return true; }
     if (k == "tdefollow") { state.tdeFollow = v > 0.5f; return true; }
     if (k == "autoq") { state.autoQuality = v > 0.5f; return true; }
+    if (k == "vol") { state.skyVolumes = v > 0.5f; return true; }
+    if (k == "photos") { state.skyPhotos = v > 0.5f; return true; }
     if (k == "fps") { state.targetFps = v; return true; }
     if (k == "res") {   // высота кадра рендера; 0 - авто
         state.resPreset = v > 0.5f ? 6 : 0; state.resHeight = (int)v;
@@ -656,6 +658,24 @@ void Application::Run() {
         if (state.teleportRequest >= 0) {
             // объект на бесконечности: камеру ставим на том же расстоянии от дыры, но со
             // стороны объекта - дыра остаётся за спиной, и смотрим прямо на него
+            float R = 0.01f;
+            skyobj::V3 d = skyobj::Dir(state.teleportRequest, state.skySeed, R);
+            int vi = state.skyVolumes ? skyobj::VolOf(state.teleportRequest) : -1;
+            if (vi >= 0) {
+                // объект стоит в пространстве: подлетаем к нему со стороны дыры
+                skyobj::VolPlace vp = skyobj::Place(skyobj::kVols[vi], state.skySeed);
+                // галактику видно целиком, туманность - крупно
+                int ty = skyobj::kVols[vi].type;
+                float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
+                float pos[3] = {vp.c.x - d.x * vp.R * k, vp.c.y - d.y * vp.R * k, vp.c.z - d.z * vp.R * k};
+                float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
+                PlaceCamera(pos, tgt);
+                state.fovDeg = 60.0f;
+                state.skyMode = 0;
+                state.teleportRequest = -1;
+            }
+        }
+        if (state.teleportRequest >= 0) {
             float R = 0.01f;
             skyobj::V3 d = skyobj::Dir(state.teleportRequest, state.skySeed, R);
             float r = std::sqrt(state.camPos[0] * state.camPos[0] + state.camPos[1] * state.camPos[1] + state.camPos[2] * state.camPos[2]);

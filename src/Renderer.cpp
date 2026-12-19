@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "SkyObjects.h"
 #include <vector>
 #include <string>
 #include "Shader.h"
@@ -95,6 +96,11 @@ void Renderer::loadShaders() {
         if (bodiesCode.empty()) bodiesCode = readFile("../assets/Bodies.glsl");
         size_t at = bufferACode.find("//@bodies");
         if (at != std::string::npos) bufferACode.replace(at, 9, bodiesCode);
+        // объёмные галактики и туманности
+        std::string deepCode = readFile("assets/DeepSky.glsl");
+        if (deepCode.empty()) deepCode = readFile("../assets/DeepSky.glsl");
+        at = bufferACode.find("//@deepsky");
+        if (at != std::string::npos) bufferACode.replace(at, 10, deepCode);
     }
     removeDefines(bufferACode);
     removeDefines(bufferBCode);
@@ -792,13 +798,16 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     {
         // насколько сдвинулась камера с прошлого кадра: пока летим, старые кадры не копим
         static float lastPos[3] = {0, 0, 0}, lastFwd[3] = {0, 0, -1};
-        float dp = 0, df = 0;
+        float dp = 0, df = 0, r2 = 0;
         for (int i = 0; i < 3; i++) {
+            r2 += state.camPos[i] * state.camPos[i];
             dp += (state.camPos[i] - lastPos[i]) * (state.camPos[i] - lastPos[i]);
             df += (state.camFwd[i] - lastFwd[i]) * (state.camFwd[i] - lastFwd[i]);
             lastPos[i] = state.camPos[i]; lastFwd[i] = state.camFwd[i];
         }
         float m = (dp > 1e-8f || df > 1e-8f) ? 1.0f : 0.0f;
+        // скачок (телепорт, резкий разворот): прошлые кадры не смешиваем вовсе, иначе старый вид просвечивает
+        if (df > 0.02f || dp > 0.0025f * (r2 + 100.0f)) m = 2.0f;
         state.camMoving = m > state.camMoving ? m : state.camMoving * 0.85f;   // после остановки - плавно к накоплению
     }
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -849,7 +858,23 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 14);
     glBindTexture(GL_TEXTURE_2D_ARRAY, galArr);
     glUniform1i(glGetUniformLocation(progA, "g_galTex"), 14);
-    glUniform1i(glGetUniformLocation(progA, "g_galN"), galLayers);
+    glUniform1i(glGetUniformLocation(progA, "g_galN"), state.skyPhotos ? galLayers : 0);
+    {
+        // объёмные галактики и туманности
+        float vol[16][4] = {}, volA[16][4] = {}, volB[16][4] = {};
+        int nv = 0;
+        for (int i = 0; i < skyobj::kVolN && nv < 16 && state.skyVolumes; i++, nv++) {
+            const skyobj::VolDesc& v = skyobj::kVols[i];
+            skyobj::VolPlace p = skyobj::Place(v, state.skySeed);
+            vol[nv][0] = p.c.x; vol[nv][1] = p.c.y; vol[nv][2] = p.c.z; vol[nv][3] = p.R;
+            volA[nv][0] = p.axis.x; volA[nv][1] = p.axis.y; volA[nv][2] = p.axis.z; volA[nv][3] = (float)v.type;
+            volB[nv][0] = (float)(v.obj * 17 % 23) + 0.37f * state.skySeed; volB[nv][1] = v.p1; volB[nv][2] = v.p2; volB[nv][3] = v.bright;
+        }
+        glUniform1i(glGetUniformLocation(progA, "g_volN"), nv);
+        glUniform4fv(glGetUniformLocation(progA, "g_vol"), 16, &vol[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_volA"), 16, &volA[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_volB"), 16, &volB[0][0]);
+    }
     glActiveTexture(GL_TEXTURE0 + 12);
     glBindTexture(GL_TEXTURE_2D_ARRAY, bakeAlb);
     glUniform1i(glGetUniformLocation(progA, "g_bakeAlb"), 12);
