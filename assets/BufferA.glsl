@@ -929,6 +929,7 @@ vec3 SkyGalaxyPhoto(vec3 d, vec3 c, vec3 up, float R, float layer, float flip, f
     vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
     if (max(abs(uv.x), abs(uv.y)) >= 1.0) return vec3(0.0);
     if (flip > 0.5) uv.x = -uv.x;
+    uv.y = -uv.y;   // строки снимка идут сверху вниз: верх снимка - к up
     // уровень детализации: сколько пикселей снимка приходится на пиксель экрана
     float lod = log2(max(pix / (2.0 * R / 1024.0), 1.0));
     vec3 c0 = textureLod(g_galTex, vec3(uv * 0.5 + 0.5, layer), lod).rgb;
@@ -982,6 +983,50 @@ vec3 SkyGalaxyPair(vec3 d, vec3 c, vec3 up, float R, float seed, float pix) {
 
 // Поле галактик: мелких много, крупных единицы (число растёт как размер^-2). Тип по
 // случаю: спирали чаще, эллиптические, редко кольцевые, неправильные и пары.
+// слои атласа (tools/make_galaxy_atlas.py): 0-23 - галактики для случайного неба
+const int GAL_RANDOM = 24, GAL_M31 = 24, GAL_CLUSTER = 25;
+
+// Знаменитые объекты на своих настоящих галактических координатах (l, b в градусах;
+// при другом номере неба - в случайных местах, туманности - у плоскости Галактики).
+// Размер - половина стороны снимка в радианах, крупнее настоящего в 2-3 раза: так они
+// выглядят на снимках с длинной выдержкой.
+vec3 SkyFamous(vec3 d, vec3 gC, vec3 gN, vec3 gE, float sk, float pix, vec3 ext) {
+    if (g_galN < 37) return vec3(0.0);
+    // слой, l, b, размер, яркость, туманность ли (её не гасит пыль на луче - она в ней)
+    const int NF = 11;
+    const vec4 F[NF] = vec4[NF](
+        vec4(26.0, 133.6, -31.3, 0.03),    // Треугольник M33
+        vec4(27.0, -50.5, 19.4, 0.014),    // Центавр A
+        vec4(28.0, -175.4, -5.8, 0.006),   // Крабовидная
+        vec4(29.0, -153.1, -16.6, 0.012),  // Конская Голова
+        vec4(30.0, -72.4, -0.6, 0.06),     // Карина
+        vec4(31.0, 17.0, 0.8, 0.007),      // Столпы Творения (M16)
+        vec4(32.0, -151.0, -19.4, 0.03),   // Орион M42
+        vec4(33.0, 36.2, -57.1, 0.01),     // Улитка
+        vec4(34.0, 63.2, 14.0, 0.003),     // Кольцо M57
+        vec4(35.0, 96.5, 29.9, 0.0025),    // Кошачий Глаз
+        vec4(36.0, 74.0, -8.5, 0.02));     // Вуаль
+    vec3 col = vec3(0.0);
+    for (int i = 0; i < NF; i++) {
+        float l = radians(F[i].y), b = radians(F[i].z);
+        if (g_skySeed > 0.5) {
+            vec3 h = Hash33(vec3(sk, float(i) * 7.1, 41.0));
+            l = 6.2831853 * h.x;
+            // туманности - в полосе Млечного Пути, галактики - вдали от неё
+            b = i < 2 ? (h.y - 0.5) * 2.4 : (i > 6 && i != 10 ? (h.y - 0.5) * 1.4 : (h.y - 0.5) * 0.25);
+        }
+        vec3 c = normalize(cos(b) * (cos(l) * gC + sin(l) * gE) + sin(b) * gN);
+        vec3 dv = d - c;
+        float R = F[i].w;
+        if (dot(dv, dv) > 2.0 * R * R) continue;
+        vec3 up = normalize(gN + 0.6 * (Hash33(vec3(float(i), 3.0, sk)) - 0.5));
+        vec3 g = SkyGalaxyPhoto(d, c, up, R, F[i].x, 0.0, pix, i < 2 ? 0.7 : 0.75);
+        // галактики за пылью Млечного Пути тускнеют; туманности сами в ней
+        col += i < 2 ? g * (0.15 + 0.85 * ext.b) : g;
+    }
+    return col;
+}
+
 vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float seed, float pix) {
     vec3 p = d * S;
     vec3 cell = floor(p);
@@ -1005,11 +1050,16 @@ vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float s
         // остальные - по снимкам настоящих галактик
         // снимок - только если галактика больше нескольких пикселей и целиком в соседних ячейках
         float Rp = min(R * 1.6, 0.65 / S);
-        if (tt < 0.35 || g_galN < 11 || Rp < 6.0 * pix) {
+        if (g_galN < GAL_RANDOM || Rp < 6.0 * pix) {
             int t = tt < 0.25 ? 0 : (tt < 0.35 ? 1 : 2);
             gc = SkyGalaxyAt(d, g, up, R, t, incl, sd, pix) * 0.11;
         } else {
-            float layer = floor(fract(h.y * 7.31 + h.z) * 10.999);
+            // около трети галактик - эллиптические и линзовидные, остальные - спирали,
+            // неправильные и сливающиеся
+            float u = fract(h.y * 7.31 + h.z);
+            float layer = tt < 0.3 ? (u < 0.4 ? 22.0 : (u < 0.65 ? 21.0 : (u < 0.85 ? 10.0 : 7.0)))
+                                   : floor(u * 21.999);
+            if (tt >= 0.3 && (layer == 10.0 || layer == 21.0)) layer = 23.0;
             gc = SkyGalaxyPhoto(d, g, up, Rp, layer, step(0.5, fract(h.z * 3.7)), pix, 0.55);
         }
         col += gc;
@@ -1023,7 +1073,7 @@ vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float s
 vec3 SkyGalaxyCluster(vec3 d, vec3 c, float R, float seed, float pix) {
     vec3 dv = d - c;
     if (dot(dv, dv) > R * R) return vec3(0.0);
-    if (g_galN >= 13) return SkyGalaxyPhoto(d, c, vec3(0.0, 1.0, 0.1), R, 12.0, 0.0, pix, 0.8);
+    if (g_galN > GAL_CLUSTER) return SkyGalaxyPhoto(d, c, vec3(0.0, 1.0, 0.1), R, float(GAL_CLUSTER), 0.0, pix, 0.8);
     // гуще к центру скопления
     float cf = smoothstep(R, 0.1 * R, length(dv));
     vec3 col = SkyGalaxyLayer(d, 260.0, 0.3 * cf, 0.0008, 0.004, seed + 3.0, pix) * 1.2;
@@ -1141,9 +1191,9 @@ vec3 ProceduralSky(vec3 d, float variant) {
     {
         vec3 aC = normalize(alt ? vec3(-0.4, 0.55, -0.73) : vec3(0.62, -0.18, 0.76));
         if (g_skySeed > 0.5) aC = normalize(Hash33(vec3(g_skySeed, 3.0, 9.0)) - 0.5);
-        col += (g_galN >= 12 ? SkyGalaxyPhoto(d, aC, gN, 0.1, 11.0, 0.0, pix, 0.75) : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
+        col += (g_galN > GAL_M31 ? SkyGalaxyPhoto(d, aC, gN, 0.1, float(GAL_M31), 0.0, pix, 0.75) : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
         vec3 e1 = normalize(cross(aC, gN)), e2 = cross(e1, aC);
-        if (g_galN < 12) {
+        if (g_galN <= GAL_M31) {
             col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
             col += SkyGalaxyAt(d, normalize(aC - e1 * 0.05 + e2 * 0.09), e1, 0.016, 0, 0.5, 2.0, pix) * 0.05 * clear_;
         }
@@ -1159,6 +1209,7 @@ vec3 ProceduralSky(vec3 d, float variant) {
 
     // туманности: случайное поле, у плоскости Галактики их больше
     col += SkyNebulaField(d, gN, sk, pix);
+    col += SkyFamous(d, gC, gN, gE, sk, pix, ext);
 
     // Звёзды: у полосы их больше, далёкие слои гаснут за пылью.
     float dens = clamp(0.25 + 1.6 * light, 0.25, 2.2);

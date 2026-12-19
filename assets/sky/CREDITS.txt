@@ -1,16 +1,21 @@
-galaxies.jpg - атлас галактик 1024x1024, слои сверху вниз (tools/make_galaxy_atlas.py:
-звёзды переднего плана убраны, фон вычтен, края растушёваны):
- 0 M51                    NASA, ESA, S. Beckwith (STScI), Hubble Heritage Team (heic0506a)
- 1 M101                   NASA, ESA, K. Kuntz, F. Bresolin, J. Trauger, J. Mould, Y.-H. Chu, STScI (heic0602a)
- 2 M82                    NASA, ESA, Hubble Heritage Team (STScI/AURA) (heic0604a)
- 3 Антенны NGC 4038/39    NASA, ESA, Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration (heic0615a)
- 4 NGC 4603 и др.         ESA/Hubble (heic0710a)
- 5 Arp 273                NASA, ESA, Hubble Heritage Team (STScI/AURA) (heic1107a)
- 6 NGC 4302 и NGC 4298    NASA, ESA, M. Mutchler (STScI) (heic1709a)
- 7 Сомбреро M104          NASA, Hubble Heritage Team (STScI/AURA) (opo0328a)
- 8 NGC 1300               NASA, ESA, Hubble Heritage Team (STScI/AURA) (opo0501a)
- 9 M106                   NASA, ESA, Hubble Heritage Team (STScI/AURA), R. Gendler (heic1302a)
-10 NGC 1275               NASA, ESA, Hubble Heritage (STScI/AURA)-ESA/Hubble Collaboration (heic0817a)
-11 Андромеда M31          Adam Evans, CC BY 2.0 (Wikimedia Commons, Andromeda_Galaxy_(with_h-alpha).jpg)
-12 скопление Abell 2744   NASA, ESA, J. Lotz, M. Mountain, A. Koekemoer, HFF Team (STScI) (heic1317a)
-Снимки ESA/Hubble - CC BY 4.0, снимки NASA - общественное достояние.
+galaxies.jpg - атлас 1024x1024, слои сверху вниз (tools/make_galaxy_atlas.py: звёзды
+переднего плана у галактик убраны, фон вычтен, края растушёваны).
+Снимки ESA/Hubble и ESA/Webb - CC BY 4.0, ESO - CC BY 4.0, NASA - общественное достояние.
+ 0 M51 heic0506a            1 M101 heic0602a           2 M82 heic0604a
+ 3 Антенны heic0615a        4 NGC 4603 heic0710a       5 Arp 273 heic1107a
+ 6 NGC 4302/4298 heic1709a  7 Сомбреро opo0328a        8 NGC 1300 opo0501a
+ 9 M106 heic1302a          10 NGC 1275 heic0817a      11 объект Хога opo0221a
+12 NGC 2623 heic0912a      13 спираль potw1035a       14 NGC 2841 heic1104a
+15 NGC 3314 heic1208a      16 Чёрный Глаз M64 opo0404a 17 M81 heic0710b
+18 спираль potw1736a       19 пара potw1931a          20 ребром potw1411a
+21 NGC 7049 heic0905a      22 эллиптическая heic1602a 23 Квинтет Стефана weic2208a (ESA/Webb)
+24 Андромеда - Adam Evans, CC BY 2.0 (Wikimedia Commons, Andromeda_Galaxy_(with_h-alpha).jpg)
+25 скопление Abell 2744 heic1317a
+26 Треугольник M33 eso1424a (ESO)    27 Центавр A eso0903a (ESO/WFI, MPIfR/ESO/APEX, NASA/CXC)
+28 Крабовидная heic0515a             29 Конская Голова eso0202a (ESO)
+30 Карина eso1250a (ESO)             31 Столпы Творения heic1501a
+32 Орион heic0601a                   33 Улитка eso0907a (ESO)
+34 Кольцо M57 heic1310a              35 Кошачий Глаз heic0414a
+36 Вуаль heic1520a
+Номера - страницы esahubble.org/images/, esawebb.org/images/, eso.org/public/images/,
+там же полные строки авторства.
