@@ -454,7 +454,7 @@ vec4 StarLoops(int i, vec4 Result, vec3 A, vec3 Dn, float segEnd) {
                 vec3 PA = normalize(rg.c + rg.sep * (-rg.ax * f + rg.pe * off * 0.6));
                 vec3 PB = normalize(rg.c + rg.sep * (rg.ax * f * (0.85 + 0.3 * u2) + rg.pe * (off * 0.6 + 0.3 * (u3 - 0.5))));
                 float hgt = 0.5 * length(PB - PA) * (fan ? 1.05 + 0.4 * u3 : 0.65 + 0.45 * u3);
-                float w = fan ? 0.0016 + 0.0012 * u2 : 0.0013 + 0.0015 * u2;
+                float w = fan ? 0.0012 + 0.0009 * u2 : 0.0009 + 0.0011 * u2;
                 float lean = lean0 + (u3 - 0.5) * 0.25;
                 vec3 mc = 0.5 * (PA + PB), bl = 0.5 * (PB - PA);
                 vec3 M = normalize(PA + PB), bn = normalize(bl);
@@ -476,7 +476,7 @@ vec4 StarLoops(int i, vec4 Result, vec3 A, vec3 Dn, float segEnd) {
                 // настоящая петля светится кусками: где плазмы больше
                 float patch = 0.35 + 0.9 * smoothstep(-0.45, 0.55, GNoise(vec3(sAt * 4.0, ss, iTime * 0.04)));
                 float I = (0.55 + 0.6 * blob * blob + 0.7 * foot) * fib * patch * (fan ? 0.45 : 1.0);
-                Ih += (col.x * I * 0.55 + col.y * 0.05) * lifej * rg.life * (1.0 + 2.5 * rg.flare);
+                Ih += (col.x * I * 0.42 + col.y * 0.13) * lifej * rg.life * (1.0 + 2.5 * rg.flare);
             }
         }
         // протуберанец: перекрученный жгут из нитей над линией раздела полярностей
@@ -495,55 +495,71 @@ vec4 StarLoops(int i, vec4 Result, vec3 A, vec3 Dn, float segEnd) {
             // при выбросе арка ещё и отрывается от поверхности
             mc += M * (rg.erupt * rg.erupt * L * 0.8);
             vec3 nrm = normalize(cross(bn, up));
-            float tw = 2.0 + 3.0 * SeedU(rg.sd, 81.0);
-            float spin = iTime * 0.03;
             float tau = 0.0, Ipr = 0.0;
-            // Завеса под жгутом: полотно в плоскости арки из вертикальных нитей, плазма
-            // по ним медленно стекает вниз. С ребра полотно яркое и плотное, на диске
-            // закрывает его тёмным волокном.
-            {
-                float dn = dot(d, nrm);
-                vec3 pc = mc + up * (0.45 * hgt);
-                float tP = dot(mc - o, nrm) / (abs(dn) < 1e-4 ? 1e-4 : dn);
-                float tC = dot(pc - o, d);
-                float tS = mix(tC, tP, smoothstep(0.08, 0.3, abs(dn)));
-                if (tS > 0.0 && tS < tEnd) {
-                    vec3 X = o + d * tS - mc;
-                    float a = length(bl);
-                    float u = dot(X, bn) / a, v = dot(X, up) / hgt;
-                    float dz = dot(X, nrm);
-                    float sw = W * 1.4;
-                    float re = sqrt(u * u + v * v);
-                    if (re < 1.08 && v > -0.02 && dz * dz < 9.0 * sw * sw) {
-                        float body = smoothstep(1.05, 0.82, re) * smoothstep(-0.02, 0.06, v);
-                        float thr = smoothstep(-0.2, 0.7, GNoise(vec3(u * a * 260.0, v * 2.5 + iTime * 0.04, rg.sd)));
-                        float holes = smoothstep(-0.35, 0.3, GNoise(vec3(u * 5.0, v * 3.5, rg.sd + iTime * 0.01)));
-                        float dens = body * (0.25 + 0.75 * thr) * holes * (0.45 + 0.55 * re);
-                        float colS = exp(-dz * dz / (sw * sw)) * 1.77 / max(abs(dn), 0.12);
-                        Ipr += dens * colS * 0.55;
-                        tau += dens * colS * 0.9;
+            // Объёмный протуберанец: идём по лучу сквозь облако. Ось арки искажена
+            // шумом (настоящие не ровные), толщина растёт к вершине, плазма лежит
+            // клочьями и медленно стекает по ногам. Под аркой висит рваная завеса из
+            // вертикальных прядей. Края мягкие: свет плотной части рассеивается вокруг.
+            float a = length(bl);
+            vec3 pc = mc + up * (0.45 * hgt);
+            float rB = max(a, hgt) * 1.15 + 6.0 * W;
+            vec3 oc2 = o - pc;
+            float b2 = dot(oc2, d), c2 = dot(oc2, oc2) - rB * rB, h2 = b2 * b2 - c2;
+            if (h2 > 0.0) {
+                float sq2 = sqrt(h2);
+                float t0 = max(-b2 - sq2, 0.0), t1 = min(-b2 + sq2, tEnd);
+                if (t1 > t0) {
+                    const int NS = 40;
+                    float dt = (t1 - t0) / float(NS);
+                    float jit = 0.5 + 0.35 * (fract(sin(dot(d.xy + o.zx, vec2(12.9898, 78.233))) * 43758.5453) - 0.5);
+                    float sc = 1.0 / max(a, 1e-3);
+                    float flow = iTime * 0.02;
+                    float Tr = 1.0;
+                    for (int m = 0; m < NS; m++) {
+                        vec3 X = o + d * (t0 + (float(m) + jit) * dt) - mc;
+                        // крупная кривизна оси и мелкая рябь
+                        vec3 Xs = X * sc;
+                        vec3 wv = vec3(GNoise(Xs * 1.6 + rg.sd), GNoise(Xs * 1.6 + rg.sd + 4.3), GNoise(Xs * 1.6 + rg.sd + 8.9));
+                        X += wv * (0.09 * a) + vec3(GNoise(Xs * 7.0 + rg.sd + 2.0), GNoise(Xs * 7.0 + rg.sd + 6.0), 0.0) * (1.6 * W);
+                        float u = dot(X, bn) / a, v = dot(X, up) / hgt, z = dot(X, nrm);
+                        if (v < -0.04) continue;
+                        float re = length(vec2(u, v));
+                        float th = atan(max(v, 0.0), -u);              // 0..пи вдоль арки
+                        float sA = th / 3.14159265;
+                        float rad = mix(a, hgt, clamp(v / max(re, 1e-3), 0.0, 1.0));
+                        float dr = (re - 1.0) * rad;
+                        // толщина: у ног тоньше, на вершине пухлее
+                        float wS = W * (1.4 + 2.4 * sin(3.14159265 * sA)) * (1.0 + 1.2 * rg.erupt);
+                        float core = exp(-(dr * dr + z * z) / (wS * wS));
+                        // клочья: плазма течёт вниз по обеим ногам
+                        float down = min(sA, 1.0 - sA);
+                        vec3 cq = vec3(sA * 9.0, dr / wS * 0.7, z / wS * 0.7) + vec3(0.0, 0.0, rg.sd);
+                        cq.x += (sA < 0.5 ? 1.0 : -1.0) * flow * 9.0;
+                        float clump = GNoise(cq) * 0.6 + GNoise(cq * 2.3 + 5.0) * 0.3 + GNoise(cq * 5.1 + 9.0) * 0.15;
+                        float dens = core * (0.08 + 0.92 * smoothstep(-0.45, 0.5, clump) * smoothstep(-0.45, 0.5, clump)) * (0.7 + 0.6 * exp(-down * 6.0));
+                        // завеса под аркой: тонкие вертикальные пряди в плоскости арки
+                        if (re < 1.0) {
+                            float sw = W * 2.2;
+                            float strands = GNoise(vec3(u * a * 220.0, v * 3.0 + flow * 6.0, rg.sd + 1.0));
+                            strands = smoothstep(0.0, 0.8, strands) + 0.35 * smoothstep(-0.3, 0.5, GNoise(vec3(u * a * 60.0, v * 1.5, rg.sd + 3.0)));
+                            float holes = smoothstep(-0.3, 0.35, GNoise(vec3(u * 4.0, v * 3.0, rg.sd + flow)));
+                            float body = smoothstep(1.0, 0.7, re) * smoothstep(-0.04, 0.1, v);
+                            dens += 0.7 * body * strands * holes * exp(-z * z / (sw * sw)) * (0.4 + 0.6 * re);
+                        }
+                        // плотная плазма горячее и ярче, рыхлая - тусклее
+                        float e = dens * (0.7 + 0.6 * dens);
+                        Ipr += Tr * e * dt / W * 0.3;
+                        float dtau = dens * dt / W * 0.18;
+                        tau += dtau;
+                        Tr *= exp(-dtau);
+                        if (Tr < 0.02) break;
                     }
-                }
-            }
-            // оболочка: пушистая, клочьями
-            float sAt, csAt;
-            vec2 env = StrandColumn(o, d, tEnd, mc, bl, up, nrm, hgt, W * 1.6, 0.0, 0.0, 0.0, sAt, csAt);
-            if (env.y > 1e-4) {
-                float fl = GNoise(vec3(csAt * 1.3, sAt * 14.0, iTime * 0.04 + rg.sd)) + 0.5 * GNoise(vec3(csAt * 3.5, sAt * 45.0, rg.sd + 3.0));
-                float fz = 0.35 + 0.9 * smoothstep(-0.6, 0.7, fl);
-                Ipr += (env.x * 0.2 * fz + env.y * 0.04);
-                tau += env.x * 0.5 * fz;
-                // нити жгута
-                for (int sn = 0; sn < 4; sn++) {
-                    float fs = float(sn);
-                    float sA, cA;
-                    vec2 cs = StrandColumn(o, d, tEnd, mc, bl, up, nrm, hgt, W * 0.38, W * 0.75, tw, fs * 1.5708 + spin, sA, cA);
-                    if (cs.x < 1e-4) continue;
-                    // плазма стекает по ногам вниз сгустками («корональный дождь»)
-                    float down = sA < 0.5 ? sA : 1.0 - sA;
-                    float rain = pow(0.5 + 0.5 * sin(6.2831853 * (down * 9.0 + iTime * 0.09) + fs * 2.1), 3.0);
-                    Ipr += cs.x * (0.45 + 0.55 * rain) * 0.28;
-                    tau += cs.x * 0.35;
+                    // мягкое свечение вокруг: рассеянный свет плотной части
+                    vec3 gq = pc - o;
+                    float tq = clamp(dot(gq, d), 0.0, tEnd);
+                    vec3 pq = o + d * tq - pc;
+                    float gr = max(a, hgt) * 0.9;
+                    Ipr += 0.12 * exp(-dot(pq, pq) / (gr * gr)) * gr / W * 0.05;
                 }
             }
             float lf = rg.life * act;
@@ -553,7 +569,7 @@ vec4 StarLoops(int i, vec4 Result, vec3 A, vec3 Dn, float segEnd) {
         }
     }
     vec3 em;
-    if (filt) em = PlasmaRamp(Ip * 1.1) + PlasmaRamp(Ih * 0.9) * vec3(1.0, 1.05, 1.15) + PlasmaRamp(Ig * 0.5) * 0.6;
+    if (filt) em = PlasmaRamp(Ip * 1.1) + PlasmaRamp(Ih * 0.6) * vec3(1.0, 1.05, 1.15) + PlasmaRamp(Ig * 0.5) * 0.6;
     else em = (vec3(1.0, 0.36, 0.45) * Ip * 0.3 + vec3(1.0, 0.6, 0.65) * Ih * 0.12 + vec3(1.0, 0.8, 0.7) * Ig * 0.04);
     Result.rgb += (1.0 - Result.a) * em * act * scale;
     Result.a += (1.0 - Result.a) * (1.0 - exp(-tauAll));
