@@ -117,7 +117,7 @@ vec3 Grab16(vec2 coord, const float octave, const vec2 offset)
     
     vec3 color = vec3(0.0);
     float weights = 0.0;
-    const int oversampling = 16;
+    int oversampling = clamp(g_bSampleGrid, 1, 16);
     for (int i = 0; i < oversampling; i++) {    	    
         for (int j = 0; j < oversampling; j++) {
 			vec2 off = (vec2(i, j) / iResolution.xy + vec2(-float(oversampling)*0.5) / iResolution.xy) * scale / float(oversampling);

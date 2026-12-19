@@ -38,6 +38,7 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform float iTime;\n"
         "uniform float iTimeDelta;\n"
         "uniform int iFrame;\n"
+        "uniform int g_bSampleGrid;\n"
         "uniform vec4 iMouse;\n"
         "uniform sampler2D iChannel0;\n"
         "uniform sampler2D iChannel1;\n"

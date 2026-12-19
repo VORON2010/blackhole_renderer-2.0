@@ -2068,9 +2068,41 @@ vec4 OrbitLines(vec4 Result, vec3 A, vec3 Dn, float segEnd) {
         float cn = e > 1e-5 ? dot(rel, ev) / (rl * length(ev)) : 1.0;
         float rr = a * (1.0 - e * e) / (1.0 + e * cn);
         vec3 rad = rel / max(rl, 1e-9);
-        float proj = length(rad - Dn * dot(rad, Dn));
-        float dcam = length(p - gCamPos);
-        float px = abs(rl - rr) * max(proj, 0.02) / max(dcam * gPixAng, 1e-12);
+        // точка эллипса под тем же углом, что и пересечение: её расстояние до луча на
+        // экране (делить на её собственную дальность - при взгляде вскользь пересечение
+        // уходит далеко за эллипс, и с его дальностью линия рассыпалась в шум)
+        vec3 wq = (c - A) + rad * rr;   // не p + rad*(rr - rl): при далёком p вычитание съедает точность
+        float px = dot(wq, Dn) <= 0.0 ? 1e9 : length(wq - Dn * dot(wq, Dn)) / max(length(A + wq - gCamPos) * gPixAng, 1e-12);
+        // Орбита почти ребром: луч пересекает плоскость далеко от эллипса, и оценка
+        // выше рвёт линию в пунктир. Тогда берём точки, где проекция луча на плоскость
+        // пересекает эллипс, и меряем от них до луча на экране.
+        if (px > 1.0) {
+            vec3 nu = normalize(nrm);
+            vec3 Ac = A - c;
+            float hA = dot(Ac, nu);
+            vec3 Ap = Ac - nu * hA, Dp = Dn - nu * dot(Dn, nu);
+            vec3 eh = e > 1e-5 ? ev / length(ev) : vec3(0.0);
+            float ell = a * (1.0 - e * e);
+            float u0 = dot(Ap, eh), u1 = dot(Dp, eh), K = ell - e * u0;
+            float qa = dot(Dp, Dp) - e * e * u1 * u1;
+            float qb = 2.0 * (dot(Ap, Dp) + e * u1 * K);
+            float qc = dot(Ap, Ap) - K * K;
+            float qd = qb * qb - 4.0 * qa * qc;
+            if (qa > 1e-12 && qd >= 0.0) {
+                float sq = sqrt(qd);
+                for (int r = 0; r < 2; r++) {
+                    // устойчивая форма корней: без вычитания близких чисел
+                    float qq = -0.5 * (qb + (qb >= 0.0 ? sq : -sq));
+                    float tr = r == 0 ? qq / qa : (abs(qq) > 1e-30 ? qc / qq : -1.0);
+                    if (tr < 0.0 || tr > segEnd || K - e * u1 * tr < 0.0) continue;
+                    vec3 w = Dp * tr - nu * hA;            // от A до точки эллипса
+                    if (dot(w, Dn) <= 0.0) continue;       // за спиной
+                    float off = length(w - Dn * dot(w, Dn));
+                    float dq = length(A + w - gCamPos);
+                    px = min(px, off / max(dq * gPixAng, 1e-12));
+                }
+            }
+        }
         if (px > 3.0) continue;
         // ~1.5 пикселя: тоньше - на пологих участках центры пикселей проскакивают мимо
         float line = exp(-px * px / 1.7) * 0.75;
@@ -2314,7 +2346,9 @@ float SheetDent(float rho, float m, float R, float edge) {
         float slope = sqrt(rs / max(R - rs, 1e-3));
         z = zR - slope * (R * R - rho * rho) / (2.0 * R);
     }
-    return min(z - zE, 0.0);
+    // к краю прогиб сходит на нет плавно, без излома: иначе там, где дальше
+    // начинается ровный лист, линии сетки ломаются
+    return min(z - zE, 0.0) * smoothstep(edge, 0.4 * edge, rho);
 }
 
 float SheetH(vec2 xz) {

@@ -527,7 +527,6 @@ bool Application::Init(int argc, char** argv) {
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
         return false;
     }
-
     renderer.Init();
     if (!seqDir.empty()) renderer.SetOffscreen(state.windowWidth, state.windowHeight);
     ui.Init(window);

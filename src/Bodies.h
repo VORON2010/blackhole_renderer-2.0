@@ -436,7 +436,9 @@ inline float Dent(float rho, float m, float R, float edge) {
         float slope = std::sqrt(rs / std::fmax(R - rs, 1e-3f));
         z = zR - slope * (R * R - rho * rho) / (2.0f * R);
     }
-    return std::fmin(z - zE, 0.0f);
+    // к краю прогиб сходит на нет плавно (как в шейдере)
+    float t = std::fmin(std::fmax((edge - rho) / (0.6f * edge), 0.0f), 1.0f);
+    return std::fmin(z - zE, 0.0f) * t * t * (3.0f - 2.0f * t);
 }
 
 // Высота листа в точке (x, z) системы центра масс.

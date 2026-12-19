@@ -101,11 +101,13 @@ void Renderer::loadShaders() {
     removeDefines(bufferDCode);
     removeDefines(imageCode);
 
-    progA = createProgram(bufferACode);
     progB = createProgram(bufferBCode);
     progC = createProgram(bufferCCode);
     progD = createProgram(bufferDCode);
     progImage = createProgram(imageCode);
+    // Buffer A is by far the largest program. Compile it last so its driver's
+    // temporary compiler allocations cannot block creation of the other shaders.
+    progA = createProgram(bufferACode);
 }
 
 void Renderer::Init() {
@@ -562,6 +564,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "iTime"), time);
     glUniform1f(glGetUniformLocation(prog, "iTimeDelta"), dt);
     glUniform1i(glGetUniformLocation(prog, "iFrame"), frame);
+    glUniform1i(glGetUniformLocation(prog, "g_bSampleGrid"), 16);
     glUniform4f(glGetUniformLocation(prog, "iMouse"), state.mouse.x, state.mouse.y, state.mouse.z, state.mouse.w);
     
     glUniform1f(glGetUniformLocation(prog, "g_iBlackHoleMassSol"), 1e7f); // fixed mass?
