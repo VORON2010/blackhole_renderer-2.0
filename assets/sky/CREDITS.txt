@@ -1,4 +1,4 @@
-galaxies.jpg - атлас галактик 512x512, слои сверху вниз (tools/make_galaxy_atlas.py:
+galaxies.jpg - атлас галактик 1024x1024, слои сверху вниз (tools/make_galaxy_atlas.py:
 звёзды переднего плана убраны, фон вычтен, края растушёваны):
  0 M51                    NASA, ESA, S. Beckwith (STScI), Hubble Heritage Team (heic0506a)
  1 M101                   NASA, ESA, K. Kuntz, F. Bresolin, J. Trauger, J. Mould, Y.-H. Chu, STScI (heic0602a)
@@ -6,11 +6,11 @@ galaxies.jpg - атлас галактик 512x512, слои сверху вни
  3 Антенны NGC 4038/39    NASA, ESA, Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration (heic0615a)
  4 NGC 4603 и др.         ESA/Hubble (heic0710a)
  5 Arp 273                NASA, ESA, Hubble Heritage Team (STScI/AURA) (heic1107a)
- 6 спираль                ESA/Hubble (heic1308a)
+ 6 NGC 4302 и NGC 4298    NASA, ESA, M. Mutchler (STScI) (heic1709a)
  7 Сомбреро M104          NASA, Hubble Heritage Team (STScI/AURA) (opo0328a)
  8 NGC 1300               NASA, ESA, Hubble Heritage Team (STScI/AURA) (opo0501a)
  9 M106                   NASA, ESA, Hubble Heritage Team (STScI/AURA), R. Gendler (heic1302a)
 10 NGC 1275               NASA, ESA, Hubble Heritage (STScI/AURA)-ESA/Hubble Collaboration (heic0817a)
 11 Андромеда M31          Adam Evans, CC BY 2.0 (Wikimedia Commons, Andromeda_Galaxy_(with_h-alpha).jpg)
-12 скопление Abell 383    NASA, ESA, J. Richard (CRAL), J.-P. Kneib (LAM) (heic1106a)
+12 скопление Abell 2744   NASA, ESA, J. Lotz, M. Mountain, A. Koekemoer, HFF Team (STScI) (heic1317a)
 Снимки ESA/Hubble - CC BY 4.0, снимки NASA - общественное достояние.
