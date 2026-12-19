@@ -2423,7 +2423,7 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
         float hw = clamp(0.9 * fpA, 0.035 * sp, 0.2 * sp);
         float lx = 1.0 - smoothstep(0.5 * hw - 0.5 * fx, 0.5 * hw + 0.5 * fx, cell.x);
         float lz = 1.0 - smoothstep(0.5 * hw - 0.5 * fz, 0.5 * hw + 0.5 * fz, cell.y);
-        float blur = smoothstep(0.1 * sp, 0.35 * sp, max(fx, fz));   // клетки мельче пикселя
+        float blur = smoothstep(0.07 * sp, 0.2 * sp, max(fx, fz));   // клетки мельче пикселя
         lines += carry * (1.0 - blur) * max(lx, lz);
         carry *= blur;
     }
@@ -2486,14 +2486,17 @@ vec4 SheetColor(vec4 Result, vec3 A, vec3 B, vec3 cam, inout float lastF) {
     lastF = fb;
     if (fa * fb > 0.0) return Result;
     // пересечение - делением пополам
-    float t0 = 0.0, t1 = 1.0;
-    for (int k = 0; k < 7; k++) {
+    float t0 = 0.0, t1 = 1.0, f1 = fb;
+    for (int k = 0; k < 9; k++) {
         float tm = 0.5 * (t0 + t1);
         vec3 pm = mix(A, B, tm);
         float fm = pm.y - SheetH(pm.xz);
-        if (fm * fa > 0.0) { t0 = tm; fa = fm; } else t1 = tm;
+        if (fm * fa > 0.0) { t0 = tm; fa = fm; } else { t1 = tm; f1 = fm; }
     }
-    vec3 p = mix(A, B, 0.5 * (t0 + t1));
+    // последний шаг - по секущей: при взгляде вскользь ошибка вдоль луча иначе
+    // больше ширины линии, и линии рвутся в пунктир
+    float tc = t0 + (t1 - t0) * fa / (fa - f1 + sign(fa - f1) * 1e-9);
+    vec3 p = mix(A, B, clamp(tc, t0, t1));
     // нормаль листа - по соседним высотам
     float e = 0.04 * g_sheet.w;
     float hx = SheetH(p.xz + vec2(e, 0.0)) - SheetH(p.xz - vec2(e, 0.0));
