@@ -72,6 +72,8 @@ struct SimulationState {
     bool showMap = false;
     bool showBackground = true;
     int skySeed = 0;            // номер процедурного неба: где какие туманности и галактики
+    int skyObject = 0;          // выбранный объект неба (SkyObjects.h)
+    int teleportRequest = -1;   // из панели: перенести камеру к объекту неба
     int skyMode = 1;            // 1 - небо NASA, 0 - старый процедурный фон
     float skyExposure = 2.5f;
     float skyYaw = 0.0f;        // поворот неба вокруг вертикали, градусы
@@ -221,7 +223,7 @@ struct SimulationState {
     float gw2Amp = 0.0f, gw2Phase = 0.0f, gw2Omega = 0.0f, gw2M = 0.0f;
     float gw2Pos[3] = {0, 0, 0}, gw2Axis[3] = {0, 1, 0};
     float gwMergeFlash = 0.0f;   // 1 - только что слились две дыры (звенит, затухая)
-    float gwSheet = 1.0f;        // высота волн на листе кривизны
+    float gwSheet = 0.0f;        // высота волн на листе кривизны (0 - лист как раньше, без ряби)
     // расстановка тел мышью на карте: какой тип ставить (-1 - не ставим)
     int   placeType = -1;
     bool  placeCircular = true;  // скорость - как на круговой орбите (иначе - по стрелке)

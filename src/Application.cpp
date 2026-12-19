@@ -16,6 +16,7 @@
 #include "Bodies.h"
 #include "Gw.h"
 #include "FreeFall.h"
+#include "SkyObjects.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
@@ -177,6 +178,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "sky") { state.skyMode = (int)v; return true; }
     if (k == "skyseed") { state.skySeed = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
+    if (k == "goto") { state.teleportRequest = (int)v; state.skyObject = (int)v; return true; }
     // юлианская дата для Солнечной системы (ставить до bodies=4)
     if (k == "jd") { state.jd = v; return true; }
     if (k == "bg") { state.showBackground = v > 0.5f; return true; }
@@ -650,6 +652,21 @@ void Application::Run() {
             }
             if (galPlanet < (int)galList.size()) { state.bodyViewRequest = galList[galPlanet]; galT = 12; }
             else galT = -2;   // всё снято
+        }
+        if (state.teleportRequest >= 0) {
+            // объект на бесконечности: камеру ставим на том же расстоянии от дыры, но со
+            // стороны объекта - дыра остаётся за спиной, и смотрим прямо на него
+            float R = 0.01f;
+            skyobj::V3 d = skyobj::Dir(state.teleportRequest, state.skySeed, R);
+            float r = std::sqrt(state.camPos[0] * state.camPos[0] + state.camPos[1] * state.camPos[1] + state.camPos[2] * state.camPos[2]);
+            if (!(r > 60.0f)) r = 400.0f;
+            float pos[3] = {d.x * r, d.y * r, d.z * r};
+            float tgt[3] = {pos[0] + d.x * 1000.0f, pos[1] + d.y * 1000.0f, pos[2] + d.z * 1000.0f};
+            PlaceCamera(pos, tgt);
+            // угол по горизонтали: объект занимает около 70% высоты кадра
+            state.fovDeg = std::fmax(0.2f, 2.0f * R * 57.29578f * 1.45f * 1.7f);
+            state.skyMode = 0;
+            state.teleportRequest = -1;
         }
         if (state.bodyPresetRequest >= 0) {
             bodies::Preset(state, state.bodyPresetRequest);

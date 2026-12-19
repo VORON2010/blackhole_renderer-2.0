@@ -3,6 +3,61 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+
+// Кэш собранных программ: главный шейдер компилируется драйвером минуты, а готовый
+// двоичный вид грузится за доли секунды. Ключ - хеш исходника и версии драйвера: при
+// любой правке шейдера или новом драйвере программа собирается заново.
+namespace {
+uint64_t Fnv1a(const std::string& s, uint64_t h = 1469598103934665603ull) {
+    for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
+    return h;
+}
+std::string CachePath(const std::string& vs, const std::string& fs) {
+    std::string drv;
+    if (const GLubyte* v = glGetString(GL_VENDOR)) drv += (const char*)v;
+    if (const GLubyte* r = glGetString(GL_RENDERER)) drv += (const char*)r;
+    if (const GLubyte* v = glGetString(GL_VERSION)) drv += (const char*)v;
+    uint64_t h = Fnv1a(fs, Fnv1a(vs, Fnv1a(drv)));
+    char name[64];
+    std::snprintf(name, sizeof(name), "%016llx.bin", (unsigned long long)h);
+    return std::string("shadercache/") + name;
+}
+GLuint LoadCached(const std::string& path) {
+    if (!GLAD_GL_ARB_get_program_binary) return 0;
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return 0;
+    GLenum fmt = 0;
+    f.read((char*)&fmt, sizeof(fmt));
+    std::vector<char> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f.eof() && f.fail()) return 0;
+    if (data.empty()) return 0;
+    GLuint prog = glCreateProgram();
+    glProgramBinary(prog, fmt, data.data(), (GLsizei)data.size());
+    GLint ok = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) { glDeleteProgram(prog); return 0; }
+    return prog;
+}
+void SaveCached(GLuint prog, const std::string& path) {
+    if (!GLAD_GL_ARB_get_program_binary) return;
+    GLint ok = 0, len = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    glGetProgramiv(prog, GL_PROGRAM_BINARY_LENGTH, &len);
+    if (!ok || len <= 0) return;
+    std::vector<char> data(len);
+    GLenum fmt = 0;
+    glGetProgramBinary(prog, len, nullptr, &fmt, data.data());
+    std::error_code ec;
+    std::filesystem::create_directories("shadercache", ec);
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return;
+    f.write((const char*)&fmt, sizeof(fmt));
+    f.write(data.data(), len);
+}
+}
 
 std::string readFile(const std::string& path) {
     std::ifstream file(path);
@@ -188,13 +243,34 @@ GLuint createProgram(const std::string& fragSource) {
     
     std::string fullFrag = shadertoyPrefix + fragSource + "\nvoid main() { mainImage(FragColor, gl_FragCoord.xy - g_viewOffset); }\n";
 
+    std::string cache = CachePath(vertexSource, fullFrag);
+    if (GLuint cached = LoadCached(cache)) return cached;
+
     GLuint vertexShader = compileShader(vertexSource, GL_VERTEX_SHADER);
     GLuint fragmentShader = compileShader(fullFrag, GL_FRAGMENT_SHADER);
     GLuint program = glCreateProgram();
     glAttachShader(program, vertexShader);
     glAttachShader(program, fragmentShader);
+    if (GLAD_GL_ARB_get_program_binary) glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
     glLinkProgram(program);
+    SaveCached(program, cache);
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
     return program;
+}
+
+GLuint createProgramCached(const std::string& vertSource, const std::string& fragSource) {
+    std::string cache = CachePath(vertSource, fragSource);
+    if (GLuint cached = LoadCached(cache)) return cached;
+    GLuint vs = compileShader(vertSource, GL_VERTEX_SHADER);
+    GLuint fs = compileShader(fragSource, GL_FRAGMENT_SHADER);
+    GLuint prog = glCreateProgram();
+    glAttachShader(prog, vs); glAttachShader(prog, fs);
+    if (GLAD_GL_ARB_get_program_binary) glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    glLinkProgram(prog);
+    glDeleteShader(vs); glDeleteShader(fs);
+    GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) { glDeleteProgram(prog); return 0; }
+    SaveCached(prog, cache);
+    return prog;
 }

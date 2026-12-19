@@ -11,6 +11,7 @@
 #include "Star.h"
 #include "Tde.h"
 #include "Bodies.h"
+#include "SkyObjects.h"
 #include <algorithm>
 #include <vector>
 #include <string>
@@ -406,6 +407,13 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                     ImGui::SliderInt(u8"Номер неба", &state.skySeed, 0, 999);
                     ImGui::SameLine();
                     if (ImGui::Button(u8"Другое")) state.skySeed = (state.skySeed * 7 + 13) % 1000;
+                    // телепорт к знаменитым галактикам и туманностям
+                    ImGui::Combo(u8"Объект", &state.skyObject,
+                        [](void*, int i) -> const char* { return skyobj::Name(i); },
+                        nullptr, skyobj::kCount);
+                    ImGui::SameLine();
+                    if (ImGui::Button(u8"Телепорт")) state.teleportRequest = state.skyObject;
+                    if (ImGui::Button(u8"Обзор (угол 60)")) state.fovDeg = 60.0f;
                 }
             }
             const char* grids[] = {u8"нет", u8"небесная сфера", u8"лист кривизны", u8"поверхности Керра"};

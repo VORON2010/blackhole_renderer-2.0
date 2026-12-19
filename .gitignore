@@ -36,3 +36,6 @@ shots/
 build-test/
 build2/
 src.rar
+
+# кэш собранных шейдеров
+shadercache/

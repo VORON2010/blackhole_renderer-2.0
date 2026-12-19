@@ -359,14 +359,8 @@ void Renderer::InitBake() {
     std::string src = readFile("assets/PlanetBake.glsl");
     if (src.empty()) src = readFile("../assets/PlanetBake.glsl");
     if (src.empty()) { std::cerr << "no PlanetBake.glsl\n"; return; }
-    GLuint vs = compileShader("#version 330 core\nlayout (location = 0) in vec2 aPos;\nvoid main() { gl_Position = vec4(aPos, 0.0, 1.0); }\n", GL_VERTEX_SHADER);
-    GLuint fs = compileShader(src, GL_FRAGMENT_SHADER);
-    bakeProg = glCreateProgram();
-    glAttachShader(bakeProg, vs); glAttachShader(bakeProg, fs);
-    glLinkProgram(bakeProg);
-    glDeleteShader(vs); glDeleteShader(fs);
-    GLint ok = 0; glGetProgramiv(bakeProg, GL_LINK_STATUS, &ok);
-    if (!ok) { std::cerr << "PlanetBake link failed\n"; glDeleteProgram(bakeProg); bakeProg = 0; return; }
+    bakeProg = createProgramCached("#version 330 core\nlayout (location = 0) in vec2 aPos;\nvoid main() { gl_Position = vec4(aPos, 0.0, 1.0); }\n", src);
+    if (!bakeProg) { std::cerr << "PlanetBake link failed\n"; return; }
 
     int levels = 1; while ((BAKE_W >> levels) > 0) levels++;
     auto makeArr = [&](GLuint& t, GLenum fmt) {
