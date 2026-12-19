@@ -118,6 +118,7 @@ float SU(float k) { return H3(vec3(u_seed, k, 91.0)).x; }
 const float MARS_P[17] = float[17](0.000, 0.141, 0.176, 0.200, 0.243, 0.294, 0.349, 0.408, 0.471, 0.522, 0.549, 0.576, 0.596, 0.620, 0.651, 0.722, 1.000);
 const float MOON_P[17] = float[17](0.000, 0.216, 0.275, 0.306, 0.329, 0.353, 0.376, 0.400, 0.424, 0.451, 0.482, 0.522, 0.565, 0.620, 0.690, 0.780, 1.000);
 mat3 RT;        // поворот исходной карты
+mat3 RT2;       // поворот второй карты (каменные: смесь двух снимков)
 float SRC;      // рельеф: 0 - Луна, 1 - Марс
 
 vec2 UVof(vec3 d) { return vec2(atan(-d.z, d.x) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI); }
@@ -137,6 +138,16 @@ float MapL(vec3 d, float layer, float lod) {
 }
 // альбедо каменных: Луна или Меркурий (у Меркурия моря не такие контрастные)
 float RockLayer() { return SU(207.0) < 0.4 ? 0.0 : 2.0; }
+// Смесь двух снимков под разными поворотами, граница - крупный искажённый шум. Один и
+// тот же снимок у всех каменных планет узнавался: те же моря, те же лучи.
+float RockMix(vec3 q) { return smoothstep(-0.18, 0.18, Fbm(Warp(q * 1.1 + SO + 50.0, 0.7), 4) + (SU(212.0) - 0.5) * 0.5); }
+float RockL(vec3 q) {
+    float m = RockMix(q);
+    float a = MapL(q, RockLayer(), 0.0);
+    vec3 c2 = textureLod(u_maps, vec3(UVof(RT2 * q), 2.0 - RockLayer()), 0.0).rgb;
+    float b = dot(c2, vec3(0.3, 0.55, 0.15)) / (RockLayer() < 1.0 ? 0.229 : 0.297);
+    return mix(a, b, m);
+}
 mat3 RotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 mat3 RotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 // лёгкое искажение, чтобы материки не повторяли исходник один в один
@@ -271,7 +282,7 @@ float MareMask(vec3 q) {
 
 vec4 HeightRock(vec3 q) {
     // рельеф и альбедо Луны (LOLA, LRO), повёрнутые; сверху - мелкие кратеры
-    float mL = MapL(q, RockLayer(), 0.0);
+    float mL = RockL(q);
     float mare = smoothstep(0.85, 0.55, mL);
     vec2 cr = Craters(q, 0.3 + 0.4 * u_gen0.z, 9);
     float h = (DemH(q, 0.0) - 0.4) * 2.0 * Relief() + cr.x * 0.45;
@@ -309,21 +320,60 @@ vec4 HeightIce(vec3 q) {
     return vec4(h * Relief() * 0.6 + cr.x * 0.6, chaos, lin, cr.y);
 }
 
-vec4 HeightLava(vec3 q) {
-    float h = Fbm(Warp(q * 2.0 + SO, 0.8) * 1.6, 10);
-    float r = Ridged(Warp(q * 3.5 + SO, 0.3), 8);
-    float melt = clamp(smoothstep(0.78, 0.95, r) + smoothstep(-0.22, -0.4, h), 0.0, 1.0);
-    // щитовые вулканы
-    float v = 0.0;
-    for (int k = 0; k < 5; k++) {
+// Лавовая планета. Не «мрамор» из шума: остывшая базальтовая корка, расколотая на
+// плиты (светятся только свежие трещины, и не везде), жерла-патеры как у Ио - тёмная
+// чаша с горячим краем и потоками от неё, редкие озёра расплава. Расплав - в H.w.
+// Плиты: ячейки Ворлея с искажёнными краями, у каждой своя высота и возраст.
+vec3 LavaPlates(vec3 q, float sc) {
+    vec3 p = Warp(q * sc + SO + 40.0, 0.35);
+    return Worley(p);
+}
+float LavaVents(vec3 q, out float flowM, out float pit) {
+    float hot = 0.0; flowM = 0.0; pit = 0.0;
+    int nv = 5 + int(SU(170.0) * 6.0);
+    for (int k = 0; k < 11; k++) {
+        if (k >= nv) break;
         float fk = float(k);
         vec3 dir = normalize(vec3(SU(160.0 + fk), SU(161.0 + fk), SU(162.0 + fk)) - 0.5);
         float a = acos(clamp(dot(q, dir), -1.0, 1.0));
-        float rr = 0.04 + 0.06 * SU(163.0 + fk);
-        v += pow(max(1.0 - a / rr, 0.0), 1.4);
-        melt = max(melt, smoothstep(rr * 0.12, rr * 0.05, a));
+        float rr = 0.012 + 0.035 * pow(SU(163.0 + fk), 2.0);
+        // край чаши неровный
+        float ang = a / rr + 0.35 * Noise(q * 40.0 + fk * 7.0 + SO);
+        pit = max(pit, smoothstep(1.0, 0.75, ang));
+        hot = max(hot, exp(-pow((ang - 0.95) / 0.12, 2.0)) * (0.5 + 0.5 * Noise(q * 90.0 + fk)));
+        // поток: лента вниз по склону в одну сторону, рваная, остывает к концу
+        vec3 fdir = normalize(cross(dir, normalize(vec3(SU(164.0 + fk), SU(165.0 + fk), SU(166.0 + fk)) - 0.5)));
+        vec3 dv = q - dir;
+        float along = dot(dv, fdir) / rr, side = length(dv - fdir * dot(dv, fdir)) / rr;
+        float len = 3.0 + 6.0 * SU(167.0 + fk);
+        side += 0.8 * Noise(q * 60.0 + fk * 3.0 + SO) * (along / len);
+        float fl = step(0.0, along) * smoothstep(len, len * 0.5, along) * smoothstep(0.35 + 0.08 * along, 0.0, abs(side));
+        flowM = max(flowM, fl * smoothstep(len, 0.0, along));
     }
-    return vec4((0.3 * h - 0.15 * smoothstep(0.75, 0.95, r) + 0.8 * v) * Relief(), 0.0, 0.0, melt);
+    return hot;
+}
+vec4 HeightLava(vec3 q) {
+    vec3 pl = LavaPlates(q, 5.0 + 4.0 * SU(171.0));
+    vec3 pl2 = LavaPlates(q * 2.7 + 3.0, 5.0);
+    // чем горячее планета, тем тоньше корка: больше светящихся трещин и шире они
+    float hot = clamp((u_teq - 700.0) / 900.0, 0.0, 1.0);
+    float crack = smoothstep(0.045 + 0.05 * hot, 0.0, pl.y - pl.x);
+    float crack2 = smoothstep(0.03 + 0.03 * hot, 0.0, pl2.y - pl2.x);
+    // трещины горячие только в «активных» областях: остальное давно остыло
+    float act = smoothstep(0.05 - 0.55 * hot, 0.45 - 0.45 * hot, Fbm(q * 1.8 + SO + 90.0, 5));
+    float flowM, pit;
+    float vent = LavaVents(q, flowM, pit);
+    // редкие озёра расплава в низинах крупных плит
+    // озёра редкие; на них плавает остывшая корка (плоты с тёмными краями)
+    float lake = smoothstep(0.3, 0.38, -Fbm(Warp(q * 2.2 + SO + 120.0, 0.5), 6)) * step(0.6, SU(172.0));
+    vec3 raft = Worley(q * 40.0 + SO);
+    lake *= mix(1.0, smoothstep(0.0, 0.12, raft.y - raft.x), 0.85);
+    float melt = clamp(crack * act * (0.7 + 0.3 * Noise(q * 70.0 + SO)) + crack2 * act * 0.5 + vent + flowM * 0.7 + lake, 0.0, 1.0);
+    // высоты плит почти одинаковые: корка одна, просто расколота
+    float h = 0.06 * (pl.z - 0.5) - 0.2 * crack - 0.08 * crack2 + 0.08 * Fbm(q * 18.0 + SO, 6) - 0.3 * pit - 0.1 * lake + 0.08 * flowM;
+    // в H.y - возраст корки (плавный шум, не по плитам: иначе выходит камуфляж)
+    float age = 0.5 + 0.5 * Fbm(Warp(q * 1.5 + SO + 60.0, 0.6), 5);
+    return vec4(h * Relief(), age, flowM, melt);
 }
 
 // ---------- газовые гиганты ----------
@@ -660,18 +710,27 @@ vec4 ColorTerra(vec3 q, vec4 H, float slope, out float water) {
         // сплошная пелена с едва заметными «Y»-образными разводами
         float lat2 = asin(clamp(q.y, -1.0, 1.0));
         float v = Fbm(Warp(vec3(q.x * 2.0, lat2 * 3.0, q.z * 2.0) + SO, 1.0), 8);
-        cl = 0.86 + 0.14 * smoothstep(-0.4, 0.4, v);
+        // тёмный «Y»: облака у экватора убегают вперёд быстрее, чем у полюсов,
+        // поэтому тёмные полосы изгибаются шевроном
+        float lon2 = atan(-q.z, q.x);
+        float chev = 0.5 + 0.5 * sin(lon2 * 1.0 + abs(lat2) * 2.6 + SU(320.0) * 6.28 + 0.6 * v);
+        float zon = 0.5 + 0.5 * sin(lat2 * 9.0 + 1.2 * v);
+        cl = 0.8 + 0.12 * smoothstep(-0.4, 0.4, v) + 0.05 * zon - 0.1 * chev * chev * smoothstep(1.2, 0.2, abs(lat2));
     } else cl = Clouds(q, titan ? 0.15 : u_gen1.y, sub) * (titan ? 0.6 : 1.0);
     return vec4(alb, cl);
 }
 
 vec4 ColorRock(vec3 q, vec4 H) {
     float mare = H.y;
-    vec3 hi = mix(vec3(0.3, 0.29, 0.27), vec3(0.34, 0.28, 0.22), SU(2.0)) * mix(0.75, 1.25, SU(3.0));
+    // оттенки как у настоящих безатмосферных тел: серая Луна, буроватый Меркурий,
+    // тёмно-бурая Каллисто, красноватые тёмные астероиды D-типа, светлая Веста
+    int kt = int(SU(208.0) * 4.99);
+    vec3 tint = kt == 0 ? vec3(0.3, 0.29, 0.27) : (kt == 1 ? vec3(0.33, 0.29, 0.24) : (kt == 2 ? vec3(0.24, 0.21, 0.18) : (kt == 3 ? vec3(0.27, 0.21, 0.17) : vec3(0.36, 0.34, 0.31))));
+    vec3 hi = tint * mix(0.75, 1.2, SU(3.0));
     vec3 lo = hi * mix(vec3(0.42, 0.44, 0.5), vec3(0.5, 0.44, 0.4), SU(4.0));
     // яркость - из альбедо Луны: моря, лучи, светлые материки как настоящие
     // оттенок морей - свой, а темнее они только по самой карте
-    vec3 alb = mix(hi, lo / max(dot(lo, vec3(0.3333)) / max(dot(hi, vec3(0.3333)), 1e-3), 1e-3), mare * 0.6) * clamp(MapL(q, RockLayer(), 0.0), 0.35, 1.8);
+    vec3 alb = mix(hi, lo / max(dot(lo, vec3(0.3333)) / max(dot(hi, vec3(0.3333)), 1e-3), 1e-3), mare * 0.6) * clamp(RockL(q), 0.35, 1.8);
     alb *= mix(vec3(1.0), vec3(1.04, 1.0, 0.95), smoothstep(-0.2, 0.4, Fbm(q * 2.0 + SO + 30.0, 5)));
     alb *= H.w;
     return vec4(alb, 0.0);
@@ -712,10 +771,16 @@ vec4 ColorIce(vec3 q, vec4 H) {
 }
 
 vec4 ColorLava(vec3 q, vec4 H) {
-    float h = Fbm(Warp(q * 2.0 + SO, 0.8) * 1.6, 6);
-    vec3 alb = mix(vec3(0.04, 0.035, 0.033), vec3(0.13, 0.11, 0.09), smoothstep(-0.2, 0.3, h));
-    // остывшие потоки светлее, сера у жерл
-    alb = mix(alb, vec3(0.35, 0.3, 0.12), smoothstep(0.5, 0.8, Fbm(q * 5.0 + SO + 20.0, 6)) * 0.3);
+    // свежий базальт почти чёрный, старый - серо-бурый от выветривания и серы;
+    // плиты отличаются оттенком, по краям потоков - светлые налёты
+    float age = H.y;
+    vec3 fresh = vec3(0.035, 0.032, 0.03), old = mix(vec3(0.16, 0.14, 0.12), vec3(0.2, 0.17, 0.1), SU(173.0));
+    vec3 alb = mix(fresh, old, smoothstep(0.2, 0.8, age)) * (0.85 + 0.25 * Fbm(q * 30.0 + SO, 6));
+    // свежие потоки - чёрные языки
+    alb = mix(alb, fresh * 0.9, smoothstep(0.0, 0.4, H.z));
+    // серные отложения вокруг жерл - тусклая жёлто-рыжая кайма (как у Ио, но бледнее)
+    float sulf = smoothstep(0.2, 0.7, Fbm(q * 4.0 + SO + 20.0, 6)) * step(0.4, SU(174.0));
+    alb = mix(alb, vec3(0.38, 0.3, 0.12), sulf * 0.35);
     return vec4(alb, 0.0);
 }
 
@@ -755,6 +820,7 @@ vec4 ColorGas(vec3 q, vec4 H) {
             // мини-нептуны: дымка своего цвета - голубая, бирюзовая, лавандовая, персиковая
             float k = SU(151.0);
             base = k < 0.3 ? vec3(0.45, 0.62, 0.85) : (k < 0.55 ? vec3(0.42, 0.72, 0.7) : (k < 0.78 ? vec3(0.62, 0.55, 0.85) : vec3(0.85, 0.66, 0.52)));
+            base = mix(base, vec3(0.62, 0.68, 0.74), 0.35);
         }
         if (u_teq > 400.0) base = mix(base, vec3(0.55, 0.55, 0.5), 0.45);
         // полосы: тёмные пояса и светлые зоны; у каждой полосы свой оттенок
@@ -806,7 +872,8 @@ vec4 ColorGas(vec3 q, vec4 H) {
         else if (k == 3) { zA = vec3(0.92, 0.78, 0.82); bA = vec3(0.68, 0.42, 0.55); }    // розоватый
         else if (k == 4) { zA = vec3(0.7, 0.86, 0.8); bA = vec3(0.35, 0.58, 0.5); }       // зеленоватый
         else { zA = vec3(0.95, 0.82, 0.55); bA = vec3(0.7, 0.42, 0.22); }                 // янтарный
-        zone = zA; belt = bA; deep = bA * 0.6; blue = mix(zA, bA, 0.5) * 0.9; spot = mix(zA, vec3(1.0), 0.4);
+        // половина от обычной палитры класса: чистые сиреневые и мятные выглядят ненастоящими
+        zone = mix(zone, zA, 0.5); belt = mix(belt, bA, 0.5); deep = mix(deep, bA * 0.6, 0.5); blue = mix(blue, mix(zA, bA, 0.5) * 0.9, 0.5); spot = mix(spot, mix(zA, vec3(1.0), 0.4), 0.5);
     }
     // яркость снимка -> палитра класса: тёмное - глубина и пояса, светлое - зоны
     float Ln;
@@ -835,6 +902,7 @@ void main() {
     if (SRC > 0.5) RT = RotX((SU(203.0) - 0.5) * 0.5) * RotY(SU(201.0) * 2.0 * PI) * F;
     // Луну ещё и отражаем: видимую сторону иначе узнать слишком легко
     else RT = RotX(SU(203.0) * PI) * RotY(SU(201.0) * 2.0 * PI) * F;
+    RT2 = RotX(SU(213.0) * PI) * RotY(SU(214.0) * 2.0 * PI);
     if (u_pass == 0) {
         o0 = Pass0(DirOf(frag));
         o1 = vec4(0.0);

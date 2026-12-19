@@ -71,6 +71,7 @@ struct SimulationState {
     float gpuTraceMs = 0.0f;         // время трассировки для строки состояния
     bool showMap = false;
     bool showBackground = true;
+    int skySeed = 0;            // номер процедурного неба: где какие туманности и галактики
     int skyMode = 1;            // 1 - небо NASA, 0 - старый процедурный фон
     float skyExposure = 2.5f;
     float skyYaw = 0.0f;        // поворот неба вокруг вертикали, градусы

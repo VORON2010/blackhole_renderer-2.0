@@ -854,6 +854,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     }
     glUniform1i(glGetUniformLocation(progA, "g_skyMode"), (state.skyMode == 1 && skyLoaded) ? 1 : 0);
     glUniform1f(glGetUniformLocation(progA, "g_skyExposure"), state.skyExposure * state.skyGain);
+    glUniform1f(glGetUniformLocation(progA, "g_skySeed"), (float)state.skySeed);
     {
         // По умолчанию центр Галактики (u=0.742, v=0.656 на карте) стоит за дырой
         // для стартового вида камеры (смотрит вдоль -z, чуть вниз).

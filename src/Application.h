@@ -68,6 +68,16 @@ private:
     std::vector<CamKey> camKeys;
     std::string seqDir;
     int seqWarm = 20;
+    // --gallery DIR: снимки всех планет случайных систем подряд за один запуск
+    // (шейдер компилируется один раз); --gn - сколько систем, --gseed - первое семя
+    std::string galleryDir;
+    int galleryN = 4, gallerySeed = 0, galSys = 0, galPlanet = 0, galT = -1;
+    std::vector<int> galList;
+    // --views FILE: несколько кадров за один запуск. Строка: файл px py pz lx ly lz fov [ключ=значение ...]
+    struct View { std::string out; float p[3], l[3], fov; std::vector<std::string> sets; };
+    std::vector<View> views;
+    int viewIdx = -1, viewT = 0, viewHold = 8;
+    bool LoadViews(const char* path);
     bool LoadCamPath(const char* path);
     void ApplyCamPath(float t);
 };

@@ -175,6 +175,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "dims") { state.tessDims = (int)v; return true; }
     if (k == "fdims") { state.fracDims = (int)v; return true; }
     if (k == "sky") { state.skyMode = (int)v; return true; }
+    if (k == "skyseed") { state.skySeed = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
     // юлианская дата для Солнечной системы (ставить до bodies=4)
     if (k == "jd") { state.jd = v; return true; }
@@ -238,6 +239,27 @@ bool Application::ApplySet(const char* kv) {
     return false;
 }
 
+bool Application::LoadViews(const char* path) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return false;
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        View v{};
+        char out[512];
+        int used = 0;
+        if (std::sscanf(line, "%511s %f %f %f %f %f %f %f%n", out, &v.p[0], &v.p[1], &v.p[2], &v.l[0], &v.l[1], &v.l[2], &v.fov, &used) < 8) continue;
+        v.out = out;
+        char kv[256];
+        const char* rest = line + used;
+        int adv = 0;
+        while (std::sscanf(rest, "%255s%n", kv, &adv) == 1) { v.sets.push_back(kv); rest += adv; }
+        views.push_back(v);
+    }
+    std::fclose(f);
+    return !views.empty();
+}
+
 bool Application::ParseArgs(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
@@ -253,9 +275,16 @@ bool Application::ParseArgs(int argc, char** argv) {
         else if (!std::strcmp(a, "--tess")) { state.tessForce = true; }
         else if (!std::strcmp(a, "--seq") && n) { seqDir = n; i++; }
         else if (!std::strcmp(a, "--warm") && n) { seqWarm = std::atoi(n); i++; }
+        else if (!std::strcmp(a, "--gallery") && n) { galleryDir = n; i++; }
+        else if (!std::strcmp(a, "--views") && n) { if (!LoadViews(n)) std::cerr << "bad views " << n << "\n"; i++; }
+        else if (!std::strcmp(a, "--hold") && n) { viewHold = std::atoi(n); i++; }
+        else if (!std::strcmp(a, "--gn") && n) { galleryN = std::atoi(n); i++; }
+        else if (!std::strcmp(a, "--gseed") && n) { gallerySeed = std::atoi(n); i++; }
         else if (!std::strcmp(a, "--campath") && n) { if (!LoadCamPath(n)) std::cerr << "bad campath " << n << "\n"; i++; }
         else { std::cerr << "unknown arg: " << a << "\n"; }
     }
+    if (!galleryDir.empty()) { shotPath = galleryDir + "/last.png"; shotFrames = 1 << 30; }
+    if (!views.empty()) { shotPath = views.back().out; shotFrames = 1 << 30; }
     if (!seqDir.empty()) {
         // --frames для последовательности - сколько кадров записать (без разгона)
         if (shotPath.empty()) shotPath = seqDir + "/last.jpg";
@@ -599,6 +628,29 @@ void Application::Run() {
             const float base = 2.0f;                               // запись очень низкая - на октаву выше
             audio.SetDrone(base * g, state.droneSound ? state.droneVolume * (0.35f + 0.65f * closeK) : 0.0f);
         }
+        if (!views.empty() && viewT <= 0) {
+            if (viewIdx + 1 >= (int)views.size()) viewT = -2;
+            else {
+                const View& v = views[++viewIdx];
+                for (const std::string& kv : v.sets) ApplySet(kv.c_str());
+                if (v.fov > 0.0f) state.fovDeg = v.fov;
+                PlaceCamera(v.p, v.l);
+                viewT = viewHold;
+            }
+        }
+        if (!galleryDir.empty() && galT <= 0) {
+            // следующая планета; кончились - следующая система
+            while (galPlanet >= (int)galList.size() && galSys < galleryN) {
+                state.addSeed = gallerySeed + galSys++;
+                bodies::Preset(state, 7);
+                galList.clear();
+                for (int i = 0; i < (int)state.bodies.size(); i++)
+                    if (state.bodies[i].type == bodies::Planet) galList.push_back(i);
+                galPlanet = 0;
+            }
+            if (galPlanet < (int)galList.size()) { state.bodyViewRequest = galList[galPlanet]; galT = 12; }
+            else galT = -2;   // всё снято
+        }
         if (state.bodyPresetRequest >= 0) {
             bodies::Preset(state, state.bodyPresetRequest);
             // кольца J1407b - сразу к планете, остальное - вся сцена
@@ -881,6 +933,24 @@ void Application::Run() {
             std::snprintf(name, sizeof name, "/%05d.jpg", frame - seqWarm);
             if (!renderer.SaveBackBuffer((seqDir + name).c_str(), state.windowWidth, state.windowHeight))
                 std::cerr << "FAILED " << seqDir << name << "\n";
+        }
+        if (!views.empty()) {
+            if (viewT == -2) { exitCode = 0; ui.EndFrame(); break; }
+            if (viewT > 0 && --viewT == 0) {
+                renderer.SaveBackBuffer(views[viewIdx].out.c_str(), state.windowWidth, state.windowHeight);
+                std::cerr << "view " << views[viewIdx].out << "\n";
+            }
+        }
+        if (!galleryDir.empty()) {
+            if (galT == -2) { exitCode = 0; ui.EndFrame(); break; }
+            if (galT > 0 && --galT == 0) {
+                const Body& gb = state.bodies[galList[galPlanet]];
+                char name[96];
+                std::snprintf(name, sizeof name, "/s%02d_p%d_look%d.png", gallerySeed + galSys - 1, galPlanet, gb.look);
+                renderer.SaveBackBuffer((galleryDir + name).c_str(), state.windowWidth, state.windowHeight);
+                std::cerr << "gallery " << name << " teq " << gb.teq << " R " << gb.radius * 1000.0f << " km\n";
+                galPlanet++;
+            }
         }
         if (!shotPath.empty() && frame + 1 >= shotFrames) {
             bool withUi = state.showSingMap || state.showSettings || state.showMap;   // окна снимаем вместе с кадром

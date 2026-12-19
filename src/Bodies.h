@@ -628,7 +628,7 @@ inline void Genome(Body& b, double me, Rng& r) {
             if (T < 700.0 && r.U() < 0.35) { b.ring[0] = (float)r.R(1.25, 1.6); b.ring[1] = (float)r.R(2.0, 3.4); b.ring[2] = (float)r.R(1.0, 900.0); b.ring[3] = (float)r.R(0.5, 1.0); }
             else if (r.U() < 0.05) { b.ring[0] = (float)r.R(1.6, 3.0); b.ring[1] = (float)r.R(25.0, 70.0); b.ring[2] = (float)r.R(1.0, 900.0); b.ring[3] = (float)r.R(0.6, 0.95); }
             // необычная дымка в верхних облаках (фиолетовая, синяя, бирюзовая, розовая)
-            b.gen[7] = (float)(r.U() < 0.4 ? r.R(0.56, 1.0) : r.R(0.0, 0.5));
+            b.gen[7] = (float)(r.U() < 0.12 ? r.R(0.56, 1.0) : r.R(0.0, 0.5));
             float cr = 0.95f, cg = 0.88f, cb = 0.75f;
             if (T > 1400.0) { cr = 0.6f; cg = 0.5f; cb = 0.5f; }
             else if (T > 900.0) { cr = 0.4f; cg = 0.32f; cb = 0.32f; }

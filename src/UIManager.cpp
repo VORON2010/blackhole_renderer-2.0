@@ -402,6 +402,11 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                 ImGui::RadioButton(u8"Процедурное", &state.skyMode, 0);
                 ImGui::SliderFloat(u8"Яркость неба", &state.skyExposure, 0.1f, 8.0f);
                 if (state.skyMode == 1) ImGui::SliderFloat(u8"Поворот неба", &state.skyYaw, -180.0f, 180.0f);
+                if (state.skyMode == 0) {
+                    ImGui::SliderInt(u8"Номер неба", &state.skySeed, 0, 999);
+                    ImGui::SameLine();
+                    if (ImGui::Button(u8"Другое")) state.skySeed = (state.skySeed * 7 + 13) % 1000;
+                }
             }
             const char* grids[] = {u8"нет", u8"небесная сфера", u8"лист кривизны", u8"поверхности Керра"};
             ImGui::Combo(u8"Сетка пространства-времени", &state.gridMode, grids, 4);

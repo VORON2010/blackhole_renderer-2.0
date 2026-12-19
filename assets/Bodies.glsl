@@ -858,9 +858,9 @@ Atm PlanetAtmo(int i) {
     // земной, высоты, дымка своего цвета
     bool own = g_bodyA[i].x > 0.0 || g_bodyA[i].z > 0.0;
     if (own) {
-        // высоту однородной атмосферы берём вдвое больше: та же толщина по вертикали, но
-        // край диска мягче (как видит камера с длинной выдержкой, а не тонкая линия)
-        a.hR = max(g_bodyA[i].y, 1e-4) * 2.0; a.hM = max(g_bodyA[i].w, 1e-4) * 2.0;
+        // высота однородной атмосферы - как есть: с удвоенной край расплывался в ореол,
+        // а у настоящих планет на снимках он чёткий, дымка - тонкая кайма
+        a.hR = max(g_bodyA[i].y, 1e-4); a.hM = max(g_bodyA[i].w, 1e-4);
         tR = vec3(0.0465, 0.1085, 0.2649) * g_bodyA[i].x;
         tM = vec3(g_bodyA[i].z); albM = g_bodyH[i].rgb; a.g = g_bodyH[i].w;
         if (l == 12 || l == 26 || l == 27) tO = vec3(0.0052, 0.015, 0.0007) * g_bodyA[i].x;
@@ -946,7 +946,7 @@ void AtmChord(Atm a, vec3 o, vec3 d, float tA, float tB, vec3 L, float jit, out 
     // в густой дымке случайный сдвиг точек давал зерно по всему диску: там шаги и так
     // мелкие у поверхности, берём середину шага
     float thick = max(max(a.bMe.r, a.bMe.g), a.bMe.b) * a.hM;
-    jit = mix(jit, 0.5, smoothstep(0.3, 1.5, thick));
+    jit = mix(jit, 0.5, smoothstep(0.02, 0.3, thick));
     for (int k = 0; k < N; k++) {
         bool first = k < N / 2;
         float j = float(first ? k : k - N / 2);
@@ -1614,9 +1614,11 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         float hS = g_bodyK[i].y;
         if (look == 14) {
             // расплав в трещинах и озёрах: светится и сквозь ночь
-            float melt = smoothstep(0.05, 0.6, tr.a);
-            float Tl = 1100.0 + 400.0 * GNoise(q * 40.0 + SeedOff(sd)) * 0.5 + 300.0 * melt;
-            em = KelvinToRgb(Tl) * pow(Tl / 5800.0, 4.0) * 0.85 * melt * clamp((teq - 300.0) / 600.0, 0.5, 1.5);
+            float melt = smoothstep(0.05, 0.7, tr.a);
+            // расплав 1300-1500 К светится оранжево-красным; жёлто-белым - только
+            // самые горячие точки, и то ненадолго (корка затягивается)
+            float Tl = 1000.0 + 80.0 * GNoise(q * 40.0 + SeedOff(sd)) + 220.0 * melt * melt * clamp((teq - 200.0) / 800.0, 0.2, 1.0);
+            em = KelvinToRgb(Tl) * pow(Tl / 5800.0, 4.0) * 0.6 * melt * clamp((teq - 300.0) / 600.0, 0.12, 1.2);
             alb *= 1.0 - 0.6 * melt;
         } else {
             // вблизи карта крупнее пикселя: край воды ломаем мелким шумом, иначе ступеньки

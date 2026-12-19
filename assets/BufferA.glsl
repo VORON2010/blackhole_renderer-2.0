@@ -499,7 +499,16 @@ struct Nebula { vec3 c; float R; vec3 up; float seed; vec3 inner; float shellR; 
 float NebDensity(Nebula nb, vec3 p, out float rr, out float dustD) {
     vec3 q = p * 1.25 + nb.seed;
     vec3 w = vec3(SkyFbmN(q, 3), SkyFbmN(q + 4.1, 3), SkyFbmN(q + 8.3, 3));
-    rr = length(p + 0.42 * w);
+    // Форма у каждой своя: вытянутая, сплюснутая или двухлопастная (как «песочные
+    // часы» у планетарных туманностей - газ уходит вдоль оси, а у экватора тор).
+    // Круглые одинаковые шары с звездой ровно в центре выдают генератор.
+    float fa = fract(nb.seed * 0.618), fb = fract(nb.seed * 0.377);
+    vec3 ps = p * vec3(1.0, mix(0.55, 1.25, fa), mix(0.8, 1.3, fb));
+    float bip = step(0.55, fract(nb.seed * 0.913));
+    // две лопасти: по оси y радиус больше, у экватора - перетяжка
+    float yy = ps.y / max(length(ps), 1e-3);
+    ps *= mix(1.0, 0.75 + 0.75 * (1.0 - yy * yy), bip);
+    rr = length(ps + 0.55 * w);
     float shell = exp(-pow((rr - nb.shellR) / nb.shellW, 2.0));
     float fill = exp(-rr * rr * nb.fillK);
     float turb = SkyFbmN(q * 3.2 + 1.6 * w, 5);
@@ -524,7 +533,7 @@ vec3 SkyNebula(vec3 d, Nebula nb, float pix) {
     if (r2 >= 1.0) return vec3(0.0);
     float hz = sqrt(1.0 - r2);
     // луч взгляда через шар: от дальней стороны к ближней, свет копится с поглощением
-    const int N = 14;
+    const int N = 20;
     float ds = 2.0 * hz / float(N);
     float jit = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
     vec3 col = vec3(0.0);
@@ -549,7 +558,438 @@ vec3 SkyNebula(vec3 d, Nebula nb, float pix) {
     float rs = sqrt(a2);
     col += vec3(1.0, 0.95, 0.9) * nb.star * (exp(-a2 / (2.0 * pix * pix * 1.4)) * 6.0 + 0.4 * exp(-rs / (nb.R * 0.06)));
     // край растворяется в небе
-    return col * smoothstep(1.0, 0.85, sqrt(r2));
+    return col * smoothstep(1.0, 0.7, sqrt(r2));
+}
+
+// Область звездообразования (как Орёл, Киль, Конская голова): светится газ, а перед
+// ним - тёмная пыль. Звёзды скопления выдувают в газе полость и «обгладывают» пыль:
+// остаются столбы, смотрящие на скопление, а край пыли со стороны звёзд горит
+// (фронт ионизации). Это видно на снимках «Хаббла» и «Уэбба», поэтому так и рисуем:
+// слой свечения, слой пыли, яркий край там, где пыль кончается в сторону звёзд.
+//   pal: 0 - палитра «Хаббла» (голубая полость, золотой газ, бурая пыль),
+//        1 - малиновый водород с голубым центром, 2 - красное полотно с тёмным
+//        облаком снизу (как Конская голова), без полости.
+float HiiDust(vec2 uv, vec2 sc, float seed, int pal) {
+    vec2 rel = uv - sc;
+    // общий изгиб, чтобы столбы не шли ровными лучами от центра
+    vec3 P = vec3(uv * 2.2, seed);
+    vec2 w = vec2(SkyFbmN(P, 3), SkyFbmN(P + 6.1, 3));
+    rel += 0.18 * w;
+    float rs = length(rel);
+    float ang = atan(rel.y, rel.x);
+    // столбы: шум, растянутый вдоль направления на звёзды (по углу частый, по радиусу редкий)
+    float pill = SkyFbmN(vec3(cos(ang) * 1.6, sin(ang) * 1.6, rs * 0.9) * 2.0 + seed * 1.7, 5);
+    float big = SkyFbmN(vec3(uv * 1.6, seed + 11.0) + vec3(w, 0.0) * 0.6, 5);
+    float fine = SkyFbmN(vec3(uv * 9.0, seed + 4.0) + vec3(w, 0.0) * 1.5, 4);
+    float D;
+    if (pal == 2) {
+        // тёмное облако снизу с неровным краем и столб-«голова», выросший из него
+        float edgeY = -0.2 + 0.12 * SkyFbmN(vec3(uv.x * 2.5, 0.0, seed), 4) + 0.05 * fine;
+        D = smoothstep(edgeY + 0.04, edgeY - 0.06, uv.y);
+        // голова: вытянутый наклонный эллипс (морда вниз-влево), над ним «грива»
+        vec2 hp = uv - vec2(0.1, 0.06);
+        float ca = cos(0.7), sa = sin(0.7);
+        hp = vec2(ca * hp.x + sa * hp.y, -sa * hp.x + ca * hp.y) * vec2(0.85, 1.7);
+        float head = smoothstep(0.13, 0.09, length(hp + 0.05 * vec2(fine, w.x)));
+        float mane = smoothstep(0.1, 0.06, length((uv - vec2(0.17, 0.13)) * vec2(1.6, 1.0) + 0.04 * fine));
+        head = max(head, mane);
+        float neck = smoothstep(0.07, 0.035, abs(uv.x - 0.15 - 0.12 * uv.y + 0.03 * fine)) * smoothstep(0.08, -0.15, uv.y);
+        D = max(D, max(head, neck));
+        D = max(D, smoothstep(0.35, 0.6, big + 0.3 * fine) * 0.6);
+    } else {
+        // у звёзд пыли нет; дальше её всё больше, и раньше всего - в столбах
+        // пыль только с части сторон (крупная маска), а не кольцом вокруг полости
+        // Столбы - только с одной стороны от скопления (там, где осталось облако, из
+        // которого оно родилось), а не лучами во все стороны.
+        float a0 = seed * 2.4;
+        float sector = smoothstep(0.0, 0.6, cos(ang - a0) + 0.25 * w.x);
+        float th = 0.25 - 1.0 * (rs - 0.3);
+        D = smoothstep(th + 0.2, th - 0.2, -(pill * 0.9 + 0.35 * big + 0.12 * fine)) * sector;
+        // и отдельные облака пыли перед газом, без привязки к направлению
+        D = max(D, smoothstep(0.3, 0.65, big + 0.2 * fine) * smoothstep(0.45, 0.9, rs));
+    }
+    return clamp(D, 0.0, 1.0);
+}
+
+vec3 SkyHII(vec3 d, vec3 c, float R, vec3 up, float seed, int pal, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > R * R * 1.1) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up));
+    vec3 e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    float r = length(uv);
+    if (r >= 1.0) return vec3(0.0);
+    vec2 sc = pal == 2 ? vec2(0.1, 0.9) : vec2(0.18 * sin(seed), 0.12 * cos(seed * 1.3));
+    vec2 rel = uv - sc;
+    float rs = length(rel);
+    vec2 toS = -rel / max(rs, 1e-3);
+    vec3 P = vec3(uv * 3.0, seed);
+    vec3 w = vec3(SkyFbmN(P, 3), SkyFbmN(P + 5.2, 3), 0.0);
+    // край области рваный, не круг
+    float outer = smoothstep(1.0, 0.35, r + 0.35 * SkyFbmN(P * 0.6 + 9.0, 3));
+    float em = (0.35 + 0.65 * smoothstep(-0.45, 0.6, SkyFbmN(P * 1.2 + w * 0.9, 6))) * outer;
+    float wisp = SkyRidge(P * 1.8 + w * 1.4, 4);
+    em *= 0.7 + 0.6 * wisp * wisp;
+    float cav = pal == 2 ? 0.0 : exp(-rs * rs / 0.14) * outer;
+    // красное полотно: вертикальные прожилки, как у IC 434
+    if (pal == 2) em *= 0.6 + 0.7 * SkyRidge(vec3(uv.x * 7.0, uv.y * 1.2, seed) + w * 0.4, 4) * smoothstep(-0.3, 0.6, uv.y + 0.3);
+    float D = HiiDust(uv, sc, seed, pal) * outer;
+    // фронт ионизации: пыль здесь есть, а чуть ближе к звёздам - нет
+    float Dn = HiiDust(uv + toS * 0.04, sc, seed, pal) * outer;
+    float rim = clamp(D - Dn, 0.0, 1.0) * (pal == 2 ? 0.5 : 1.0) * (0.6 + 0.6 * wisp);
+    vec3 emC, cavC, rimC, dustC;
+    // цвета - по линиям излучения: водород (H-альфа с H-бета) розово-красный, кислород
+    // OIII бирюзовый - у горячих звёзд, где газ ионизован сильнее; на фронте
+    // ионизации светятся азот и сера - темнее и краснее; пыль бурая
+    if (pal == 0) { emC = vec3(1.0, 0.3, 0.42); cavC = vec3(0.4, 0.85, 0.82); rimC = vec3(1.0, 0.38, 0.4); dustC = vec3(0.07, 0.045, 0.03); }
+    else if (pal == 1) { emC = vec3(0.95, 0.3, 0.62); cavC = vec3(0.45, 0.7, 1.0); rimC = vec3(1.0, 0.42, 0.72); dustC = vec3(0.05, 0.03, 0.07); }
+    else { emC = vec3(1.0, 0.24, 0.28); cavC = vec3(0.0); rimC = vec3(1.0, 0.45, 0.4); dustC = vec3(0.03, 0.015, 0.015); }
+    vec3 glow = emC * em * 0.8 + cavC * cav * 0.6 + mix(emC, cavC, 0.5) * cav * em * 0.3;
+    // пыль закрывает свечение почти целиком, но сама чуть подсвечена
+    vec3 col = glow * (1.0 - 0.9 * D) + dustC * D * (0.3 + 0.7 * em) + rimC * rim * 1.3;
+    // отражательная туманность (голубая) у яркой звезды
+    if (pal == 2) {
+        vec2 rp = uv - vec2(-0.3, -0.55);
+        col += vec3(0.35, 0.55, 1.0) * exp(-dot(rp, rp) / 0.02) * (0.6 + 0.4 * SkyFbmN(vec3(rp * 9.0, seed), 4)) * 0.5;
+        col += vec3(0.8, 0.9, 1.0) * exp(-dot(rp, rp) * R * R / (1.4 * pix * pix)) * 8.0;
+    }
+    // звёзды скопления в полости
+    for (int k = 0; k < 7; k++) {
+        float fk = float(k);
+        vec2 sp = sc + 0.16 * vec2(sin(seed * 3.1 + fk * 2.4), cos(seed * 1.7 + fk * 1.9)) * (0.3 + 0.7 * fract(fk * 0.618 + seed));
+        vec2 dq = (uv - sp) * R;
+        float b = 2.0 + 6.0 * fract(fk * 0.37 + seed * 0.1);
+        col += vec3(0.85, 0.92, 1.0) * b * (exp(-dot(dq, dq) / (1.4 * pix * pix)) * (1.0 - D) + 0.004 * exp(-length(dq) / (3.0 * pix)));
+    }
+    col *= 0.24;
+    return (1.0 - exp(-col * 2.0)) / 2.0;
+}
+
+// Планетарная туманность-кольцо (как M57): голубой кислород внутри, к краю жёлто-
+// зелёный, по краю - рыжий и красный водород и азот; снаружи слабый рваный ореол.
+vec3 SkyRingNeb(vec3 d, vec3 c, float R, vec3 up, float seed, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > R * R * 2.0) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up));
+    vec3 e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    vec2 ue = uv * vec2(1.0, 1.3);
+    float r = length(ue);
+    if (r > 1.4) return vec3(0.0);
+    float a = atan(ue.y, ue.x);
+    float n = SkyFbmN(vec3(ue * 5.0, seed), 4);
+    float rr = r + 0.05 * n;
+    // радиальные тёмные «спицы» - узлы газа в кольце
+    float spokes = 0.75 + 0.25 * SkyFbmN(vec3(cos(a) * 9.0, sin(a) * 9.0, rr * 4.0 + seed), 3);
+    float inner = smoothstep(0.72, 0.15, rr) * 0.35;
+    float ring = exp(-pow((rr - 0.6) / 0.15, 2.0)) * spokes;
+    float halo = smoothstep(1.35, 0.8, rr) * smoothstep(0.7, 0.85, rr) * 0.12 * (0.5 + SkyRidge(vec3(ue * 7.0, seed + 2.0), 3));
+    vec3 cIn = vec3(0.25, 0.5, 1.0);
+    vec3 cRing = mix(mix(vec3(0.55, 0.8, 0.6), vec3(1.0, 0.8, 0.3), smoothstep(0.42, 0.56, rr)), vec3(1.0, 0.35, 0.12), smoothstep(0.6, 0.74, rr));
+    vec3 col = cIn * inner + cRing * ring + vec3(0.9, 0.25, 0.2) * halo;
+    // белый карлик в центре - тусклая голубая точка
+    vec2 dq = uv * R;
+    col += vec3(0.8, 0.88, 1.0) * 2.0 * exp(-dot(dq, dq) / (1.4 * pix * pix));
+    col *= 0.25;
+    return (1.0 - exp(-col * 2.0)) / 2.0;
+}
+
+
+// ---------- случайные туманности ----------
+// Отражательная (как у Плеяд): пыль рядом с яркой голубой звездой рассеивает её свет,
+// синий - сильнее (поэтому голубая); видны тонкие волокна пыли.
+vec3 SkyReflection(vec3 d, vec3 c, float R, vec3 up, float seed, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > R * R) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up)), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    float r = length(uv);
+    vec3 P = vec3(uv * 3.0, seed);
+    vec3 w = vec3(SkyFbmN(P, 3), SkyFbmN(P + 4.0, 3), 0.0);
+    // волокна вытянуты в одну сторону (поле или движение облака)
+    float fil = SkyRidge(vec3(uv.x * 2.0, uv.y * 7.0, seed) + w * 0.8, 5);
+    float cloud = smoothstep(-0.3, 0.5, SkyFbmN(P * 1.4 + w, 5));
+    float I = cloud * (0.35 + 1.2 * fil * fil) * exp(-r * 2.6) * smoothstep(1.0, 0.6, r);
+    vec3 col = vec3(0.42, 0.62, 1.0) * I * 0.5;
+    // несколько ярких горячих звёзд
+    for (int k = 0; k < 4; k++) {
+        float fk = float(k);
+        vec2 sp = 0.3 * vec2(sin(seed * 2.3 + fk * 2.1), cos(seed * 1.9 + fk * 1.3)) * fract(fk * 0.71 + seed);
+        vec2 dq = (uv - sp) * R;
+        col += vec3(0.78, 0.86, 1.0) * (4.0 + 6.0 * fract(fk * 0.39 + seed)) * (exp(-dot(dq, dq) / (1.4 * pix * pix)) + 0.003 * exp(-length(dq) / (4.0 * pix)));
+        col += vec3(0.4, 0.6, 1.0) * 0.15 * exp(-length(uv - sp) * 7.0);
+    }
+    col *= 0.25;
+    return (1.0 - exp(-col * 2.0)) / 2.0;
+}
+
+// Остаток сверхновой (как Вуаль, Петля Лебедя): ударная волна - тонкая рваная
+// оболочка из волокон. Кислород светится у самого фронта (снаружи), водород чуть
+// позади; внутри почти пусто.
+vec3 SkySNR(vec3 d, vec3 c, float R, vec3 up, float seed, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > R * R * 1.3) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up)), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    vec3 P = vec3(uv * 2.5, seed);
+    vec3 w = vec3(SkyFbmN(P, 4), SkyFbmN(P + 7.0, 4), 0.0);
+    float r = length(uv + 0.12 * w.xy);
+    float rs = 0.75 + 0.14 * SkyFbmN(vec3(normalize(uv + 1e-4) * 2.0, seed + 3.0), 3);
+    // фронт сохранился не везде: часть оболочки погасла
+    float alive = smoothstep(0.0, 0.45, SkyFbmN(vec3(normalize(uv + 1e-4) * 1.5, seed + 9.0), 3) + 0.08 * w.x);
+    float fil = SkyRidge(P * 2.4 + w * 2.0, 5);
+    fil = pow(fil, 2.5);
+    float front = exp(-pow((r - rs) / 0.07, 2.0));
+    float behind = exp(-pow((r - rs + 0.08) / 0.1, 2.0));
+    float inner = smoothstep(rs, 0.2, r) * 0.08;
+    vec3 col = (vec3(0.25, 0.85, 0.85) * front * 1.2 + vec3(1.0, 0.25, 0.32) * behind) * fil * alive * 2.5
+             + vec3(1.0, 0.3, 0.35) * inner * (0.3 + fil);
+    // остатки вспышек на небе слабые - заметны, но не ярче областей звездообразования
+    col *= 0.09;
+    return (1.0 - exp(-col * 2.0)) / 2.0;
+}
+
+// Биполярная планетарная туманность («песочные часы», как M27 или Бабочка): звезда
+// сбрасывает оболочку, у экватора её держит плотный тор - газ уходит в две лопасти.
+vec3 SkyBipolar(vec3 d, vec3 c, float R, vec3 up, float seed, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > R * R * 1.5) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up)), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    float n = SkyFbmN(vec3(uv * 6.0, seed), 4);
+    vec2 q = vec2(uv.x, abs(uv.y));
+    // лопасть: эллипс, растущий от центра вдоль оси
+    float lobe = length(vec2(q.x / (0.25 + 0.55 * q.y), (q.y - 0.5) / 0.55)) + 0.08 * n;
+    float tex = 0.45 + 0.9 * SkyRidge(vec3(uv * 7.0, seed + 4.0), 4);
+    float shell = exp(-pow((lobe - 0.85) / 0.22, 2.0)) * tex;
+    float fillL = smoothstep(1.05, 0.3, lobe) * 0.22 * (0.6 + 0.8 * max(n, 0.0));
+    float waist = exp(-uv.y * uv.y / 0.004) * exp(-uv.x * uv.x / 0.06);
+    vec3 col = vec3(0.35, 0.75, 0.75) * fillL + mix(vec3(0.45, 0.78, 0.72), vec3(0.95, 0.3, 0.3), smoothstep(0.65, 1.0, lobe)) * shell * 0.7;
+    col *= smoothstep(1.3, 0.9, lobe);
+    col *= 1.0 - 0.7 * waist;
+    vec2 dq = uv * R;
+    col += vec3(0.8, 0.9, 1.0) * 2.0 * exp(-dot(dq, dq) / (1.4 * pix * pix));
+    col *= 0.25;
+    return (1.0 - exp(-col * 2.0)) / 2.0;
+}
+
+// Поле туманностей: небо разбито на ячейки, в каждой с некоторой вероятностью - одна
+// туманность своего типа. Области звездообразования и тёмные облака лежат в диске
+// Галактики (у её плоскости их много), планетарные и остатки вспышек - где угодно.
+vec3 SkyNebulaField(vec3 d, vec3 gN, float seed, float pix) {
+    const float S = 2.3;
+    vec3 p = d * S;
+    vec3 cell = floor(p);
+    vec3 col = vec3(0.0);
+    for (int i = 0; i < 27; i++) {
+        vec3 cc = cell + vec3(float(i % 3), float((i / 3) % 3), float(i / 9)) - 1.0;
+        vec3 h = Hash33(cc + seed * 1.618 + 101.0);
+        vec3 nc = normalize(cc + 0.2 + 0.6 * h);
+        // в ячейке точка вне сферы направлений - пропуск (иначе на гранях куба густо)
+        if (abs(length(cc + 0.5) - S) > 1.2) continue;
+        float b = asin(clamp(dot(nc, gN), -1.0, 1.0));
+        float disk = exp(-abs(b) / 0.22);
+        vec3 h2 = Hash33(cc * 1.37 + seed + 55.0);
+        float t = h2.x;
+        // тип: у плоскости - звездообразование и пыль, вдали - планетарные и остатки
+        int ty;
+        // вне полосы Млечного Пути туманностей мало: там мало газа и молодых звёзд
+        float t0 = 0.5 * disk, t1 = t0 + 0.015 + 0.06 * disk, t2 = t1 + 0.05, t3 = t2 + 0.02 + 0.08 * disk, t4 = t3 + 0.03;
+        if (t < t0) ty = h2.z < 0.62 ? 0 : 1;      // HII / тёмное облако
+        else if (t < t1) ty = 2;                   // отражательная
+        else if (t < t2) ty = 3;                   // планетарная
+        else if (t < t3) ty = 4;                   // остаток сверхновой
+        else if (t < t4) ty = 5;                   // объёмный шар
+        else continue;
+        float R = ty == 3 ? mix(0.008, 0.035, h2.y * h2.y) : (ty == 0 ? mix(0.08, 0.26, h2.y) : (ty == 4 ? mix(0.12, 0.3, h2.y) : mix(0.05, 0.2, h2.y)));
+        vec3 dv = d - nc;
+        if (dot(dv, dv) > R * R * 1.5) continue;
+        vec3 up = normalize(Hash33(cc + 7.0) - 0.5);
+        float sd = h.z * 97.0 + seed * 3.1;
+        if (ty == 0) col += SkyHII(d, nc, R, up, sd, h.y < 0.6 ? 0 : 1, pix);
+        else if (ty == 1) col += SkyHII(d, nc, R, up, sd, 2, pix);
+        else if (ty == 2) col += SkyReflection(d, nc, R, up, sd, pix);
+        else if (ty == 3) col += h.y < 0.5 ? SkyRingNeb(d, nc, R, up, sd, pix) : SkyBipolar(d, nc, R, up, sd, pix);
+        else if (ty == 4) col += SkySNR(d, nc, R, up, sd, pix);
+        else {
+            // объёмный шар газа вокруг звезды: внутри кислород, снаружи водород
+            float k = fract(sd * 0.37);
+            vec3 inC = mix(vec3(0.4, 0.85, 0.8), vec3(1.0, 0.75, 0.6), step(0.6, k));
+            Nebula nb = Nebula(nc, R, up, sd, inC, mix(0.45, 0.65, k), vec3(1.0, 0.28, 0.35), mix(0.15, 0.3, h.x), mix(0.4, 2.0, h.y), mix(0.4, 1.4, k), 0.6, 0.5);
+            col += SkyNebula(d, nb, pix);
+        }
+    }
+    return col;
+}
+
+// ---------- галактики ----------
+// Модель галактики в своих координатах (uv - в радиусах диска, ось x - большая).
+// t: 0 - эллиптическая (Серсик, n ~ 3), 1 - линзовидная, 2 - спираль, 3 - спираль с
+// перемычкой, 4 - кольцевая (как объект Хога), 5 - неправильная.
+// Спирали: логарифмические рукава с шагом 10-25 градусов; в рукавах молодые голубые
+// скопления и розовые облака водорода; пыль - тёмные полосы с внутренней стороны
+// рукавов (там газ сжимается ударной волной); балдж старый, жёлто-оранжевый.
+vec3 GalaxyModel(vec2 uv, int t, float incl, float seed, float detail) {
+    vec3 oldC = vec3(1.0, 0.8, 0.58), youngC = vec3(0.6, 0.75, 1.0), hiiC = vec3(1.0, 0.36, 0.5);
+    float rb = length(uv * vec2(1.0, 1.0 / mix(1.0, max(incl, 0.5), 0.6)));
+    if (t == 0) {
+        float q = length(vec2(uv.x, uv.y / mix(0.45, 1.0, fract(seed * 3.7))));
+        return oldC * exp(-5.0 * pow(q / 0.6, 0.38)) * 1.6;
+    }
+    vec2 dk = vec2(uv.x, uv.y / max(incl, 0.06));
+    float r = length(dk), th = atan(dk.y, dk.x);
+    float bulge = exp(-pow(rb / mix(0.05, 0.12, fract(seed * 5.3)), 0.7)) * 1.4;
+    if (t == 1) return oldC * (bulge + exp(-r / 0.3) * 0.5);
+    vec3 P = vec3(dk * 2.5, seed);
+    float wv = SkyFbmN(P, 3);
+    float cl1 = SkyFbmN(vec3(dk * 11.0, seed + 2.0), 4) * detail;
+    float cl2 = SkyFbmN(vec3(dk * 17.0, seed + 5.0), 3) * detail;
+    vec3 c;
+    if (t == 4) {
+        // ядро-эллиптическая, пустой зазор, кольцо из молодых скоплений
+        float ring = exp(-pow((r - 0.7 - 0.03 * wv) / 0.09, 2.0));
+        c = oldC * exp(-5.0 * pow(rb / 0.25, 0.45)) * 1.6
+          + youngC * ring * (0.35 + 1.1 * max(cl1, 0.0)) + hiiC * ring * pow(max(cl2, 0.0), 3.0) * 2.0;
+        return c;
+    }
+    if (t == 5) {
+        float m = exp(-r / 0.35) * smoothstep(-0.3, 0.4, wv + 0.3);
+        return youngC * m * (0.5 + 1.2 * max(cl1, 0.0)) + hiiC * m * pow(max(cl2, 0.0), 2.0) * 2.5;
+    }
+    float pitch = mix(0.18, 0.42, fract(seed * 1.37));
+    float m = fract(seed * 2.1) < 0.75 ? 2.0 : 3.0;
+    float ph0 = seed * 6.2831853;
+    float rIn = 0.04;
+    float barL = 0.0;
+    if (t == 3) {
+        barL = mix(0.18, 0.3, fract(seed * 4.1));
+        rIn = barL;
+    }
+    float phi = th - log(max(r, rIn) / rIn) / tan(pitch);
+    float spiral = cos(m * (phi + ph0) + 0.9 * wv);
+    float arm = pow(0.5 + 0.5 * spiral, 2.5);
+    float lane = pow(0.5 + 0.5 * cos(m * (phi + ph0) + 0.8 + 0.9 * wv), 9.0);
+    // флоккулентные (рваные) рукава у части галактик
+    float floc = fract(seed * 6.9) < 0.3 ? 1.0 : 0.0;
+    arm = mix(arm, smoothstep(-0.1, 0.6, SkyFbmN(vec3(cos(phi * m) , sin(phi * m), r * 4.0) * 2.0 + seed, 4)), floc * 0.7);
+    float diskP = exp(-r / 0.38) * smoothstep(rIn * 0.6, rIn * 1.4, r);
+    c = oldC * exp(-r / 0.35) * 0.8;
+    c += youngC * diskP * (0.25 + arm * (0.9 + 2.2 * max(cl1, 0.0)));
+    c += hiiC * diskP * arm * pow(max(cl2, 0.0), 2.5) * 5.0;
+    if (t == 3) {
+        vec2 bp = dk;
+        float bar = exp(-(bp.x * bp.x) / (barL * barL * 0.5) - (bp.y * bp.y) / (barL * barL * 0.03));
+        c += oldC * bar * 0.9;
+        // у концов перемычки рукава начинаются сгустками
+        c += youngC * 0.4 * exp(-pow((r - barL) / 0.05, 2.0)) * max(cl1, 0.0) * arm;
+    }
+    // пыль: полосы вдоль рукавов и, у почти ребром, тёмная полоса по середине диска
+    float dust = lane * smoothstep(0.05, 0.18, r) * exp(-r / 0.9) * (0.7 + 0.9 * max(SkyFbmN(vec3(dk * 8.0, seed + 9.0), 3), 0.0)) * (0.5 + 0.8 * detail);
+    float edgeOn = smoothstep(0.35, 0.08, incl);
+    float mid = edgeOn * exp(-abs(uv.y + 0.012 * wv) / (0.012 + 0.03 * incl)) * smoothstep(0.03, 0.12, abs(uv.x)) * (0.7 + 0.5 * SkyFbmN(vec3(uv * 20.0, seed + 3.0), 3));
+    c *= 1.0 - clamp(0.8 * dust + 0.9 * mid, 0.0, 0.95);
+    // балдж: перед ним пыль только с ближней стороны
+    c += oldC * bulge * (1.0 - 0.7 * mid) * (1.0 - 0.4 * dust * step(0.0, uv.y));
+    return c;
+}
+
+// Одна галактика на небе: c - направление, R - угловой радиус диска.
+vec3 SkyGalaxyAt(vec3 d, vec3 c, vec3 up, float R, int t, float incl, float seed, float pix) {
+    vec3 dv = d - c;
+    float ext = t == 0 ? 2.6 : 2.2;
+    if (dot(dv, dv) > ext * ext * R * R) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up)), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    // мелочь меньше пикселя - без деталей
+    float detail = smoothstep(2.0, 12.0, R / pix);
+    if (R < 2.5 * pix) {
+        float q = length(vec2(uv.x, uv.y / max(incl, 0.3)));
+        vec3 tint = t == 0 || t == 1 ? vec3(1.0, 0.82, 0.62) : vec3(0.82, 0.86, 1.0);
+        return tint * exp(-q * q * 4.0) * 1.2;
+    }
+    vec3 g = GalaxyModel(uv, t, incl, seed, detail);
+    return g * smoothstep(ext, ext * 0.6, length(uv));
+}
+
+// Пара сталкивающихся спиралей с приливными хвостами (как NGC 2207 и IC 2163).
+vec3 SkyGalaxyPair(vec3 d, vec3 c, vec3 up, float R, float seed, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > 9.0 * R * R) return vec3(0.0);
+    vec3 e1 = normalize(cross(c, up)), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    float detail = smoothstep(2.0, 12.0, R / pix);
+    vec2 a = uv - vec2(-0.55, 0.05), b = uv - vec2(0.6, -0.08);
+    float cr = cos(0.6), sr = sin(0.6);
+    vec2 bR = vec2(cr * b.x + sr * b.y, -sr * b.x + cr * b.y);
+    vec3 col = GalaxyModel(a / 0.75, 2, 0.6, seed, detail) + GalaxyModel(bR / 0.65, 2, 0.75, seed + 1.3, detail);
+    // хвосты: вытянутые приливом рукава - длинные слабые голубые ленты
+    for (int k = 0; k < 2; k++) {
+        vec2 o = k == 0 ? a : b;
+        float rr = length(o), th = atan(o.y, o.x) + (k == 0 ? 0.0 : 3.1);
+        float phi = th - log(max(rr, 0.2) / 0.2) / tan(0.22);
+        float tail = pow(0.5 + 0.5 * cos(phi + seed), 10.0) * smoothstep(0.4, 0.9, rr) * exp(-rr / 0.9) * smoothstep(2.6, 1.6, rr);
+        float knots = max(SkyFbmN(vec3(o * 9.0, seed + float(k)), 3), 0.0);
+        col += vec3(0.6, 0.72, 1.0) * tail * (0.5 + 1.5 * knots) * 0.5 + vec3(1.0, 0.36, 0.5) * tail * pow(knots, 2.5) * 1.5;
+    }
+    return col;
+}
+
+// Поле галактик: мелких много, крупных единицы (число растёт как размер^-2). Тип по
+// случаю: спирали чаще, эллиптические, редко кольцевые, неправильные и пары.
+vec3 SkyGalaxyLayer(vec3 d, float S, float dens, float Rmin, float Rmax, float seed, float pix) {
+    vec3 p = d * S;
+    vec3 cell = floor(p);
+    vec3 col = vec3(0.0);
+    for (int i = 0; i < 27; i++) {
+        vec3 cc = cell + vec3(float(i % 3), float((i / 3) % 3), float(i / 9)) - 1.0;
+        vec3 h = Hash33(cc + seed);
+        if (h.x > dens) continue;
+        vec3 g = normalize(cc + h);
+        vec3 h2 = Hash33(cc * 2.3 + seed + 5.0);
+        float R = Rmin * pow(Rmax / Rmin, h2.x * h2.x);
+        vec3 dv = d - g;
+        if (dot(dv, dv) > 9.0 * R * R) continue;
+        vec3 up = normalize(h2 - 0.5 + vec3(0.0, 1e-3, 0.0));
+        float tt = h2.y;
+        float incl = mix(0.08, 1.0, h.z);
+        float sd = h.y * 91.0 + seed;
+        vec3 gc;
+        if (tt > 0.975 && R > 0.01) gc = SkyGalaxyPair(d, g, up, R, sd, pix);
+        else {
+            int t = tt < 0.3 ? 0 : (tt < 0.42 ? 1 : (tt < 0.74 ? 2 : (tt < 0.9 ? 3 : (tt < 0.925 ? 4 : 5))));
+            gc = SkyGalaxyAt(d, g, up, R, t, incl, sd, pix);
+        }
+        // большие - ярче по поверхности не становятся, но и тусклее не делаем
+        col += gc * 0.11;
+    }
+    return col;
+}
+
+// Скопление галактик (как в «глубоких полях» Хаббла): много жёлтых эллиптических
+// вокруг гигантской в центре, и вокруг него - дуги: так тяготение скопления
+// растягивает изображения далёких галактик за ним (гравитационное линзирование).
+vec3 SkyGalaxyCluster(vec3 d, vec3 c, float R, float seed, float pix) {
+    vec3 dv = d - c;
+    if (dot(dv, dv) > R * R) return vec3(0.0);
+    // гуще к центру скопления
+    float cf = smoothstep(R, 0.1 * R, length(dv));
+    vec3 col = SkyGalaxyLayer(d, 260.0, 0.3 * cf, 0.0008, 0.004, seed + 3.0, pix) * 1.2;
+    vec3 e1 = normalize(cross(c, vec3(0.0, 1.0, 0.1))), e2 = cross(e1, c);
+    vec2 uv = vec2(dot(dv, e1), dot(dv, e2)) / R;
+    float r = length(uv);
+    // центральная гигантская эллиптическая
+    col += vec3(1.0, 0.8, 0.55) * exp(-5.0 * pow(r / 0.06, 0.4)) * 0.12;
+    // дуги вокруг центра на радиусе Эйнштейна
+    float a = atan(uv.y, uv.x);
+    for (int k = 0; k < 4; k++) {
+        float fk = float(k);
+        float a0 = fract(seed * 0.3 + fk * 0.618) * 6.2831853;
+        float rE = 0.22 + 0.1 * fract(fk * 0.37 + seed);
+        float da = abs(mod(a - a0 + 3.14159, 6.2831853) - 3.14159);
+        float arc = exp(-pow((r - rE) / 0.006, 2.0)) * smoothstep(0.25 + 0.15 * fract(fk * 0.71), 0.0, da);
+        col += vec3(0.6, 0.72, 1.0) * arc * 0.08;
+    }
+    return col;
 }
 
 // Галактика среднего размера: спираль под любым наклоном (incl - сжатие диска: 1 -
@@ -641,43 +1081,28 @@ vec3 ProceduralSky(vec3 d, float variant) {
 
     // Слабый фон далёких галактик и соседи.
     col += vec3(0.0012, 0.0013, 0.0016);
-    if (!alt) {
-        col += SkyNeighbourGalaxy(d, normalize(vec3(0.62, -0.18, 0.76)), gN, 0.32, vec3(1.0, 0.85, 0.66), vec3(0.75, 0.85, 1.0));
-        col += SkyDwarf(d, normalize(-gN * 0.62 + gC * 0.25 - gE * 0.74), 0.09, 3.0);
-        col += SkyDwarf(d, normalize(-gN * 0.8 + gC * 0.1 - gE * 0.58), 0.045, 8.0);
-    } else {
-        col += SkyNeighbourGalaxy(d, normalize(vec3(-0.4, 0.55, -0.73)), gN, 0.55, vec3(0.75, 0.9, 1.0), vec3(1.0, 0.7, 0.9));
-    }
-    col += SkyGalaxies(d, pix) * (0.3 + 0.7 * ext.b);
-
-    // Крупные галактики разных типов (вне полосы Млечного Пути, где их не закрывает пыль)
-    float clear_ = 0.25 + 0.75 * ext.b;
-    if (!alt) {
-        col += clear_ * SkyGalaxy(d, normalize(vec3(-0.35, 0.42, -0.84)), gN, 0.063, 0.11, 1.0, 1.0, vec3(1.0, 0.86, 0.68), vec3(0.8, 0.88, 1.0));   // ребром
-        col += clear_ * SkyGalaxy(d, normalize(vec3(0.78, 0.5, -0.38)), vec3(0.2, 1.0, 0.1), 0.081, 0.92, 1.0, 2.5, vec3(1.0, 0.88, 0.72), vec3(0.72, 0.84, 1.0));   // плашмя
-        col += clear_ * SkyGalaxy(d, normalize(vec3(-0.82, -0.3, 0.48)), gN, 0.054, 0.62, 0.0, 4.0, vec3(1.0, 0.84, 0.66), vec3(1.0));   // эллиптическая
-        col += clear_ * SkyGalaxy(d, normalize(vec3(0.15, -0.62, -0.77)), vec3(1.0, 0.3, 0.0), 0.040, 0.45, 1.0, 7.0, vec3(1.0, 0.85, 0.7), vec3(0.75, 0.85, 1.0));
-        col += clear_ * SkyGalaxy(d, normalize(vec3(0.3, 0.88, 0.36)), gN, 0.047, 0.3, 1.0, 9.0, vec3(1.0, 0.86, 0.7), vec3(0.78, 0.86, 1.0));
-    } else {
-        col += clear_ * SkyGalaxy(d, normalize(vec3(0.5, -0.3, 0.81)), gN, 0.072, 0.2, 1.0, 3.0, vec3(0.8, 0.9, 1.0), vec3(1.0, 0.75, 0.95));
-        col += clear_ * SkyGalaxy(d, normalize(vec3(-0.6, 0.6, 0.53)), vec3(0.0, 0.3, 1.0), 0.09, 0.85, 1.0, 5.0, vec3(0.8, 0.95, 1.0), vec3(1.0, 0.8, 0.9));
-    }
-
-    // Большие туманности, как в космических симуляторах: огненный остаток вспышки,
-    // зелёно-рыжая планетарная, голубая с рыжим краем и несколько мелких.
+    float sk = g_skySeed * 13.7 + (alt ? 500.0 : 0.0);
+    // за пылью Млечного Пути галактик почти не видно («зона избегания»)
+    float clear_ = 0.15 + 0.85 * ext.b;
+    // соседняя большая спираль (как M31) и её спутники-эллиптические (как M32 и M110)
     {
-        Nebula n1 = Nebula(normalize(alt ? vec3(-0.5, 0.2, 0.84) : vec3(0.62, 0.22, -0.75)), 0.13, vec3(0.1, 1.0, 0.2), 3.7,
-                           vec3(1.0, 0.62, 0.22), 0.55, vec3(0.95, 0.28, 0.06), 0.3, 1.2, 1.1, 1.0, 0.55);
-        Nebula n2 = Nebula(normalize(alt ? vec3(0.7, -0.4, -0.59) : vec3(-0.72, 0.3, -0.62)), 0.15, vec3(0.3, 1.0, -0.2), 11.2,
-                           vec3(0.25, 0.62, 0.45), 0.62, vec3(1.0, 0.55, 0.16), 0.2, 0.6, 1.6, 0.25, 0.5);
-        Nebula n3 = Nebula(normalize(alt ? vec3(0.1, 0.9, -0.42) : vec3(-0.22, 0.58, 0.78)), 0.22, vec3(1.0, 0.4, 0.0), 27.5,
-                           vec3(0.2, 0.62, 1.0), 0.66, vec3(1.0, 0.45, 0.12), 0.24, 1.6, 0.9, 0.35, 0.45);
-        Nebula n4 = Nebula(normalize(alt ? vec3(-0.3, -0.7, 0.65) : vec3(0.42, -0.55, 0.72)), 0.06, vec3(0.0, 1.0, 0.5), 41.0,
-                           vec3(1.0, 0.3, 0.42), 0.5, vec3(0.8, 0.2, 0.35), 0.35, 2.5, 0.8, 0.4, 0.5);
-        Nebula n5 = Nebula(normalize(alt ? vec3(0.9, 0.1, 0.42) : vec3(-0.9, -0.12, 0.42)), 0.045, vec3(0.2, 1.0, 0.0), 57.0,
-                           vec3(0.35, 0.85, 0.75), 0.6, vec3(0.9, 0.3, 0.45), 0.15, 0.3, 0.5, 0.6, 0.6);
-        col += SkyNebula(d, n1, pix) + SkyNebula(d, n2, pix) + SkyNebula(d, n3, pix) + SkyNebula(d, n4, pix) + SkyNebula(d, n5, pix);
+        vec3 aC = normalize(alt ? vec3(-0.4, 0.55, -0.73) : vec3(0.62, -0.18, 0.76));
+        if (g_skySeed > 0.5) aC = normalize(Hash33(vec3(g_skySeed, 3.0, 9.0)) - 0.5);
+        col += SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13 * clear_;
+        vec3 e1 = normalize(cross(aC, gN)), e2 = cross(e1, aC);
+        col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
+        col += SkyGalaxyAt(d, normalize(aC - e1 * 0.05 + e2 * 0.09), e1, 0.016, 0, 0.5, 2.0, pix) * 0.05 * clear_;
+        col += SkyDwarf(d, normalize(-gN * 0.62 + gC * 0.25 - gE * 0.74), 0.09, 3.0 + sk);
+        col += SkyDwarf(d, normalize(-gN * 0.8 + gC * 0.1 - gE * 0.58), 0.045, 8.0 + sk);
     }
+    // далёкие галактики трёх размеров и одно скопление
+    col += clear_ * SkyGalaxyLayer(d, 55.0, 0.05, 0.0015, 0.006, 71.0 + sk, pix);
+    col += clear_ * SkyGalaxyLayer(d, 12.0, 0.12, 0.008, 0.035, 171.0 + sk, pix);
+    col += clear_ * SkyGalaxyLayer(d, 4.0, 0.1, 0.03, 0.07, 271.0 + sk, pix);
+    col += clear_ * SkyGalaxyCluster(d, normalize(Hash33(vec3(sk, 17.0, 5.0)) - 0.5 + gN * 0.8), 0.06, sk, pix);
+
+    // туманности: случайное поле, у плоскости Галактики их больше
+    col += SkyNebulaField(d, gN, sk, pix);
 
     // Звёзды: у полосы их больше, далёкие слои гаснут за пылью.
     float dens = clamp(0.25 + 1.6 * light, 0.25, 2.2);
