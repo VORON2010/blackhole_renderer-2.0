@@ -909,8 +909,11 @@ vec3 SkyGalaxyPhoto(vec3 d, vec3 c, vec3 up, float R, float layer, float flip, f
     // уровень детализации: сколько пикселей снимка приходится на пиксель экрана
     float lod = log2(max(pix / (2.0 * R / 512.0), 1.0));
     vec3 c0 = textureLod(g_galTex, vec3(uv * 0.5 + 0.5, layer), lod).rgb;
-    // снимки Хаббла обработаны насыщенно; на глаз галактики бледнее
-    return mix(vec3(dot(c0, vec3(0.2126, 0.7152, 0.0722))), c0, 0.8);
+    // снимки Хаббла обработаны насыщенно, а тонмаппинг сцены с дырой гнёт каналы по
+    // отдельности (ещё насыщеннее и синее). На глаз галактики почти серые, тёплые:
+    // свет старых звёзд балджа
+    float Y = dot(c0, vec3(0.2126, 0.7152, 0.0722));
+    return mix(vec3(Y), c0, 0.45) * vec3(1.1, 1.0, 0.85);
 }
 
 // Одна галактика на небе: c - направление, R - угловой радиус диска.
@@ -1115,7 +1118,7 @@ vec3 ProceduralSky(vec3 d, float variant) {
     {
         vec3 aC = normalize(alt ? vec3(-0.4, 0.55, -0.73) : vec3(0.62, -0.18, 0.76));
         if (g_skySeed > 0.5) aC = normalize(Hash33(vec3(g_skySeed, 3.0, 9.0)) - 0.5);
-        col += (g_galN >= 12 ? SkyGalaxyPhoto(d, aC, gN, 0.3, 11.0, 0.0, pix) * 0.55 : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
+        col += (g_galN >= 12 ? SkyGalaxyPhoto(d, aC, gN, 0.1, 11.0, 0.0, pix) * 0.5 : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
         vec3 e1 = normalize(cross(aC, gN)), e2 = cross(e1, aC);
         if (g_galN < 12) {
             col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
@@ -1126,9 +1129,10 @@ vec3 ProceduralSky(vec3 d, float variant) {
     }
     // далёкие галактики трёх размеров и одно скопление
     col += clear_ * SkyGalaxyLayer(d, 55.0, 0.035, 0.0015, 0.006, 71.0 + sk, pix);
-    col += clear_ * SkyGalaxyLayer(d, 12.0, 0.08, 0.008, 0.03, 171.0 + sk, pix);
-    col += clear_ * SkyGalaxyLayer(d, 4.0, 0.1, 0.03, 0.07, 271.0 + sk, pix);
-    col += clear_ * SkyGalaxyCluster(d, normalize(Hash33(vec3(sk, 17.0, 5.0)) - 0.5 + gN * 0.8), 0.06, sk, pix);
+    // настоящие размеры: кроме Андромеды и Магеллановых облаков все галактики меньше
+    // градуса, большинство - пятнышки в угловые минуты
+    col += clear_ * SkyGalaxyLayer(d, 12.0, 0.06, 0.003, 0.013, 171.0 + sk, pix);
+    col += clear_ * SkyGalaxyCluster(d, normalize(Hash33(vec3(sk, 17.0, 5.0)) - 0.5 + gN * 0.8), 0.012, sk, pix);
 
     // туманности: случайное поле, у плоскости Галактики их больше
     col += SkyNebulaField(d, gN, sk, pix);
