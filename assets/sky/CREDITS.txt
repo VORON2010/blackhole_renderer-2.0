@@ -23,3 +23,14 @@ galaxies.jpg - атлас 1024x1024, слои сверху вниз (tools/make_
 42 квазар 3C 273 potw1346a         43 M87 heic0815j (радио NRAO/VLA, рентген NASA/CXC)
 Номера - страницы esahubble.org/images/, esawebb.org/images/, eso.org/public/images/,
 там же полные строки авторства.
+
+disks/*.jpg - те же снимки в полном размере, развёрнутые плашмя (tools/make_galaxy_disks.py):
+M101 heic0602a, M51 heic0506a, NGC 1300 opo0501a, объект Хога opo0221a, NGC 4449 heic0711a,
+NGC 1427A opo0509a - NASA, ESA, Hubble Heritage Team (STScI/AURA);
+NGC 1232 eso9845d, M83 eso0825a, NGC 6744 eso1118a, M33 eso1424a - ESO;
+M31 - Adam Evans, CC BY 2.0. Пыль (*_dust.jpg) измерена по тем же снимкам.
+Эллиптические галактики: распределение света измерено по снимкам ESO 325-G004 (opo0708a)
+и NGC 1132 (heic0804a) - NASA, ESA, Hubble Heritage Team.
+volumes/*.jpg - объёмы туманностей, собранные по снимкам 27-36 и 41-43 из списка выше
+(tools/make_deepsky_volumes.py). Вид с Земли совпадает со снимком; глубина восстановлена,
+настоящий вид сбоку у этих туманностей никто не снимал.

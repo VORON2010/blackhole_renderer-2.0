@@ -117,6 +117,21 @@ void UIManager::NewFrame() {
 }
 
 // Время в человеческом виде: от секунд до миллиардов лет.
+// Цвет поглощаемой звезды: готовые классы и точная температура
+static void StarColorUI(SimulationState& state) {
+    struct P { const char* n; float T; ImVec4 c; };
+    const P ps[6] = {{u8"Красная", 3100.0f, {0.75f, 0.2f, 0.1f, 1}}, {u8"Оранжевая", 4300.0f, {0.8f, 0.42f, 0.12f, 1}},
+                     {u8"Как Солнце", 5400.0f, {0.75f, 0.6f, 0.2f, 1}}, {u8"Белая", 7600.0f, {0.55f, 0.57f, 0.62f, 1}},
+                     {u8"Голубая", 11000.0f, {0.25f, 0.45f, 0.8f, 1}}, {u8"Синяя", 22000.0f, {0.18f, 0.28f, 0.85f, 1}}};
+    for (int i = 0; i < 6; i++) {
+        if (i % 3) ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ps[i].c);
+        if (ImGui::Button(ps[i].n)) { state.starTemp = ps[i].T; state.starRandomColor = false; }
+        ImGui::PopStyleColor();
+    }
+    ImGui::SliderFloat(u8"Температура звезды, К", &state.starTemp, 2600.0f, 30000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+}
+
 void UIManager::Render(SimulationState& state, float fps, float ramMB, float screenshotTimer, int currentFrame, unsigned int fboB_id, int renderW) {
     if (state.showSettings) {
         // панель слева, фиксированной ширины, с прокруткой; разделы - вкладками
@@ -129,7 +144,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
         static int uiTab = 0;
         static bool tabPicked = false;
         int forceTab = -1;
-        if (!tabPicked) { int want = state.bodies.empty() ? 0 : 1; if (want != uiTab) forceTab = want; }
+        if (!tabPicked) { int want = state.openTab >= 0 ? state.openTab : (state.bodies.empty() ? 0 : 1); if (want != uiTab) forceTab = want; }
         if (ImGui::Button(u8"Сбросить сцену")) state.resetRequest = true;
         ImGui::SameLine();
         ImGui::TextDisabled("Ctrl+R");
@@ -151,7 +166,12 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
 
         if (uiTab == 0 && ImGui::CollapsingHeader(u8"Физика Черной Дыры", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat(u8"Масса ЧД (размер)", &state.bhSize, 0.1f, 5.0f);
-            ImGui::SliderFloat(u8"Размер диска", &state.outerRadiusRs, 5.0f, 50.0f);
+            const char* dm[] = {u8"Тонкий диск", u8"Квазар"};
+            if (ImGui::Combo(u8"Вид диска", &state.diskMode, dm, 2)) {
+                state.outerRadiusRs = state.diskMode == 1 ? 300.0f : 20.0f;
+                state.quasarViewRequest = true;
+            }
+            ImGui::SliderFloat(u8"Размер диска", &state.outerRadiusRs, state.diskMode == 1 ? 100.0f : 5.0f, state.diskMode == 1 ? 480.0f : 50.0f);
             ImGui::SliderFloat(u8"Спин (Вращение a)", &state.spin, 0.0f, 0.999f);
             ImGui::SliderFloat(u8"Заряд (Q)", &state.q, 0.0f, 1.0f);
             if (state.spin * state.spin + state.q * state.q > 1.0f)
@@ -246,7 +266,8 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             ImGui::SliderFloat(u8"Наклон орбиты, °", &state.tdeIncl, 0.0f, 80.0f);
             ImGui::SliderFloat(u8"Откуда летит, °", &state.tdeOmega, -180.0f, 180.0f);
             ImGui::SliderFloat(u8"Закручивание в кольцо", &state.tdeCirc, 0.2f, 4.0f);
-            ImGui::SliderFloat(u8"Температура звезды, К", &state.starTemp, 3000.0f, 12000.0f, "%.0f");
+            StarColorUI(state);
+            ImGui::Checkbox(u8"Каждая новая звезда другого цвета", &state.starRandomColor);
             ImGui::SliderFloat(u8"Яркость звезды", &state.starBright, 0.2f, 3.0f);
             if (ts.active) {
                 if (!ts.disrupted) ImGui::TextDisabled(u8"звезда падает, до дыры %.0f Rs", std::sqrt(ts.sx[0]*ts.sx[0] + ts.sx[1]*ts.sx[1] + ts.sx[2]*ts.sx[2]) / state.bhSize);
@@ -265,7 +286,7 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                 ImGui::SliderFloat(u8"Расстояние до дыры, Rs", &state.starDist, std::fmax(1.5f * state.outerRadiusRs, 12.0f * state.bhSize), 150.0f);
                 ImGui::SliderFloat(u8"Масса звезды (доля дыры)", &state.starQ, 0.02f, 0.6f);
                 ImGui::SliderFloat(u8"Заполнение полости Роша", &state.starFill, 0.5f, 1.0f);
-                ImGui::SliderFloat(u8"Температура, К", &state.starTemp, 3000.0f, 12000.0f, "%.0f");
+                StarColorUI(state);
                 ImGui::SliderFloat(u8"Яркость звезды", &state.starBright, 0.2f, 3.0f);
                 ImGui::SliderFloat(u8"Скорость орбиты звезды", &state.starOrbitSpeed, 0.0f, 6.0f);
                 ImGui::Checkbox(u8"Поглощение (орбита сжимается, звезда перетекает в диск)", &state.starConsume);
@@ -370,6 +391,10 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
         }
 
         if (uiTab == 3 && ImGui::CollapsingHeader(u8"Эффекты и Графика", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ImGui::Checkbox(u8"МЕГА ТУРБО ОПТИМИЗОН", &state.turbo) && state.turbo) {
+                state.resPreset = 0; state.autoQuality = true; state.renderScale = 1.0f;
+            }
+            if (state.turbo) ImGui::TextDisabled(u8"туманности плоские, кадр сам подстраивается под FPS");
             {
                 const char* rl[] = {u8"Авто (без лагов)", "540p", "720p", "1080p", "1440p", u8"4K (2160p)", u8"Своё"};
                 const int rh[] = {0, 540, 720, 1080, 1440, 2160, 0};

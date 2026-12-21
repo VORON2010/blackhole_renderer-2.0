@@ -115,6 +115,7 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform float g_iOuterRadiusRs;\n"
         "uniform float g_iBhSize;\n"
         "uniform float g_diskRotSpeed;\n"
+        "uniform int g_diskMode;\n"
         "uniform int g_showBackground;\n"
         "uniform float g_stopBackground;\n"
         "uniform vec3 g_iDiskColor;\n"
@@ -168,6 +169,7 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform vec3 g_tessU[10];\n"
         "uniform float g_tessO[10];\n"
         "uniform sampler3D g_noise3D;\n"
+        "uniform sampler3D g_gnoise;\n"
         "uniform int g_obsMode;\n"
         "uniform int g_grid;\n"
         "uniform int g_bodyN;\n"
@@ -194,6 +196,10 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform sampler2DArray g_earth;\n"
         "uniform sampler2DArray g_planets;\n"
         "uniform sampler2DArray g_relief;\n"
+        "uniform sampler2DArray g_moons;\n"
+        "uniform float g_atmGlow;\n"
+        "uniform float g_plasma;\n"
+        "uniform vec4 g_belt;\n"
         "uniform sampler2D g_sunMap;\n"
         "uniform float g_bhOn;\n"
         "uniform vec4 g_sheet;\n"
@@ -219,16 +225,20 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform int g_snapCount;\n"
         "uniform int g_skyMode;\n"
         "uniform float g_skyExposure;\n"
+        "uniform int g_turbo;\n"
+        "uniform float g_reliefK;\n"
         "uniform float g_skySeed;\n"
         "uniform sampler2DArray g_galTex;\n"
+        "uniform sampler2DArray g_diskTex;\n"
+        "uniform sampler2DArray g_giants;\n"
         "uniform sampler3D g_dsVol;\n"
         "uniform int g_dsVolN;\n"
         "uniform float g_dsVolD;\n"
         "uniform int g_galN;\n"
         "uniform int g_volN;\n"
-        "uniform vec4 g_vol[32];\n"
-        "uniform vec4 g_volA[32];\n"
-        "uniform vec4 g_volB[32];\n"
+        "uniform vec4 g_vol[48];\n"
+        "uniform vec4 g_volA[48];\n"
+        "uniform vec4 g_volB[48];\n"
         "uniform mat3 g_skyRot;\n"
         "#define iBlackHoleMassSol g_iBlackHoleMassSol\n"
         "#define iSpin g_iSpin\n"
@@ -260,6 +270,13 @@ GLuint createProgram(const std::string& fragSource) {
     glAttachShader(program, fragmentShader);
     if (GLAD_GL_ARB_get_program_binary) glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
     glLinkProgram(program);
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        char infoLog[8192] = "";
+        glGetProgramInfoLog(program, 8192, nullptr, infoLog);
+        std::cerr << "Shader link failed!\n" << infoLog << "\n";
+    }
     SaveCached(program, cache);
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);

@@ -160,7 +160,7 @@ inline void BuildSpiral(Derived& d, const SimulationState& s) {
         w = 1.3f * d.streamV[kStreamPts - 1][3] / 3.2f;
     } else {
         // звезды уже нет: оставшийся газ докручивается, внешний край уходит внутрь
-        rE = std::fmax(s.outerRadiusRs * 0.92f, 3.0f * s.bhSize);
+        rE = std::fmax(s.outerRadiusRs * 0.72f, 3.0f * s.bhSize);
         phiE = 2.5f;
         w = 0.5f * s.bhSize;
     }
@@ -208,7 +208,7 @@ inline Derived Compute(const SimulationState& s, bool withStream = true) {
     d.bound = std::fmax(back, d.rPole * 1.25f) * 1.08f + 0.35f * d.rPole;
     // газ течёт, когда звезда почти заполнила полость; в конце поток тоньше
     d.flow = std::fmin(std::fmax((s.starFill - 0.96f) / 0.04f, 0.0f), 1.0f) * std::fmin(1.0f, s.starLife / 0.03f);
-    if (withStream && d.flow > 0.0f) BuildStream(d, std::fmax(s.outerRadiusRs * 0.92f, 3.0f * s.bhSize));
+    if (withStream && d.flow > 0.0f) BuildStream(d, std::fmax(s.outerRadiusRs * 0.72f, 3.0f * s.bhSize));
     if (withStream) BuildSpiral(d, s);
     return d;
 }

@@ -38,6 +38,8 @@ enum Look {
 // Процедурные виды, которые запекаются в карту (PlanetBake.glsl).
 inline bool Baked(int l) { return (l >= PRock && l <= PIceGiant) || (l >= POcean && l < kLooks); }
 inline bool Gaseous(int l) { return l == PGas || l == PIceGiant || l == PSubNeptune; }
+// Камень, пустыня, лёд и лава берут поверхность снятых тел прямо с карт 4096 - печь нечего.
+inline bool NeedsBake(int l) { return Baked(l) && l != PRock && l != PDesert && l != PIce && l != PLava && l != PHazy && !Gaseous(l); }
 // радиус в км (в реальном масштабе 1 единица = 1000 км; в условном - тоже так считаем)
 inline float BakeRkm(const Body& b) { return b.radius * 1000.0f; }
 // перепад высот гор в радиусах (как Relief() в PlanetBake.glsl)
@@ -125,7 +127,7 @@ inline bool Emits(const Body& b) { return b.type == Star || b.type == WhiteDwarf
 
 // Есть ли у планеты кольца.
 inline bool HasRings(const Body& b) {
-    return b.type == Planet && (b.look == LSaturn || b.ring[1] > 0.0f);
+    return b.type == Planet && (b.look == LSaturn || b.look == LUranus || b.look == LNeptune || b.ring[1] > 0.0f);
 }
 
 // Притягивающие центры, кроме самих тел: дыры.
@@ -1008,7 +1010,7 @@ inline void RandomSystem(SimulationState& s, uint32_t seed) {
         s.bodies.push_back(b);
         int pi = (int)s.bodies.size() - 1;
         CircularVelocity(s, s.bodies.back().pos, pi, s.bodies.back().vel);
-        if (Baked(b.look)) baked++;
+        if (NeedsBake(b.look)) baked++;
         // спутники у гигантов: ближний иногда вулканический (приливный нагрев, как Ио)
         int nm = 0;
         if (P.me > 40.0) nm = (int)(r.U() * 4.0);
@@ -1253,7 +1255,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         double a = std::asin(std::fmin(b.radius / D, 1.0));
         double th = std::acos(std::fmax(-1.0, std::fmin(1.0, (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / D)));
         if (th > a + 1.2 * half) continue;
-        double area = 3.14159 * a * a * (HasRings(b) ? 2.5 : 1.0) / frameSr;
+        double area = 3.14159 * a * a * (HasRings(b) && b.look != LUranus && b.look != LNeptune ? 2.5 : 1.0) / frameSr;
         if (Emits(b)) { if (s.realUnits && b.type == Star) lit += 6.0 * std::fmin(area, 1.0); continue; }
         if (b.type != Planet) continue;
         double E; int li = MainLight(s, b.pos, i, E);
@@ -1286,7 +1288,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
                 for (int k = 0; k < 3; k++) { l[k] = L.pos[k] - b.pos[k]; v[k] = cam[k] - b.pos[k]; ll += l[k] * l[k]; vl += v[k] * v[k]; dt += l[k] * v[k]; }
                 double frac = 0.5 * (1.0 + dt / std::sqrt(ll * vl + 1e-30));
                 // у кольцевых кольца освещены целиком - сильно раскрываться нельзя
-                target /= std::pow(std::fmax(frac, 0.06), HasRings(b) ? 0.2 : 0.6);
+                target /= std::pow(std::fmax(frac, 0.06), HasRings(b) && b.look != LUranus && b.look != LNeptune ? 0.2 : 0.6);
             }
         }
     } else if (s.realUnits) {
@@ -1308,6 +1310,13 @@ inline float CamSpeed(const SimulationState& s) {
     for (const Body& b : s.bodies) {
         double d2 = 0; for (int k = 0; k < 3; k++) d2 += (s.camPos[k] - b.pos[k]) * (s.camPos[k] - b.pos[k]);
         best = std::fmin(best, std::sqrt(d2) - b.radius);
+        if (HasRings(b)) {
+            float sp[3], mg[3]; Axes(b, sp, mg);
+            double h = 0; for (int k = 0; k < 3; k++) h += (s.camPos[k] - b.pos[k]) * sp[k];
+            double rho = std::sqrt(std::fmax(d2 - h * h, 0.0)) / b.radius;
+            float r0 = b.ring[1] > 0.0f ? b.ring[0] : 1.24f, r1 = b.ring[1] > 0.0f ? b.ring[1] : 2.345f;
+            if (rho > r0 && rho < r1) best = std::fmin(best, std::fabs(h) + 0.0015 * b.radius);
+        }
     }
     if (best > 1e29) return s.moveSpeed;
     return (float)std::fmax(best * 0.9, 0.01) * s.moveSpeed / 10.0f;

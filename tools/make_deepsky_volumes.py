@@ -9,7 +9,7 @@
 #  - средняя поверхность по известной геометрии: чаша Ориона и Карины за звёздами,
 #    изогнутый лист Вуали, оболочки планетарных туманностей, вытянутый эллипсоид Краба.
 #
-# Выход: assets/sky/deepsky_vol.bin
+# Выход: assets/sky/volumes/<имя>.jpg
 #   заголовок: 4 x int32 (N, N, D, число объектов), затем float16 [объект][z][строка][столбец]
 #   строка 0 - верх снимка, z от -1 (к Земле) до +1, единица - радиус объекта.
 #
@@ -23,10 +23,10 @@ from scipy import ndimage
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ATLAS = os.path.join(ROOT, "assets", "sky", "galaxies.jpg")
-OUT = os.path.join(ROOT, "assets", "sky", "deepsky_vol.bin")
+OUT = os.path.join(ROOT, "assets", "sky", "volumes")
 
-N = 128          # по снимку
-D = 96           # по глубине
+N = 160          # по снимку
+D = 160           # по глубине
 PH_S = 1.2       # снимок занимает |x|,|y| < 1/PH_S радиуса (как в DeepSky.glsl)
 QMAX = 1.0 / PH_S
 
@@ -51,8 +51,8 @@ rng = np.random.default_rng(7)
 qs = (np.arange(N) + 0.5) / N * 2.0 - 1.0          # uv снимка
 qx = qs[None, :] * QMAX                              # x вправо
 qy = -qs[:, None] * QMAX                             # y вверх (строка 0 - верх)
-zs = (np.arange(D) + 0.5) / D * 2.0 - 1.0
-dz = 2.0 / D
+zs = ((np.arange(D) + 0.5) / D * 2.0 - 1.0) * QMAX
+dz = 2.0 * QMAX / D
 PX = 2.0 * QMAX / N                                  # пиксель в единицах радиуса
 
 
@@ -223,17 +223,79 @@ def build(name, L):
     return normalize_columns(0.6 * rv + 0.4 * on)
 
 
+def inv_tone(y):
+    """Обратная к тонмаппингу сцены (InvTone в BufferA.glsl): свет, который на экране даст снимок."""
+    y = np.clip(y, 0, 0.97)
+    c = y ** (2.2 / 0.7) / 1.01
+    c = c ** (1 / np.array([1.3, 1.2, 1.0], np.float32))
+    c = 0.5 - np.sin(np.arcsin(np.clip(1 - 2 * c, -1, 1)) / 3)
+    c = c ** 1.5
+    c = c / np.maximum(1 - c, 1e-3)
+    return (c ** (1 / 1.5)).astype(np.float32)
+
+
+# туманности, у которых настоящая глубина неизвестна: вид сбоку подгоняется под такой же
+# по характеру снимок. Остальные (оболочки, эллиптические) - по известной форме.
+SIDE = ("crab", "horse", "carina", "pillars", "orion", "veil")
+
+
+def volume(name, layer):
+    """Цветной объём [z][строка][столбец][rgb]: сумма вдоль z - снимок спереди, вдоль x -
+    такой же вид сбоку. Подгонка поочерёдным масштабированием (IPF, как в томографии),
+    начиная с формы из build() с турбулентным шумом."""
+    S = build(name, load_layer(layer))
+    im = Image.open(ATLAS).convert("RGB")
+    w = im.size[0]
+    a = np.asarray(im.crop((0, layer * w, w, (layer + 1) * w)).resize((N, N), Image.BOX), np.float32) / 255
+    a = np.maximum(a - 0.012, 0)
+    lum = (a @ np.array([0.3, 0.55, 0.15], np.float32))[..., None]
+    F = inv_tone(np.maximum(lum + (a - lum) * 0.85, 0) * 0.8)
+    seed = sum(map(ord, name))
+    rr = np.sqrt(qx ** 2 + qy ** 2) / QMAX
+    if name in SIDE:
+        # рваный край вместо рамки снимка
+        e = np.clip((1.0 - rr - 0.10 * noise2(9.0, seed) - 0.04 * noise2(3.0, seed + 1)) / 0.36, 0, 1)
+        F = F * (e * e * (3 - 2 * e))[..., None]
+        nz = 0.55 * noise3(7.0, seed + 2) + 0.55 * noise3(3.0, seed + 3) + 0.4 * noise3(1.3, seed + 4)
+        S = (S + 0.25) * np.exp(0.9 * nz)
+        r3 = np.sqrt(qx[None] ** 2 + qy[None] ** 2 + zs[:, None, None] ** 2) / QMAX + 0.08 * noise3(6.0, seed + 5)
+        e = np.clip((1.05 - r3) / 0.4, 0, 1)
+        S *= e * e + 1e-5
+        # сверху облако тоже круглое и рваное, а не коробка
+        rt = np.sqrt(qx[0][None] ** 2 + zs[:, None] ** 2) / QMAX + 0.10 * noise2(12.0, seed + 6)[:D] + 0.04 * noise2(4.0, seed + 7)[:D]
+        e = np.clip((1.04 - rt) / 0.4, 0, 1)
+        top = (e * e * (3 - 2 * e))[:, None, :] + 1e-4
+    V = np.zeros((D, N, N, 3), np.float32)
+    for c in range(3):
+        v = S.copy()
+        Fc = F[..., c] + 1e-6
+        Gc = Fc[:, ::-1]                       # сбоку - отражённый снимок: суммы по строкам те же
+        for it in range(12 if name in SIDE else 1):
+            if name in SIDE:
+                g = v.sum(axis=2) * dz         # [z][строка]
+                v *= np.clip(Gc.T / np.maximum(g, 1e-9), 0, 30)[:, :, None]
+            f = v.sum(axis=0) * dz
+            v *= np.clip(Fc / np.maximum(f, 1e-9), 0, 1e5 if it == 0 else 30)[None]
+            if name in SIDE and it < 11:
+                v *= top ** 0.5
+        V[..., c] = v
+    m = float(np.percentile(V.max(axis=3), 99.98))
+    return np.clip(V / m, 0, 1) ** (1 / 3), m
+
+
 def main():
-    vols = []
+    names = sys.argv[1:]
+    os.makedirs(OUT, exist_ok=True)
     for name, layer in OBJECTS:
-        L = load_layer(layer)
-        S = build(name, L).astype(np.float16)
-        vols.append(S)
-        print(f"{name:8s} слой {layer}: max {float(S.max()):.1f}", flush=True)
-    with open(OUT, "wb") as f:
-        np.array([N, N, D, len(vols)], np.int32).tofile(f)
-        np.stack(vols).tofile(f)
-    print("->", OUT, os.path.getsize(OUT) // 1024, "KB")
+        if names and name not in names:
+            continue
+        E, m = volume(name, layer)
+        C = 13                                  # 160 слоёв мозаикой 13 x 13
+        big = np.zeros((C * N, C * N, 3), np.uint8)
+        for k in range(D):
+            big[k // C * N:(k // C + 1) * N, k % C * N:(k % C + 1) * N] = E[k] * 255 + 0.5
+        Image.fromarray(big).save(os.path.join(OUT, name + ".jpg"), quality=90, subsampling=0)
+        print(f"{name} {m:.4f}", flush=True)
 
 
 if __name__ == "__main__":

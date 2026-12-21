@@ -30,6 +30,7 @@ struct Piece {
     double lastVr = -1;
     float xi = 0.0f;         // место в звезде вдоль оси к дыре (-1..1)
     bool free = true;        // уже сорван со звезды и летит сам
+    double lead = -1.0;      // сорван посреди шага: сколько времени ему осталось лететь в этом шаге
     bool skipPeri = false;   // сорван до перицентра: первый проход - не удар
 };
 
@@ -167,6 +168,8 @@ inline void Advance(SimulationState& s, double dtSim) {
         if (g.relF < 1.0f) {
             // остаток звезды летит по орбите как целое
             double t = 0;
+            double px[3], pv[3], pa[3], pCore = g.core, pL = g.L0 * (1.0 + 1.6 * g.relF);
+            for (int c = 0; c < 3; c++) { px[c] = g.sx[c]; pv[c] = g.sv[c]; pa[c] = g.axis[c]; }
             while (t < hFrame) {
                 double h = std::fmin(StepH(M, Len(g.sx)), hFrame - t);
                 Leap(M, g.sx, g.sv, h); t += h;
@@ -176,7 +179,9 @@ inline void Advance(SimulationState& s, double dtSim) {
             for (int c = 0; c < 3; c++) g.axis[c] = (float)(g.sx[c] / r);
             double f = std::fmin(1.0, (g.t - g.tDis) / g.tRel);
             g.relF = (float)f;
-            g.core = (float)(1.0 - f * f * (3.0 - 2.0 * f));      // плавно: медленно, быстрее, медленно
+            // начинает медленно, заканчивает ровно: если к концу замедляться, середина звезды
+            // сходит редкими кусками и в струе остаётся прорезь
+            g.core = (float)(1.0 - f * f * (2.0 - f));
             double Lcur = g.L0 * (1.0 + 1.6 * f);                 // пока рвётся, звезда вытягивается
             for (auto& q : g.p) {
                 if (q.free || !q.alive) continue;
@@ -184,6 +189,14 @@ inline void Advance(SimulationState& s, double dtSim) {
                     q.free = true;
                     q.skipPeri = vr < 0.0;
                     q.lastVr = vr;
+                    // точный момент срыва внутри шага: иначе куски сходят пачками и струя в «рёбрах»
+                    double u = pCore > g.core ? std::fmin(std::fmax((pCore - std::fabs(q.xi)) / (pCore - g.core), 0.0), 1.0) : 1.0;
+                    double Lu = pL + (Lcur - pL) * u;
+                    for (int c = 0; c < 3; c++) {
+                        q.x[c] = px[c] + (g.sx[c] - px[c]) * u + (pa[c] + (g.axis[c] - pa[c]) * u) * q.xi * Lu;
+                        q.v[c] = pv[c] + (g.sv[c] - pv[c]) * u;
+                    }
+                    q.lead = (1.0 - u) * hFrame;
                 } else {
                     for (int c = 0; c < 3; c++) { q.x[c] = g.sx[c] + g.axis[c] * q.xi * Lcur; q.v[c] = g.sv[c]; }
                 }
@@ -195,7 +208,8 @@ inline void Advance(SimulationState& s, double dtSim) {
         }
         for (auto& q : g.p) {
             if (!q.alive || !q.free) continue;
-            double t = 0;
+            double t = q.lead >= 0.0 ? hFrame - q.lead : 0.0;
+            q.lead = -1.0;
             while (t < hFrame && q.alive) {
                 double r = Len(q.x);
                 double h = std::fmin(StepH(M, r), hFrame - t);
@@ -305,6 +319,31 @@ inline void Pack() {
         // диска; свежесорванный - ещё вещество звезды
         g.tex[2][i][2] = q.shocked ? (float)std::fmin(1.0, 0.3 + q.shockAge / 150.0) : 0.0f;
     }
+    // Сглаживание вдоль каждой целой цепочки: место, толщина, температура и плотность.
+    // Без него видны стыки отдельных кусков.
+    for (int i = 0; i < N;) {
+        if (!g.p[i].alive) { i++; continue; }
+        int e = i;
+        while (e + 1 < N && g.tex[0][e][3] > 0.0f) e++;
+        if (e - i >= 3) {
+            auto smooth = [&](int row, int c, int passes) {
+                for (int pass = 0; pass < passes; pass++) {
+                    float prev = g.tex[row][i][c];
+                    for (int k = i + 1; k < e; k++) {
+                        float cur = g.tex[row][k][c];
+                        g.tex[row][k][c] = 0.25f * prev + 0.5f * cur + 0.25f * g.tex[row][k + 1][c];
+                        prev = cur;
+                    }
+                }
+            };
+            float last = g.tex[0][e][3];
+            g.tex[0][e][3] = std::fabs(last);
+            for (int c = 0; c < 4; c++) smooth(0, c, 8);
+            g.tex[0][e][3] = last;
+            smooth(1, 3, 8); smooth(2, 0, 24);
+        }
+        i = e + 1;
+    }
     // Концы струи у разрывов сходят на нет: тоньше и прозрачнее за ~10 кусков,
     // иначе обрыв выглядел тупым торцом трубы.
     {
@@ -412,6 +451,12 @@ inline void Step(SimulationState& s, float dt) {
     Sim& g = G();
     if (s.tdeRequest) {
         s.tdeRequest = false;
+        s.tdeCount++;
+        if (s.starRandomColor) {
+            // от красных карликов до голубых звёзд
+            const float K[7] = {3100.0f, 3800.0f, 4700.0f, 5600.0f, 6600.0f, 8500.0f, 14000.0f};
+            s.starTemp = K[(s.tdeCount * 3 + (int)std::fmod(s.tdeOmega + 180.0f, 7.0f)) % 7];
+        }
         Start(s);
         if (s.tdeSkip > 0.0f) {
             Advance(s, s.tdeSkip); s.tdeSkip = 0.0f;

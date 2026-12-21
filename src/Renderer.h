@@ -56,6 +56,9 @@ private:
     GLuint VAO, VBO;
     GLuint timerQuery[2] = {0, 0};
     GLuint noiseTex = 0;
+    unsigned int giantArr = 0;      // карты планет-гигантов (Хаббл, OPAL)
+    unsigned int diskArr = 0;       // диски спиральных галактик по снимкам
+    unsigned int gnoiseTex = 0;      // градиентный шум 256^3
     GLuint tdeTex = 0;
     GLuint skyTex = 0;
     GLuint planetArr = 0;     // карты планет (assets/planets), слои - см. Renderer::Init
@@ -65,6 +68,7 @@ private:
     GLuint dsVol = 0;         // объёмы туманностей по снимкам (tools/make_deepsky_volumes.py)
     int dsVolN = 0, dsVolD = 1;
     int galLayers = 0;
+    GLuint moonArr = 0;       // карты спутников и карликовых планет (assets/planets/moons)
     GLuint reliefArr = 0;     // рельеф планет: наклоны и высота
     // запечённые процедурные планеты (PlanetBake.glsl): цвет+облака и рельеф, по слою на планету
     static const int BAKE_W = 2048, BAKE_H = 1024, BAKE_N = 12;

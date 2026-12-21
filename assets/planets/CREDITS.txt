@@ -2,4 +2,24 @@
 Карты 2k: moon, mars, mercury, jupiter, saturn, saturn_ring_alpha, neptune, uranus, venus_atmosphere.
 Земля - карты 8k (earth_daymap, earth_nightmap, earth_clouds), уменьшены до 4096x2048:
 earth4k_day, earth4k_night, earth4k_clouds. Облака при загрузке кладутся в альфу дневной карты.
-Плутон и планеты случайных систем рисуются в шейдере, без текстур.
+
+Спутники и карликовые планеты (папка moons): карты USGS Astrogeology Science Center
+(общественное достояние) по снимкам Voyager, Galileo, Cassini, New Horizons, Dawn.
+Спутники Сатурна mimas, enceladus, tethys, dione, rhea, iapetus: NASA/JPL-Caltech/
+Space Science Institute/Lunar and Planetary Institute (P. Schenk), PIA18434-PIA18439.
+Карты высот *_relief: Луна, Марс, Меркурий (MESSENGER), Церера и Веста (Dawn), Плутон
+и Харон (New Horizons) - по цифровым моделям рельефа USGS/NASA.
+Южные области Плутона, Харона, Тритона и часть Титана аппараты не видели: там ровный
+средний тон с мелкой фактурой соседних мест.
+Титания и Оберон показаны картами Дионы и Тефии: подробных карт этих спутников нет.
+Каменистые и ледяные миры случайных систем - эти же карты, повёрнутые и перекрашенные.
+Собрано tools/make_moon_maps.py и tools/make_relief_maps.py.
+
+giants/*.jpg - Юпитер, Сатурн, Уран и Нептун: карты телескопа Хаббла, программа OPAL.
+This work used data acquired from the NASA/ESA HST Space Telescope, associated with OPAL program
+(PI: Simon, GO13937), and archived by the Space Telescope Science Institute, which is operated
+by the Association of Universities for Research in Astronomy, Inc., under NASA contract NAS 5-26555.
+All maps are available at http://dx.doi.org/10.17909/T9G593.
+Незаснятые полюса закрыты соседними широтами, цвета приведены к виду глазом
+(tools/make_giant_maps.py). Чужие газовые гиганты - эти же карты с другим оттенком.
+Радиусы колец Урана и Нептуна - NASA Planetary Data System, Ring-Moon Systems Node.

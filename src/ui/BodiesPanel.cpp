@@ -70,6 +70,15 @@ void BodiesPanel::Draw(SimulationState& state) {
     ImGui::SetNextItemWidth(140);
     ImGui::SliderFloat(u8"поправка, ступени", &state.exposureBias, -4.0f, 4.0f, "%.1f");
     ImGui::Checkbox(u8"Орбиты", &state.showOrbits);
+    ImGui::SliderFloat(u8"Высота атмосфер", &state.atmGlow, 1.0f, 5.0f, "x%.1f");
+    ImGui::SliderFloat(u8"Глубина кратеров", &state.reliefK, 0.5f, 4.0f, "x%.1f");
+    ImGui::SliderFloat(u8"Скорость арок звёзд", &state.plasmaSpeed, 0.0f, 20.0f, "x%.1f");
+    if (state.realUnits) {
+        ImGui::Checkbox(u8"Пояс астероидов", &state.asteroidBelt);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(u8"влететь в него")) state.sceneViewRequest = 2;
+    }
+    if (ImGui::SmallButton(u8"Подлететь к кольцам")) state.sceneViewRequest = 1;
 
     ImGui::Separator();
     ImGui::TextDisabled(u8"Новое тело по массе (вид - по массе и температуре там, где окажется):");

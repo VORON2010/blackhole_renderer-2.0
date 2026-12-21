@@ -37,7 +37,7 @@ struct Body {
     float magneto = 0.5f;        // яркость магнитосферы
     float nebula = 0.6f;         // туманность ветра пульсара (тор и струи)
     float corona = 0.5f;         // свечение вокруг звезды
-    float bend = 1.0f;           // насколько лучи пульсара закручиваются (запаздывание света)
+    float bend = 0.0f;           // насколько лучи пульсара закручиваются (запаздывание света)
     int   look = 0;              // вид планеты: 0-9 по картам, 10 и дальше - процедурные (bodies::Look)
     int   seed = 0;              // для процедурных планет
     float rotPhase = 0.0f;       // угол поворота вокруг оси
@@ -73,6 +73,9 @@ struct SimulationState {
     bool showBackground = true;
     int skySeed = 0;            // номер процедурного неба: где какие туманности и галактики
     int skyObject = 0;          // выбранный объект неба (SkyObjects.h)
+    int openTab = -1;           // какую вкладку панели открыть при запуске (--set tab=)
+    bool turbo = false;         // МЕГА ТУРБО ОПТИМИЗОН: туманности плоские, шагов меньше, рендер мельче
+    float reliefK = 1.7f;       // глубина кратеров и гор: 1 - почти как в жизни
     bool skyVolumes = true;     // галактики и туманности - объёмные облака в пространстве (DeepSky.glsl)
     bool skyPhotos = false;     // мелкие далёкие галактики по снимкам (иначе по формулам)
     float teleportOrbit = 0.0f;   // градусы: телепорт смотрит на объект сбоку (для тестовых видов)
@@ -111,6 +114,12 @@ struct SimulationState {
     float jetLength = 1.0f;
     float jetWidth = 1.0f;
     float outerRadiusRs = 20.0f;
+    float atmGlow = 2.4f;            // во сколько раз атмосферы выше настоящих (1 - как в жизни)
+    int   sceneViewRequest = 0;      // 1 - встать в кольцо планеты, 2 - в пояс астероидов
+    bool  asteroidBelt = true;       // пояс астероидов в Солнечной системе
+    float plasmaSpeed = 4.0f;        // скорость арок и короны звёзд
+    int   diskMode = 0;              // 0 - тонкий диск, 1 - квазар
+    bool  quasarViewRequest = false; // отодвинуть камеру, чтобы диск квазара был виден целиком
     char lastSavedVideo[256] = "";
     float videoSavedTimer = 0.0f;
     float bhSize = 1.0f;
@@ -140,6 +149,8 @@ struct SimulationState {
     float starQ = 0.15f;         // масса звезды в долях массы дыры
     float starFill = 1.0f;       // насколько звезда заполняет полость (1 - газ течёт)
     float starTemp = 4700.0f;    // температура поверхности, К
+    bool starRandomColor = true; // каждая брошенная звезда - своего цвета
+    int tdeCount = 0;
     float starBright = 1.0f;
     float starOrbitSpeed = 1.0f;
     float starPhase = 2.3f;      // угол орбиты

@@ -133,12 +133,16 @@ bool Application::ApplySet(const char* kv) {
         {"quality", &state.quality}, {"bh2mass", &state.bh2Mass}, {"bh2dist", &state.bh2Dist},
         {"bh2disk", &state.bh2DiskOuter}, {"bh2spin", &state.bh2Spin}, {"gwboost", &state.gwBoost}, {"orbit", &state.orbitSpeed}, {"phase", &state.bh2Phase},
         {"skyexp", &state.skyExposure}, {"ffspeed", &state.ffSpeed}, {"fftime", &state.ffTimeScale}, {"skyyaw", &state.skyYaw},
-        {"stardist", &state.starDist}, {"starq", &state.starQ}, {"starfill", &state.starFill}, {"startemp", &state.starTemp},
+        {"stardist", &state.starDist}, {"starq", &state.starQ}, {"starfill", &state.starFill},
         {"starbright", &state.starBright}, {"starorbit", &state.starOrbitSpeed}, {"starphase", &state.starPhase}, {"starlife", &state.starLife},
         {"startime", &state.starTime}, {"tdeskip", &state.tdeSkip}, {"tdespeed", &state.tdeSpeed}, {"tdeincl", &state.tdeIncl}, {"tdeomega", &state.tdeOmega}, {"tdebeta", &state.tdeBeta}, {"tdestar", &state.tdeStarR}, {"tdecirc", &state.tdeCirc}, {"spiral", &state.spiralLeft}, {"feed", &state.feed}, {"dcr", &state.diskColor[0]}, {"dcg", &state.diskColor[1]}, {"dcb", &state.diskColor[2]}, {"redden", &state.reddening}, {"sat", &state.saturation}, {"consumespeed", &state.starConsumeSpeed},
         {"twist", &state.tessTwist}, {"blend", &state.tessBlend}, {"tesstime", &state.tessTime}, {"time", &startTime},
     };
     for (auto& f : fs) if (k == f.name) { *f.p = v; return true; }
+    if (k == "ringview" || k == "beltview") { state.sceneViewRequest = k == "ringview" ? 1 : 2; ringBody = (int)v; return true; }
+    if (k == "atm") { state.atmGlow = v; return true; }
+    if (k == "plasma") { state.plasmaSpeed = v; return true; }
+    if (k == "diskmode") { state.diskMode = (int)v; return true; }
     if (k == "binary") { state.binary = v > 0.5f; return true; }
     if (k == "bh2jets") { state.bh2Jets = v > 0.5f; return true; }
     if (k == "inspiral") { state.inspiral = v > 0.5f; return true; }
@@ -152,6 +156,10 @@ bool Application::ApplySet(const char* kv) {
     if (k == "tdeview") { state.tdeViewRequest = v > 0.5f; return true; }
     if (k == "tdefollow") { state.tdeFollow = v > 0.5f; return true; }
     if (k == "autoq") { state.autoQuality = v > 0.5f; return true; }
+    if (k == "startemp") { state.starTemp = v; state.starRandomColor = false; return true; }
+    if (k == "tab") { state.openTab = (int)v; return true; }
+    if (k == "turbo") { state.turbo = v > 0.5f; return true; }
+    if (k == "relief") { state.reliefK = v; return true; }
     if (k == "vol") { state.skyVolumes = v > 0.5f; return true; }
     if (k == "photos") { state.skyPhotos = v > 0.5f; return true; }
     if (k == "fps") { state.targetFps = v; return true; }
@@ -514,6 +522,14 @@ void Application::UpdateTesseract(float dt) {
         state.uniSignRequest = state.exitOtherUniverse ? -1.0f : 1.0f;
         tessTeleported = false; releaseFrames = 2;
     }
+    if (state.quasarViewRequest) {
+        state.quasarViewRequest = false;
+        float R = state.outerRadiusRs;
+        float p[3] = {-0.15f * R, 0.55f * R, 1.45f * R}, tg[3] = {0.0f, 0.0f, 0.0f};
+        if (state.diskMode == 0) { p[0] = -2.0f; p[1] = 2.5f; p[2] = 24.0f; }
+        PlaceCamera(p, tg);
+        releaseFrames = 2;
+    }
     if (releaseFrames > 0 && --releaseFrames == 0 && !state.playCinematic && (shotPath.empty() || holdKeyFrom > 0)) state.forceCamPos = false;
 
     if (state.tessBlend > 0.0f) state.tessTime += dt;
@@ -668,11 +684,16 @@ void Application::Run() {
                 // галактику видно целиком, туманность - крупно
                 int ty = skyobj::kVols[vi].type;
                 float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
-                if (ty == skyobj::VT_PHOTO) k = 1.55f;   // снимок целиком в кадре, смотрим с той же стороны, откуда снимали
+                if (ty == skyobj::VT_PHOTO) k = 2.1f;    // облако целиком в кадре
                 // orbit: обойти объект на угол вокруг вертикали (для снимков сбоку)
                 skyobj::V3 o = d * (-vp.R * k);
                 float oa = state.teleportOrbit * 0.017453293f, co = std::cos(oa), so = std::sin(oa);
                 o = skyobj::V3{o.x * co + o.z * so, o.y, -o.x * so + o.z * co};
+                if (ty == skyobj::VT_SPIRAL && state.teleportOrbit != 0.0f) {
+                    // у спирали угол - от вида плашмя (0) до вида ребром (90)
+                    skyobj::V3 u = skyobj::Norm(skyobj::Cross(vp.axis, skyobj::V3{0.3f, 0.9f, 0.2f}));
+                    o = (vp.axis * co + u * so) * (vp.R * k);
+                }
                 float pos[3] = {vp.c.x + o.x, vp.c.y + o.y, vp.c.z + o.z};
                 float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
                 PlaceCamera(pos, tgt);
@@ -745,12 +766,49 @@ void Application::Run() {
         state.bodyAddByMass = false;
         if (bodies::Step(state, dt) > 0) std::cerr << "body fell into the hole at frame " << frame << "\n";
         gw::Update(state, state.bodiesPause ? 0.0 : dt * bodies::TimeScale(state));
+        if (state.sceneViewRequest) {
+            int q = state.sceneViewRequest, n = (int)state.bodies.size();
+            state.sceneViewRequest = 0;
+            auto ringed = [&](int i) { return i >= 0 && i < n && bodies::HasRings(state.bodies[i]); };
+            int vi = ringed(ringBody) ? ringBody : (ringed(state.bodySel) ? state.bodySel : -1);
+            for (int i = 0; i < n && vi < 0; i++) if (ringed(i)) vi = i;
+            ringBody = -1;
+            if (q == 1 && vi >= 0) {
+                // над самой плоскостью кольца, взгляд вдоль него
+                const Body& b = state.bodies[vi];
+                { const double o[3] = {b.pos[0], b.pos[1], b.pos[2]}; if (!state.bhOn) bodies::Rebase(state, o); }
+                float sp[3], mg[3], mx[4];
+                bodies::Axes(b, sp, mg); bodies::Meridian(b, sp, mx);
+                float e2[3] = {sp[1] * mx[2] - sp[2] * mx[1], sp[2] * mx[0] - sp[0] * mx[2], sp[0] * mx[1] - sp[1] * mx[0]};
+                float rm = b.ring[1] > 0.0f ? 0.5f * (b.ring[0] + b.ring[1]) : 1.75f, p[3], tg[3];
+                // сторона кольца, на которую светит звезда
+                double E; int li = bodies::MainLight(state, b.pos, vi, E);
+                float up = 1.0f;
+                if (li >= 0) { double d = 0; for (int k = 0; k < 3; k++) d += (state.bodies[li].pos[k] - b.pos[k]) * sp[k]; if (d < 0) up = -1.0f; }
+                for (int k = 0; k < 3; k++) {
+                    p[k] = (float)b.pos[k] + b.radius * (rm * mx[k] + up * 0.0011f * sp[k]);
+                    tg[k] = p[k] + b.radius * (e2[k] - 0.35f * mx[k] - up * 0.10f * sp[k]);
+                }
+                state.followBody = vi;
+                PlaceCamera(p, tg); releaseFrames = 3;
+            } else if (q == 2 && n > 0) {
+                float p[3], tg[3];
+                const double* s0 = state.bodies[0].pos;
+                double at[3] = {s0[0] + 2.7 * bodies::kAU, s0[1], s0[2]};
+                if (!state.bhOn) bodies::Rebase(state, at);
+                p[0] = p[1] = p[2] = 0.0f;
+                tg[0] = p[0] + 0.3f; tg[1] = p[1] + 0.05f; tg[2] = p[2] + 1.0f;
+                state.followBody = -1;
+                PlaceCamera(p, tg); releaseFrames = 3;
+            }
+        }
         if (state.bodyViewRequest >= 0) {
             int vi = state.bodyViewRequest;
             state.bodyViewRequest = -1;
             float c[3] = {0, 0, 0}, D = 30.0f;
             if (vi < (int)state.bodies.size()) {
                 const Body& b = state.bodies[vi];
+                if (state.realUnits) { const double o[3] = {b.pos[0], b.pos[1], b.pos[2]}; if (!state.bhOn) bodies::Rebase(state, o); }
                 for (int i = 0; i < 3; i++) c[i] = (float)b.pos[i];
                 if (b.type == bodies::Pulsar || b.type == bodies::Magnetar) D = std::fmax(1.15f * b.beamLen, 14.0f);
                 else if (b.type == bodies::Planet) D = (bodies::HasRings(b) ? std::fmax(7.0f, 2.4f * b.ring[1]) : 4.0f) * b.radius;
@@ -782,6 +840,12 @@ void Application::Run() {
                     double al = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]) + 1e-12;
                     double dir[3];
                     for (int i = 0; i < 3; i++) dir[i] = l[i] * std::cos(ph) + ax[i] / al * std::sin(ph) + up[i] * viewUp;
+                    if (b.look == bodies::LUranus || b.look == bodies::LNeptune) {
+                        // тонкие кольца смотрим не с ребра
+                        float sp[3], mg[3]; bodies::Axes(b, sp, mg);
+                        double o = dir[0] * sp[0] + dir[1] * sp[1] + dir[2] * sp[2], w = 0.55 - std::fabs(o);
+                        if (w > 0) for (int i = 0; i < 3; i++) dir[i] += sp[i] * (o < 0 ? -w : w);
+                    }
                     double dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
                     float p[3];
                     for (int i = 0; i < 3; i++) p[i] = c[i] + (float)(dir[i] / dl) * D;

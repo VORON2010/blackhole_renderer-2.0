@@ -57,6 +57,7 @@ private:
     float tessDir = 0.0f;   // +1 падаем внутрь, -1 выходим, 0 стоим
     bool tessTeleported = false;
     int releaseFrames = 0;
+    int ringBody = -1; // к чьим кольцам лететь (--set ringview=N); -1 - выбранное тело или первое с кольцами
     int lookAt = -1;   // вид с тела bodyview на другое тело (со стороны, обращённой к нему)
     float viewPhase = -1.0f, viewDist = 0.0f, viewUp = 0.25f;   // вид на тело: угол от направления на звезду, расстояние в радиусах
     bool panelArg = false;

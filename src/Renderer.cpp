@@ -1,6 +1,10 @@
 #include "Renderer.h"
 #include "SkyObjects.h"
 #include <vector>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <cstring>
 #include <string>
 #include "Shader.h"
 #include <iostream>
@@ -153,16 +157,64 @@ void Renderer::Init() {
         // B - высота 0..1. Луна - LOLA, Марс - MOLA, слой 3 - Земля (B - маска воды).
         const int W = 4096, H = 2048, L = 10;
         std::vector<unsigned char> buf((size_t)W * H * 4 * L, 0);
-        auto load = [&](const char* name, int comp, int& w, int& h) -> unsigned char* {
+        // Карты распаковываются заранее в три потока, в том же порядке, в каком их ждёт
+        // загрузка ниже; вперёд - не больше восьми, чтобы не занимать лишнюю память.
+        struct Pre { const char* name; int comp; unsigned char* px; int w, h; bool done; };
+        std::vector<Pre> pre;
+        for (const char* n3 : {"moon.jpg", "mars.jpg", "mercury.jpg", "jupiter.jpg", "saturn.jpg", "neptune.jpg", "uranus.jpg",
+                               "venus_atmosphere.jpg", "earth4k_day.jpg", "earth4k_night.jpg",
+                               "moons/io.jpg", "moons/europa.jpg", "moons/ganymede.jpg", "moons/callisto.jpg", "moons/titan.jpg",
+                               "moons/enceladus.jpg", "moons/triton.jpg", "moons/charon.jpg", "moons/rhea.jpg", "moons/dione.jpg",
+                               "moons/tethys.jpg", "moons/mimas.jpg", "moons/iapetus.jpg", "moons/pluto.jpg", "moons/ceres.jpg",
+                               "moons/vesta.jpg", "moon_relief.jpg", "mars_relief.jpg", "mercury_relief.jpg", "earth_relief.jpg",
+                               "ceres_relief.jpg", "vesta_relief.jpg", "charon_relief.jpg", "pluto_relief.jpg", "sun_map.jpg"})
+            pre.push_back({n3, 3, nullptr, 0, 0, false});
+        std::mutex preM; std::condition_variable preCv;
+        size_t preNext = 0, preUsed = 0;
+        auto decode = [](const char* name, int comp, int& w, int& h) -> unsigned char* {
             std::string a = std::string("assets/planets/") + name, b = "../" + a;
             int n = 0;
             unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, comp);
-            if (!px) px = stbi_load(b.c_str(), &w, &h, &n, comp);
+            return px ? px : stbi_load(b.c_str(), &w, &h, &n, comp);
+        };
+        std::vector<std::thread> preT;
+        for (int k = 0; k < 3; k++) preT.emplace_back([&] {
+            for (;;) {
+                size_t i;
+                {
+                    std::unique_lock<std::mutex> lk(preM);
+                    preCv.wait(lk, [&] { return preNext >= pre.size() || preNext < preUsed + 8; });
+                    if (preNext >= pre.size()) return;
+                    i = preNext++;
+                }
+                int w = 0, h = 0;
+                unsigned char* px = decode(pre[i].name, pre[i].comp, w, h);
+                std::lock_guard<std::mutex> lk(preM);
+                pre[i].px = px; pre[i].w = w; pre[i].h = h; pre[i].done = true;
+                preCv.notify_all();
+            }
+        });
+        auto load = [&](const char* name, int comp, int& w, int& h) -> unsigned char* {
+            unsigned char* px = nullptr;
+            size_t i = 0;
+            while (i < pre.size() && (std::strcmp(pre[i].name, name) != 0 || pre[i].comp != comp)) i++;
+            if (i < pre.size()) {
+                std::unique_lock<std::mutex> lk(preM);
+                if (preUsed < i + 1) preUsed = i + 1;
+                preCv.notify_all();
+                preCv.wait(lk, [&] { return pre[i].done; });
+                px = pre[i].px; w = pre[i].w; h = pre[i].h;
+                pre[i].px = nullptr;
+            } else px = decode(name, comp, w, h);
             if (!px) std::cerr << "planet texture not found: " << name << "\n";
             return px;
         };
         // в слой W x H с билинейной выборкой (карты 2k растягиваются без ступенек)
         auto put = [&](unsigned char* dst, const unsigned char* px, int w, int h, int alpha) {
+            if (w == W && h == H) {
+                for (size_t k = 0; k < (size_t)W * H; k++) { dst[k * 4] = px[k * 3]; dst[k * 4 + 1] = px[k * 3 + 1]; dst[k * 4 + 2] = px[k * 3 + 2]; dst[k * 4 + 3] = (unsigned char)alpha; }
+                return;
+            }
             for (int y = 0; y < H; y++) {
                 float fy = std::fmax((y + 0.5f) * h / H - 0.5f, 0.0f);
                 int y0 = (int)fy < h - 1 ? (int)fy : h - 1, y1 = y0 + 1 < h - 1 ? y0 + 1 : h - 1;
@@ -247,10 +299,34 @@ void Renderer::Init() {
         glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
         glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
+        {
+            // спутники и карликовые планеты: карты USGS и NASA/JPL (tools/make_moon_maps.py).
+            // Порядок слоёв - как в RealMap (Bodies.glsl). Грузим по одному, без общего буфера.
+            const char* mn[16] = {"io", "europa", "ganymede", "callisto", "titan", "enceladus", "triton", "charon",
+                                  "rhea", "dione", "tethys", "mimas", "iapetus", "pluto", "ceres", "vesta"};
+            glGenTextures(1, &moonArr);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, moonArr);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, W, H, 16, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+            for (int l = 0; l < 16; l++) {
+                int w, h;
+                unsigned char* px = load((std::string("moons/") + mn[l] + ".jpg").c_str(), 3, w, h);
+                if (px && w == W && h == H) glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, l, W, H, 1, GL_RGB, GL_UNSIGNED_BYTE, px);
+                if (px) stbi_image_free(px);
+            }
+            glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        }
         // рельеф: ровно (наклон 0) там, где карты нет
         for (size_t k = 0; k < buf.size(); k += 4) { buf[k] = 128; buf[k + 1] = 128; buf[k + 2] = 128; buf[k + 3] = 255; }
-        const char* rel[] = {"moon_relief.jpg", "mars_relief.jpg", nullptr, "earth_relief.jpg"};
-        for (int l = 0; l < 4; l++) {
+        const char* rel[] = {"moon_relief.jpg", "mars_relief.jpg", "mercury_relief.jpg", "earth_relief.jpg",
+                             "ceres_relief.jpg", "vesta_relief.jpg", "charon_relief.jpg", "pluto_relief.jpg"};
+        for (int l = 0; l < 8; l++) {
             if (!rel[l]) continue;
             int w, h;
             unsigned char* px = load(rel[l], 3, w, h);
@@ -276,36 +352,99 @@ void Renderer::Init() {
             glBindTexture(GL_TEXTURE_2D, 0);
         }
         {
-            // объёмы туманностей: заголовок N, N, D, K и float16 [K][D][N][N]
-            std::vector<uint16_t> v;
-            int hd[4] = {0, 0, 0, 0};
-            for (const char* path : {"assets/sky/deepsky_vol.bin", "../assets/sky/deepsky_vol.bin"}) {
-                FILE* f = std::fopen(path, "rb");
-                if (!f) continue;
-                if (std::fread(hd, 4, 4, f) == 4 && hd[0] > 0 && hd[2] > 0 && hd[3] > 0) {
-                    v.resize((size_t)hd[0] * hd[1] * hd[2] * hd[3]);
-                    if (std::fread(v.data(), 2, v.size(), f) != v.size()) v.clear();
+            std::lock_guard<std::mutex> lk(preM);
+            preUsed = pre.size();
+        }
+        preCv.notify_all();
+        for (std::thread& th : preT) th.join();
+        for (Pre& p : pre) if (p.px) stbi_image_free(p.px);
+        {
+            // объёмы туманностей (tools/make_deepsky_volumes.py): 160 слоёв мозаикой 13 x 13
+            const int VN = 160, VC = 13, VK = 13;
+            const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87"};
+            std::vector<unsigned char> vb((size_t)VN * VN * VN * VK * 3, 0);
+            std::vector<std::thread> th;
+            for (int k = 0; k < 3; k++) th.emplace_back([&, k] {
+                for (int l = k; l < VK; l += 3) {
+                    std::string a = std::string("assets/sky/volumes/") + vn[l] + ".jpg", b = "../" + a;
+                    int w = 0, h = 0, n = 0;
+                    unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, 3);
+                    if (!px) px = stbi_load(b.c_str(), &w, &h, &n, 3);
+                    if (px && w == VN * VC && h == VN * VC) {
+                        for (int z = 0; z < VN; z++) for (int y = 0; y < VN; y++)
+                            std::memcpy(&vb[(((size_t)l * VN + z) * VN + y) * VN * 3],
+                                        px + (((size_t)(z / VC) * VN + y) * w + (size_t)(z % VC) * VN) * 3, VN * 3);
+                    } else std::fprintf(stderr, "sky volume not found: %s\n", a.c_str());
+                    if (px) stbi_image_free(px);
                 }
-                std::fclose(f);
-                break;
-            }
+            });
+            for (std::thread& x : th) x.join();
             glGenTextures(1, &dsVol);
             glBindTexture(GL_TEXTURE_3D, dsVol);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            if (!v.empty()) {
-                glTexImage3D(GL_TEXTURE_3D, 0, GL_R16F, hd[0], hd[1], hd[2] * hd[3], 0, GL_RED, GL_HALF_FLOAT, v.data());
-                dsVolN = hd[3]; dsVolD = hd[2];
-            } else {
-                float z = 0.0f;
-                glTexImage3D(GL_TEXTURE_3D, 0, GL_R16F, 1, 1, 1, 0, GL_RED, GL_FLOAT, &z);
-                std::cerr << "sky volumes not found: deepsky_vol.bin\n";
-            }
+            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB8, VN, VN, VN * VK, 0, GL_RGB, GL_UNSIGNED_BYTE, vb.data());
+            dsVolN = VK; dsVolD = VN;
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
             glBindTexture(GL_TEXTURE_3D, 0);
+        }
+        {
+            // гиганты: карты Хаббла по годам (tools/make_giant_maps.py)
+            const char* gn[8] = {"jupiter_a", "jupiter_b", "jupiter_c", "jupiter_d", "saturn_a", "neptune_a", "neptune_b", "uranus_a"};
+            glGenTextures(1, &giantArr);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, giantArr);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, W, H, 8, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+            for (int l = 0; l < 8; l++) {
+                int w = 0, h = 0;
+                unsigned char* px = load((std::string("giants/") + gn[l] + ".jpg").c_str(), 3, w, h);
+                if (px && w == W && h == H) glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, l, W, H, 1, GL_RGB, GL_UNSIGNED_BYTE, px);
+                if (px) stbi_image_free(px);
+            }
+            glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.0f);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        }
+        {
+            // диски спиральных галактик, выпрямленные снимки (tools/make_galaxy_disks.py): цвет и пыль в альфе
+            const int DN = 4096, DL = 11;
+            const char* dn[DL] = {"m101", "m51", "n1232", "m83", "n1300", "n6744", "hoag", "n4449", "n1427a", "m33", "m31"};
+            std::vector<unsigned char> db((size_t)DN * DN * 4 * DL, 0);
+            std::vector<std::thread> th;
+            for (int k = 0; k < 3; k++) th.emplace_back([&, k] {
+                for (int l = k; l < DL; l += 3) for (int part = 0; part < 2; part++) {
+                    std::string a = std::string("assets/sky/disks/") + dn[l] + (part ? "_dust.jpg" : ".jpg"), b = "../" + a;
+                    int w = 0, h = 0, n = 0, c = part ? 1 : 3;
+                    unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, c);
+                    if (!px) px = stbi_load(b.c_str(), &w, &h, &n, c);
+                    if (px && w == DN && h == DN) {
+                        unsigned char* d = &db[(size_t)DN * DN * 4 * l];
+                        for (size_t i = 0; i < (size_t)DN * DN; i++) {
+                            if (part) d[i * 4 + 3] = px[i];
+                            else for (int q = 0; q < 3; q++) d[i * 4 + q] = px[i * 3 + q];
+                        }
+                    } else std::fprintf(stderr, "galaxy disk not found: %s\n", a.c_str());
+                    if (px) stbi_image_free(px);
+                }
+            });
+            for (std::thread& x : th) x.join();
+            glGenTextures(1, &diskArr);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, diskArr);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, 0x8C4F /*SRGB_ALPHA_S3TC_DXT5: вчетверо меньше памяти*/, DN, DN, DL, 0, GL_RGBA, GL_UNSIGNED_BYTE, db.data());
+            glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
         }
         {
             // галактики: квадраты 512x512 друг под другом (assets/sky/galaxies.jpg)
@@ -346,6 +485,41 @@ void Renderer::Init() {
         for (auto& x : v) {
             st ^= st << 13; st ^= st >> 17; st ^= st << 5;
             x = (st & 0xFFFFFF) / float(0xFFFFFF) * 2.0f - 1.0f;
+        }
+        {
+            // градиентный шум для тел (GNoise в Bodies.glsl)
+            const int G = 256, C = 64, Q = G / C;
+            std::vector<float> gr(C * C * C * 3);
+            unsigned s = 20261221u;
+            for (float& x : gr) { s = s * 1664525u + 1013904223u; x = (float)(s >> 8) / 8388607.5f - 1.0f; }
+            std::vector<float> gv((size_t)G * G * G);
+            float fade[Q], fr[Q];
+            for (int i = 0; i < Q; i++) { float f = (float)i / Q; fr[i] = f; fade[i] = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f); }
+            auto slab = [&](int z0, int z1) {
+                for (int z = z0; z < z1; z++) for (int y = 0; y < G; y++) for (int x = 0; x < G; x++) {
+                    int X = x / Q, Y = y / Q, Z = z / Q, a = x % Q, b = y % Q, c = z % Q;
+                    float r[2][2];
+                    for (int k = 0; k < 2; k++) for (int j = 0; j < 2; j++) {
+                        const float* p = &gr[3 * (((Z + k) % C) * C * C + ((Y + j) % C) * C + X)];
+                        const float* q = &gr[3 * (((Z + k) % C) * C * C + ((Y + j) % C) * C + (X + 1) % C)];
+                        float yz0 = fr[b] - j, zz0 = fr[c] - k;
+                        float n0 = p[0] * fr[a] + p[1] * yz0 + p[2] * zz0;
+                        float n1 = q[0] * (fr[a] - 1.0f) + q[1] * yz0 + q[2] * zz0;
+                        r[k][j] = n0 + (n1 - n0) * fade[a];
+                    }
+                    float v0 = r[0][0] + (r[0][1] - r[0][0]) * fade[b], v1 = r[1][0] + (r[1][1] - r[1][0]) * fade[b];
+                    gv[((size_t)z * G + y) * G + x] = 1.6f * (v0 + (v1 - v0) * fade[c]);
+                }
+            };
+            std::vector<std::thread> th;
+            for (int k = 0; k < 3; k++) th.emplace_back(slab, G * k / 3, G * (k + 1) / 3);
+            for (std::thread& t : th) t.join();
+            glGenTextures(1, &gnoiseTex);
+            glBindTexture(GL_TEXTURE_3D, gnoiseTex);
+            glTexImage3D(GL_TEXTURE_3D, 0, GL_R16F, G, G, G, 0, GL_RED, GL_FLOAT, gv.data());
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            for (GLenum w : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTexParameteri(GL_TEXTURE_3D, w, GL_REPEAT);
         }
         glGenTextures(1, &noiseTex);
         glBindTexture(GL_TEXTURE_3D, noiseTex);
@@ -536,7 +710,7 @@ void Renderer::UpdateBakes(SimulationState& state) {
     int budget = state.bakeAll ? 64 : 1;
     for (int i = 0; i < n; i++) {
         Body& b = state.bodies[i];
-        if (b.type != bodies::Planet || !bodies::Baked(b.look)) continue;
+        if (b.type != bodies::Planet || !bodies::NeedsBake(b.look)) continue;
         if (b.teqBake <= 0.0f) b.teqBake = b.teq > 0.0f ? b.teq : 0.0f;
         if (b.teqBake <= 0.0f && b.teq <= 0.0f) b.teqBake = 1.0f;
         unsigned long long key = BakeKeyOf(b);
@@ -636,6 +810,9 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), state.ehtMode ? std::fmin(state.outerRadiusRs, 6.0f * state.bhSize) : state.outerRadiusRs);
     glUniform1f(glGetUniformLocation(prog, "g_iBhSize"), state.bhSize);
     glUniform1f(glGetUniformLocation(prog, "g_diskRotSpeed"), state.diskRotSpeed);
+    glUniform1i(glGetUniformLocation(prog, "g_diskMode"), state.diskMode);
+    glUniform1f(glGetUniformLocation(prog, "g_atmGlow"), state.atmGlow);
+    glUniform1f(glGetUniformLocation(prog, "g_plasma"), state.plasmaSpeed);
 
     glUniform1i(glGetUniformLocation(prog, "g_showBackground"), (state.showBackground && !state.ehtMode) ? 1 : 0);
     glUniform1f(glGetUniformLocation(prog, "g_stopBackground"), state.stopBackground);
@@ -706,7 +883,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
             glUniform1fv(glGetUniformLocation(prog, "g_tdeRing"), tde::Sim::RB, ts.ring);
             glUniform1fv(glGetUniformLocation(prog, "g_tdeRingT"), tde::Sim::RB, ts.ringT);
             glUniform4f(glGetUniformLocation(prog, "g_tdeRingP"), ts.ringR0, ts.ringR1, (float)std::fmod(ts.t, 100000.0), (float)ts.rP);
-            glUniform4f(glGetUniformLocation(prog, "g_tdeMisc"), ts.disrupted ? ts.streamFade : 0.0f, ts.starFade, 0.0f, 0.0f);
+            glUniform4f(glGetUniformLocation(prog, "g_tdeMisc"), ts.disrupted ? ts.streamFade : 0.0f, ts.starFade, (float)state.tdeCount, 0.0f);
         }
         // диск главной обрезан приливом второй
         if (state.binary) glUniform1f(glGetUniformLocation(prog, "g_iOuterRadiusRs"), std::fmax(bd.disk1Outer, 3.0f * state.bhSize));
@@ -760,6 +937,12 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
                 n++;
             }
             glUniform1i(glGetUniformLocation(prog, "g_bodyN"), n);
+            {
+                // пояс астероидов - только у Солнечной системы (первое тело - Солнце)
+                bool belt = state.asteroidBelt && state.realUnits && !state.bhOn && n > 6 && state.bodies[0].type == bodies::Star
+                            && std::strncmp(state.bodies[0].name, u8"Солнце", 6) == 0;
+                glUniform4f(glGetUniformLocation(prog, "g_belt"), P[0][0], P[0][1], P[0][2], belt ? 1.0f : 0.0f);
+            }
             glUniform4fv(glGetUniformLocation(prog, "g_bodyP"), bodies::kMax, &P[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyM"), bodies::kMax, &M[0][0]);
             glUniform4fv(glGetUniformLocation(prog, "g_bodyS"), bodies::kMax, &S[0][0]);
@@ -868,6 +1051,9 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 4);
     glBindTexture(GL_TEXTURE_3D, noiseTex);
     glUniform1i(glGetUniformLocation(progA, "g_noise3D"), 4);
+    glActiveTexture(GL_TEXTURE0 + 18);
+    glBindTexture(GL_TEXTURE_3D, gnoiseTex);
+    glUniform1i(glGetUniformLocation(progA, "g_gnoise"), 18);
     glActiveTexture(GL_TEXTURE0 + 5);
     glBindTexture(GL_TEXTURE_2D, skyTex);
     glUniform1i(glGetUniformLocation(progA, "g_sky"), 5);
@@ -884,6 +1070,9 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 10);
     glBindTexture(GL_TEXTURE_2D_ARRAY, reliefArr);
     glUniform1i(glGetUniformLocation(progA, "g_relief"), 10);
+    glActiveTexture(GL_TEXTURE0 + 17);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, moonArr);
+    glUniform1i(glGetUniformLocation(progA, "g_moons"), 17);
     glActiveTexture(GL_TEXTURE0 + 11);
     glBindTexture(GL_TEXTURE_2D, sunMap);
     glUniform1i(glGetUniformLocation(progA, "g_sunMap"), 11);
@@ -891,36 +1080,64 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glBindTexture(GL_TEXTURE_2D_ARRAY, galArr);
     glUniform1i(glGetUniformLocation(progA, "g_galTex"), 14);
     glUniform1i(glGetUniformLocation(progA, "g_galN"), state.skyPhotos ? galLayers : 0);
+    glActiveTexture(GL_TEXTURE0 + 20);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, giantArr);
+    glUniform1i(glGetUniformLocation(progA, "g_giants"), 20);
+    glActiveTexture(GL_TEXTURE0 + 19);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, diskArr);
+    glUniform1i(glGetUniformLocation(progA, "g_diskTex"), 19);
     glActiveTexture(GL_TEXTURE0 + 15);
     glBindTexture(GL_TEXTURE_3D, dsVol);
     glUniform1i(glGetUniformLocation(progA, "g_dsVol"), 15);
     glUniform1i(glGetUniformLocation(progA, "g_dsVolN"), dsVolN);
+    glUniform1i(glGetUniformLocation(progA, "g_turbo"), state.turbo ? 1 : 0);
+    glUniform1f(glGetUniformLocation(progA, "g_reliefK"), state.reliefK);
     glUniform1f(glGetUniformLocation(progA, "g_dsVolD"), (float)dsVolD);
     {
         // объёмные галактики и туманности
-        float vol[32][4] = {}, volA[32][4] = {}, volB[32][4] = {};
+        float vol[48][4] = {}, volA[48][4] = {}, volB[48][4] = {};
         int nv = 0;
-        for (int i = 0; i < skyobj::kVolN && nv < 16 && state.skyVolumes; i++, nv++) {
+        for (int i = 0; i < skyobj::kVolN && nv < 32 && state.skyVolumes; i++, nv++) {
             const skyobj::VolDesc& v = skyobj::kVols[i];
             skyobj::VolPlace p = skyobj::Place(v, state.skySeed);
             vol[nv][0] = p.c.x; vol[nv][1] = p.c.y; vol[nv][2] = p.c.z; vol[nv][3] = p.R;
             volA[nv][0] = p.axis.x; volA[nv][1] = p.axis.y; volA[nv][2] = p.axis.z; volA[nv][3] = (float)v.type;
             if (v.type == skyobj::VT_PHOTO) skyobj::PhotoShape(v, volA[nv]);
-            volB[nv][0] = (float)(v.obj * 17 % 23) + 0.37f * state.skySeed; volB[nv][1] = v.p1; volB[nv][2] = v.p2; volB[nv][3] = v.bright;
+            volB[nv][0] = (float)(v.obj * 17 % 23) + 0.37f * state.skySeed; volB[nv][1] = v.p1; volB[nv][2] = v.type == skyobj::VT_PHOTO ? skyobj::kVolGain[skyobj::PhotoSlot(v.obj)] : v.p2; volB[nv][3] = v.bright;
         }
         if (state.skyVolumes) {
             skyobj::RandNeb rn[skyobj::kRandNebN];
             int k = skyobj::RandomNebulae(state.skySeed, rn);
-            for (int i = 0; i < k && nv < 32; i++, nv++) {
+            for (int i = 0; i < k && nv < 48; i++, nv++) {
                 vol[nv][0] = rn[i].c.x; vol[nv][1] = rn[i].c.y; vol[nv][2] = rn[i].c.z; vol[nv][3] = rn[i].R;
                 volA[nv][0] = rn[i].axis.x; volA[nv][1] = rn[i].axis.y; volA[nv][2] = rn[i].axis.z; volA[nv][3] = (float)rn[i].type;
                 volB[nv][0] = rn[i].seed; volB[nv][1] = rn[i].p1; volB[nv][2] = rn[i].p2; volB[nv][3] = rn[i].bright;
             }
         }
+        // Без дыры и нейтронных звёзд лучи прямые: что за кадром, то и не считаем.
+        bool straight = !state.bhOn && !state.ff.active;
+        for (const Body& b : state.bodies) if (b.type != bodies::Planet && b.type != bodies::Star) straight = false;
+        if (straight && nv > 1) {
+            float tx = std::tan(state.fovDeg * 0.0087266463f), ty = tx * currentRenderH / std::fmax((float)currentRenderW, 1.0f);
+            float half = std::atan(std::sqrt(tx * tx + ty * ty)) + 0.15f;     // запас: камера поворачивается за кадр
+            int m = 0;
+            for (int i = 0; i < nv; i++) {
+                float d[3], D = 0.0f, dt = 0.0f;
+                for (int k = 0; k < 3; k++) { d[k] = vol[i][k] - state.camPos[k]; D += d[k] * d[k]; dt += d[k] * state.camFwd[k]; }
+                D = std::sqrt(D);
+                if (D > vol[i][3]) {
+                    float th = std::acos(std::fmax(-1.0f, std::fmin(1.0f, dt / D)));
+                    if (th > half + std::asin(vol[i][3] / D)) continue;
+                }
+                if (m != i) for (int k = 0; k < 4; k++) { vol[m][k] = vol[i][k]; volA[m][k] = volA[i][k]; volB[m][k] = volB[i][k]; }
+                m++;
+            }
+            nv = m > 0 ? m : 1;                                                // ноль включил бы старый плоский фон
+        }
         glUniform1i(glGetUniformLocation(progA, "g_volN"), nv);
-        glUniform4fv(glGetUniformLocation(progA, "g_vol"), 32, &vol[0][0]);
-        glUniform4fv(glGetUniformLocation(progA, "g_volA"), 32, &volA[0][0]);
-        glUniform4fv(glGetUniformLocation(progA, "g_volB"), 32, &volB[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_vol"), 48, &vol[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_volA"), 48, &volA[0][0]);
+        glUniform4fv(glGetUniformLocation(progA, "g_volB"), 48, &volB[0][0]);
     }
     glActiveTexture(GL_TEXTURE0 + 12);
     glBindTexture(GL_TEXTURE_2D_ARRAY, bakeAlb);
