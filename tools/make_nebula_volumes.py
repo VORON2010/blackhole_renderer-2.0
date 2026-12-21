@@ -203,7 +203,7 @@ def shell_nebula(seed, R, r0, high, tilt, knots=1.0, outer=0.0, arc=0.0, ell=1.1
         for rp, np_, k in ((0.56, 4.5, 1.0), (0.70, 6.0, 0.6)):
             sh = dist(L - rp * (1 + 0.09 * np.abs(np.sin(np_ * th + 1.5 * np.sin(z * 6)))) - 0.012 * f)
             em += mix((np.exp(-(sh / 0.012) ** 2) * (0.2 + 1.5 * rmf(seed + 70, 4.0, 3)) * k * petals, [1.0, 0.20, 0.10]),
-                      (sm(0.0, -0.10, sh) * sm(R * 1.0, R * 1.5, a) * 0.10 * k * petals, [1.0, 0.24, 0.12]))
+                      (sm(0.0, -0.10, sh) * sm(R * 1.0, R * 1.5, a) * 0.022 * k * petals * (0.2 + 1.6 * rmf(seed + 75, 3.0, 3)), [1.0, 0.24, 0.12]))
     if arc > 0:
         # второе, внешнее кольцо Улитки стоит под углом к первому и видно только дугами
         cb, sb = np.cos(0.95), np.sin(0.95)
@@ -259,7 +259,7 @@ def terrain(seed, H, ext):
 def ragged(s, seed, R=0.72):
     """Низ твёрдого тела тает рваными клочьями, а не обрезан кубом."""
     n = rmf(seed, 4.0, 4, 0.06) - 0.42
-    r = np.sqrt(X * X + (Y * 0.95) ** 2 + Z * Z) + 0.05 * field(seed + 9, 3, 3.6) + n * (0.12 + 0.75 * sm(-0.20, -0.62, Y))
+    r = np.sqrt(X * X + (Y * 0.95) ** 2 + Z * Z) + 0.05 * field(seed + 9, 3, 3.6) + n * (0.08 + 0.30 * sm(-0.20, -0.62, Y))
     return np.maximum(s, dist(r - R))
 
 
@@ -359,7 +359,7 @@ def trunk():
          (0.40, -0.52, -0.22, 0.095), (0.42, -0.38, -0.23, 0.070), (0.46, -0.26, -0.24, 0.052), (0.48, -0.16, -0.25, 0.036), (-0.34, 0.02, 0.34, 0.040), (0.30, 0.20, 0.26, 0.030), (-0.44, -0.20, -0.26, 0.045)]
     m = np.zeros_like(X)
     for x, y, z, r in P: m += np.exp(-1.7 * (((X - x) ** 2 + (Y - y) ** 2 + (Z - z) ** 2) / r ** 2 - 1))
-    s = -dist(np.maximum(np.log(m + 1e-6), -6) + 0.30 * f + 0.34 * f2)
+    s = -dist(np.maximum(np.log(m + 1e-6), -6) + 0.42 * f + 0.08 * f2)
     s = np.minimum(s, terrain(705, -0.62 + 0.10 * f + 0.05 * f2, lobes(705, [((-0.20, -0.72, 0.05), (0.42, 0.22, 0.36)), ((0.36, -0.70, -0.20), (0.26, 0.20, 0.26))], 0.4, 1.0)))
     s = ragged(s, 707); d = sm(0.012, -0.012, s)
     mm = lobes(711, [((0.0, 0.10, 0.15), (0.50, 0.44, 0.40)), ((-0.36, -0.16, -0.15), (0.28, 0.34, 0.32)), ((0.36, 0.0, -0.05), (0.28, 0.40, 0.36)), ((0.10, 0.46, -0.05), (0.32, 0.22, 0.30))], 0.7, 1.6)
@@ -379,14 +379,14 @@ def pillars():
     rg = np.random.default_rng(9)
     for x0, z0, top, r, lean in P:
         h = top - Y
-        rad = r * (0.80 + 0.65 * np.clip(h, 0, 1.2)) * (1 + 0.16 * f + 0.05 * f2)
+        rad = r * (0.80 + 0.65 * np.clip(h, 0, 1.2)) * (1 + 0.24 * f + 0.02 * f2)
         q = np.sqrt((X - x0 - lean * Y + wob[0]) ** 2 + (Z - z0 + wob[1]) ** 2) / np.maximum(rad, 0.01)
         cap = np.sqrt(np.minimum(q, 4) ** 2 + (np.minimum(h, 0) / (r * 0.9)) ** 2)
         s = np.minimum(s, (cap - 1) * np.maximum(rad, 0.01))
         for _ in range(4):                                      # испаряющиеся глобулы
             o = rg.normal(0, 1, 3) * (0.05, 0.06, 0.05); r_ = rg.uniform(0.010, 0.020)
             s = np.minimum(s, np.sqrt((X - x0 - o[0] - lean * top) ** 2 + ((Y - top + 0.03 - o[1]) * 0.7) ** 2 + (Z - z0 - o[2]) ** 2) - r_ * (1 + 0.4 * f2))
-    H = -0.57 + 0.09 * f + 0.05 * f2 + 0.12 * np.exp(-((X + 0.30) ** 2 + (Z - 0.10) ** 2) / 0.06) - 0.14 * sm(0.2, 0.8, X + 0.4 * Z)
+    H = -0.57 + 0.12 * f + 0.015 * f2 + 0.12 * np.exp(-((X + 0.30) ** 2 + (Z - 0.10) ** 2) / 0.06) - 0.14 * sm(0.2, 0.8, X + 0.4 * Z)
     ext = lobes(107, [((-0.15, -0.62, 0.05), (0.50, 0.34, 0.40)), ((0.35, -0.66, -0.12), (0.38, 0.26, 0.42)), ((-0.05, -0.60, 0.42), (0.36, 0.28, 0.28))], 0.3, 0.9)
     s = ragged(np.minimum(s, terrain(107, H, ext)), 171)
     d = sm(0.012, -0.012, s)
@@ -401,7 +401,7 @@ def pillars():
         q = np.clip(((X - a0[0]) * ab[0] + (Y - a0[1]) * ab[1] + (Z - a0[2]) * ab[2]) / L2, 0, 1)
         dl = np.sqrt((X - a0[0] - q * ab[0]) ** 2 + (Y - a0[1] - q * ab[1]) ** 2 + (Z - a0[2] - q * ab[2]) ** 2) + 0.02 * f
         flow += np.exp(-(dl / (r * (0.9 + 1.6 * q))) ** 2) * np.exp(-q * np.sqrt(L2) / 0.20) * (0.1 + 2.2 * rmf(175, 5.0, 4) ** 1.8)
-    gas = 0.55 * fog + 0.9 * flow + 0.30 * np.exp(-np.maximum(s, 0) / 0.030) * sm(-0.6, 0.1, Y)
+    gas = 0.22 * fog + 1.0 * flow + 0.30 * np.exp(-np.maximum(s, 0) / 0.030) * sm(-0.6, 0.1, Y)
     t, _ = tau_from(star, d * 60)
     lit = np.exp(-t)
     em = mix((gas * (0.4 + 0.6 * lit), [0.05, 0.36, 0.44]), (gas * 0.10 * sm(0.3, -0.5, Y), [0.34, 0.20, 0.16]))
@@ -419,8 +419,8 @@ def horse():
     m = np.zeros_like(X)
     for x, y, z, r in B:
         m += np.exp(-1.6 * (((X - x) ** 2 + (Y - y) ** 2 + (Z - z) ** 2) / r ** 2 - 1))
-    s = -dist(np.maximum(np.log(m + 1e-6), -6) + 0.30 * f + 0.10 * f2)
-    H = -0.44 + 0.11 * f + 0.05 * f2 + 0.10 * X - 0.22 * sm(0.0, 0.5, Z)
+    s = -dist(np.maximum(np.log(m + 1e-6), -6) + 0.42 * f + 0.03 * f2)
+    H = -0.44 + 0.13 * f + 0.015 * f2 + 0.10 * X - 0.22 * sm(0.0, 0.5, Z)
     ext = lobes(137, [((-0.30, -0.58, -0.12), (0.44, 0.26, 0.34)), ((0.30, -0.56, -0.05), (0.42, 0.30, 0.34)), ((0.05, -0.62, -0.42), (0.40, 0.20, 0.26))], 0.3, 0.8)
     s = ragged(np.minimum(s, terrain(137, H, ext)), 181)
     d = sm(0.012, -0.012, s)
@@ -442,9 +442,9 @@ def cat():
         ct, st = np.cos(tilt), np.sin(tilt); cy, sy = np.cos(yaw), np.sin(yaw)
         xx, zz = X * cy - Z * sy, X * sy + Z * cy
         x, y = xx * ct - Y * st, xx * st + Y * ct
-        rr = np.sqrt((x / ax[0]) ** 2 + (y / ax[1]) ** 2 + (zz / ax[2]) ** 2) * (1 + 0.035 * field(150 + i, 4, 4.0))
+        rr = np.sqrt((x / ax[0]) ** 2 + (y / ax[1]) ** 2 + (zz / ax[2]) ** 2) * (1 + 0.075 * field(150 + i, 3, 4.2))
         p = dist(rr - 1); ph.append(p)
-        n = np.exp(-(p / 0.035) ** 2) * (0.25 + 1.8 * rmf(155 + i * 10, 4.0, 3, 0.03)) * c
+        n = np.exp(-(p / 0.035) ** 2) * (0.10 + 2.2 * rmf(155 + i * 10, 4.0, 4, 0.05) ** 1.3) * c * (0.12 + 0.88 * sm(-0.9, 0.5, field(168 + i, 2.6, 4.4)))
         em += mix((n, [0.32, 0.46, 0.95]), (n * sm(0.0, 0.02, p) * 1.6, [1.0, 0.34, 0.16]), (sm(1.0, 0.3, rr) * 0.30 * rmf(157 + i * 10, 2.8, 4) ** 2.0, [0.10, 0.42, 0.75]))
         du += n * 0.2
     r = np.sqrt(X * X + (Y * 1.05) ** 2 + (Z * 0.95) ** 2) + 0.012 * field(162, 3, 4.0)
@@ -466,6 +466,37 @@ def irregular(seed, ax, bars):
     return mix((old * 1.0, [1.0, 0.70, 0.44]), (c * 0.13, [0.42, 0.60, 1.0]), (pts * 1.0, [0.62, 0.78, 1.0]), (knots * 2.6, [1.0, 0.16, 0.28])), du * 5
 
 
+def magellan(kind):
+    """Магеллановы Облака: большое - наклонный диск с перемычкой не по центру, одним рукавом и
+    Тарантулом у конца перемычки; малое - вытянутый клин с «крылом» в сторону соседа."""
+    big = kind == "lmc"; s0 = 601 if big else 641
+    f, f2 = field(s0, 2.5, 3.6), field(s0 + 1, 7, 3.2)
+    cl = rmf(s0 + 2, 5.0, 4, 0.05); pts = np.maximum(field(s0 + 8, 30, 1.0) - 1.5, 0) ** 2; kn = np.maximum(field(s0 + 9, 13, 2.0) - 1.75, 0) ** 1.5
+    if big:
+        c, s = np.cos(0.6), np.sin(0.6)
+        y, z = Y * c + Z * s, -Y * s + Z * c + 0.05 * X * f
+        rho = np.sqrt(X ** 2 + y ** 2); a = np.arctan2(y, X)
+        slab = np.exp(-(z / 0.085) ** 2)
+        disk = np.exp(-rho / 0.27) * slab * sm(0.80, 0.42, rho + 0.09 * f)
+        u, v = (X - 0.03) * 0.95 + (y + 0.06) * 0.30, -(X - 0.03) * 0.30 + (y + 0.06) * 0.95
+        bar = np.exp(-(np.abs(u) / 0.33) ** 3 - ((v - 0.12 * u * u) / (0.072 + 0.02 * f)) ** 2) * np.exp(-(z / 0.07) ** 2)
+        arm = sm(0.35, 1.0, np.cos(a - 2.4 * np.log(np.maximum(rho, 0.05) / 0.30) - 1.9)) * sm(0.16, 0.34, rho) * sm(0.78, 0.46, rho + 0.09 * f) * slab
+        ty, tz = 0.20 * c, 0.20 * s
+        t = np.sqrt((X + 0.27) ** 2 + (Y - ty) ** 2 + (Z - tz) ** 2) / 0.075 + 0.35 * f2
+        tar = sm(1.3, 0.1, t) * (0.25 + 2.2 * rmf(s0 + 20, 11.0, 3, 0.03)) + 2.0 * np.exp(-(t / 0.25) ** 2)
+        old = 0.55 * disk + 0.85 * bar; yng = (0.35 * disk + 0.55 * arm + 0.25 * bar) * (0.10 + 2.3 * cl ** 1.6)
+        kn = kn * (disk + 1.3 * arm) * 2.0
+        du = np.maximum(f2 - 0.5, 0) * (disk + bar) * 2.2
+        return mix((old * 0.50, [1.0, 0.80, 0.62]), (yng * 1.5, [0.46, 0.64, 1.0]), (pts * yng * 2.2, [0.66, 0.80, 1.0]), (kn * 2.2, [1.0, 0.18, 0.30]), (tar * 1.5, [1.0, 0.30, 0.42])), du
+    u, v = X * 0.80 + Y * 0.60, -X * 0.60 + Y * 0.80
+    w = 0.070 + 0.105 * sm(-0.45, 0.45, u) + 0.02 * f2
+    body = np.exp(-((v - 0.04 * f) / w) ** 2 - (Z / 0.20) ** 2) * np.exp(-(np.abs(u + 0.04) / 0.36) ** 2.6) * np.exp(0.35 * f)
+    wing = np.exp(-(((X - 0.36) * 0.9 + (Y + 0.05) * 0.3) / 0.26) ** 2 - ((Y + 0.06 + 0.25 * (X - 0.3)) / 0.075) ** 2 - ((Z - 0.08) / 0.12) ** 2) * sm(-1.0, 0.8, f)
+    yng = (0.7 * body + 0.75 * wing) * (0.08 + 2.4 * cl ** 1.6)
+    t = np.sqrt((X - 0.17) ** 2 + (Y - 0.20) ** 2 + Z ** 2) / 0.05 + 0.35 * f2
+    return mix((body * 0.26, [1.0, 0.84, 0.70]), (yng * 1.5, [0.44, 0.62, 1.0]), (pts * yng * 2.2, [0.66, 0.80, 1.0]), (kn * (body + wing) * 1.6, [1.0, 0.18, 0.30]), (sm(1.2, 0.0, t) * 0.9, [1.0, 0.28, 0.40])), np.maximum(f2 - 0.7, 0) * body * 2.0
+
+
 def radio(kind):
     f = field(201, 4, 3.4)
     r = np.sqrt(X * X + Y * Y + Z * Z)
@@ -473,8 +504,10 @@ def radio(kind):
     ax = np.sqrt(X * X + Z * Z)
     if kind == "cena":
         body = np.minimum(ell(0.075, 0.9), 60)
-        h = Y + 0.10 * X + 0.05 * np.sin(5 * np.arctan2(Z, X)) * ax + 0.02 * f
-        lane = np.exp(-(h / (0.022 + 0.05 * ax)) ** 2) * sm(0.50, 0.30, ax) * np.exp(0.6 * field(203, 9, 3.0))
+        ph_ = np.arctan2(Z, X)
+        h = Y + 0.10 * X + ax * (0.30 * np.sin(ph_ + 5.5 * ax + 0.4) + 0.10 * np.sin(2 * ph_ - 7 * ax)) + 0.014 * f
+        rings = 0.35 + 1.3 * np.exp(-((ax - 0.17 - 0.012 * f) / 0.045) ** 2) + 0.9 * np.exp(-((ax - 0.33 - 0.02 * f) / 0.050) ** 2)
+        lane = np.exp(-(h / (0.010 + 0.055 * ax)) ** 2) * sm(0.52, 0.30, ax + 0.03 * f) * sm(0.02, 0.07, ax) * rings * (0.15 + 2.0 * rmf(203, 4.0, 4, 0.05))
         young = lane * np.maximum(field(204, 16, 1.6) - 1, 0)
         return mix((body * 0.05, WARM), (young * 0.7, [0.6, 0.7, 1.0]), (young * 0.4, HA)), lane * 26
     if kind == "m87" or kind == "qso":
@@ -483,12 +516,18 @@ def radio(kind):
     body = np.minimum(ell(0.022, 0.8), 60)
     s = np.abs(X); lat = np.sqrt((Y + 0.03 * f) ** 2 + (Z + 0.03 * field(207, 4, 3.4)) ** 2)
     jet = np.exp(-(lat / (0.012 + 0.02 * s)) ** 2) * sm(0.55, 0.35, s)
-    lr = np.sqrt(((s - 0.50) / 0.24) ** 2 + (lat / 0.19) ** 2)
-# лопасти - не комки, а пустые пузыри: тонкая оболочка, внутри волокна и кольца вокруг струи
-    lobe = np.exp(-((lr - 0.90 - 0.10 * f) / 0.06) ** 2) * (0.05 + 2.0 * rmf(212, 4.0, 4) ** 2.5) + sm(1.0, 0.5, lr + 0.1 * f) * (0.01 + 0.9 * filaments(208, 6, 0.12)[1])
-    for s0, r0 in ((0.34, 0.07), (0.43, 0.115), (0.52, 0.15), (0.60, 0.13)):
-        lobe += 1.1 * np.exp(-((s - s0 - 0.30 * lat - 0.012 * f) / 0.013) ** 2) * sm(r0 * 1.1, r0 * 0.9, lat) * sm(r0 * 0.35, r0 * 0.95, lat) * np.exp(0.6 * f)
-    return mix((body * 0.07, WARM), (jet * 0.12, [1.0, 0.45, 0.62]), (lobe * 0.20, [0.95, 0.22, 0.34])), body * 0
+    f3 = field(209, 2.2, 4.6)
+    y2, z2 = Y + 0.05 * f3 * sm(0.2, 0.6, s) + 0.05 * np.sign(X) * sm(0.35, 0.75, s), Z + 0.05 * field(210, 2.2, 4.6) * sm(0.2, 0.6, s)
+    lat = np.sqrt(y2 ** 2 + z2 ** 2)
+    W_ = 0.018 + 0.155 * sm(0.14, 0.50, s) * (1 + 0.20 * f + 0.10 * np.sign(X))
+    q = lat / W_
+    end = sm(0.71, 0.46, s + 0.09 * f + 0.10 * f3 * 0.5 + 0.35 * lat + 0.03 * np.sign(X)) * sm(0.17, 0.30, s)
+    wall = np.exp(-((q - 0.86 - 0.12 * f) / 0.22) ** 2) * (0.04 + 2.0 * rmf(212, 4.0, 4) ** 2.2)
+    lobe = (wall * 0.8 + sm(1.05, 0.3, q) * (0.05 + 1.3 * rmf(214, 5.0, 4, 0.08) ** 2.4)) * end
+    # тонкие кольца - следы прошлых вспышек дыры, видны сквозь шлейф
+    for s0 in (0.36, 0.45, 0.55, 0.63):
+        lobe += 0.8 * np.exp(-((s - s0 - 0.25 * lat - 0.018 * f) / 0.010) ** 2) * sm(1.15, 0.95, q) * sm(0.45, 0.85, q) * end * sm(-0.8, 0.6, f3)
+    return mix((body * 0.07, WARM), (jet * 0.12, [1.0, 0.45, 0.62]), (lobe * 0.20, [0.72, 0.26, 0.52])), body * 0
 
 
 def build(name):
@@ -548,13 +587,15 @@ def build(name):
         return irregular(501, (0.60, 0.44, 0.48), 1)
     if name == "n1427a":
         return irregular(541, (0.66, 0.34, 0.42), 1)
+    if name in ("lmc", "smc"):
+        return magellan(name)
     if name in ("cena", "herca", "qso", "m87"):
         return radio(name)
     return {"crab": crab, "veil": veil, "butterfly": butterfly, "dumbbell": dumbbell, "rosette": rosette, "crescent": crescent, "jelly": jelly, "trunk": trunk, "pillars": pillars, "horse": horse, "cat": cat}[name]()
 
 
 NAMES = ["crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a",
-         "butterfly", "dumbbell", "rosette", "crescent", "jelly", "trunk"]
+         "butterfly", "dumbbell", "rosette", "crescent", "jelly", "trunk", "lmc", "smc"]
 
 
 def look(em, du, axis):

@@ -88,7 +88,9 @@ GLuint createProgram(const std::string& fragSource) {
         "void main() { gl_Position = vec4(aPos.x, aPos.y, 0.0, 1.0); }\n";
     
     std::string shadertoyPrefix = "#version 330 core\n"
-        "out vec4 FragColor;\n"
+        "layout(location = 0) out vec4 FragColor;\n"
+        "layout(location = 1) out vec4 FragLayer;\n"
+        "vec4 gLayer = vec4(0.0);\n"
         "uniform vec3 iResolution;\n"
         "uniform float iTime;\n"
         "uniform float iTimeDelta;\n"
@@ -230,6 +232,11 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform int g_turbo;\n"
         "uniform float g_reliefK;\n"
         "uniform float g_skySeed;\n"
+        "uniform float g_skyPlace;\n"
+        "uniform float g_skyOut;\n"
+        "uniform sampler2D g_layerTex;\n"
+        "uniform int g_bodyLens;\n"
+        "uniform int g_layerShow;\n"
         "uniform sampler2DArray g_galTex;\n"
         "uniform sampler2DArray g_diskTex;\n"
         "uniform sampler2DArray g_giants;\n"
@@ -263,7 +270,7 @@ GLuint createProgram(const std::string& fragSource) {
         "#define iGrid (g_grid == 3 ? 1 : 0)\n"
         "#define iCameraVelocity g_camVel\n";
     
-    std::string fullFrag = shadertoyPrefix + fragSource + "\nvoid main() { mainImage(FragColor, gl_FragCoord.xy - g_viewOffset); }\n";
+    std::string fullFrag = shadertoyPrefix + fragSource + "\nvoid main() { mainImage(FragColor, gl_FragCoord.xy - g_viewOffset); FragLayer = gLayer; }\n";
 
     std::string cache = CachePath(vertexSource, fullFrag);
     if (GLuint cached = LoadCached(cache)) return cached;

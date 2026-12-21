@@ -347,6 +347,10 @@ vec4 ShiftBackground(vec3 c, float Shift) {
 }
 
 vec3 InvTone(vec3 y);
+//@tone
+// Свет звёзд неба копится отдельно: он идёт в слой компактных источников
+vec3 gSkyStars = vec3(0.0);
+float gBeamLight = 0.0;
 vec4 SampleSkyTexture(vec3 Dir, float Shift, vec2 uv, vec2 dx, vec2 dy) {
     if (g_showBackground == 0) return vec4(0.0);
     if (g_cmb == 1) {
@@ -354,8 +358,19 @@ vec4 SampleSkyTexture(vec3 Dir, float Shift, vec2 uv, vec2 dx, vec2 dy) {
         vec3 t = pow(textureGrad(g_sky, uv, dx, dy).rgb, vec3(1.0 / 2.2)) * 0.62;
         return ShiftBackground(InvTone(t), Shift);
     }
+    // звёзды на карте - один-два текселя: билинейно они выходят крестиками. Сплайн
+    // третьей степени (4 выборки) делает из них круглые точки, яркость потом возвращаем
+    vec2 D = vec2(textureSize(g_sky, 0)), st = uv * D - 0.5, i = floor(st), f = st - i, q = 1.0 - f;
+    vec2 w0 = q * q * q / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w3 = f * f * f / 6.0;
+    vec2 g0 = w0 + w1, g1 = 1.0 - g0, a = (i - 0.5 + w1 / g0) / D, e = (i + 1.5 + w3 / g1) / D;
+    vec3 t = vec3(0.0);
+    for (int k = 0; k < 4; k++) {
+        vec2 h = vec2(k & 1, k >> 1), w = mix(g0, g1, h);
+        t += w.x * w.y * textureGrad(g_sky, mix(a, e, h), dx, dy).rgb;
+    }
+    t += 0.9 * max(t - textureGrad(g_sky, uv, dx * 12.0, dy * 12.0).rgb, 0.0);
     // чуть поднимаем слабый диффузный свет Млечного Пути, яркие звёзды почти не меняются
-    vec3 c = pow(textureGrad(g_sky, uv, dx, dy).rgb, vec3(0.85)) * g_skyExposure;
+    vec3 c = pow(t, vec3(0.85)) * g_skyExposure;
     return ShiftBackground(c, Shift);
 }
 
@@ -417,10 +432,10 @@ vec3 SkyStars(vec3 d, float scale, float density, float fmin, float fcap, float 
         if (a2 > 400.0 * pix * pix + 0.0004) continue;
         vec3 h2 = Hash33(c * 1.7 + seed + 11.0);
         float F = min(fmin * pow(max(h2.y, 1e-4), -0.6667), fcap);
-        float s = pix * (0.55 + 0.22 * log2(1.0 + F / fmin) * step(0.3, fmin));
+        float s = pix * (1.0 + 0.16 * log2(1.0 + F / fmin) * step(0.3, fmin));      // уже пикселя звезда выходит плюсиком, а не точкой
         float core = exp(-a2 / (2.0 * s * s));
         float halo = 0.012 * F * exp(-sqrt(a2) / (3.5 * pix)) * smoothstep(1.0, 6.0, F);
-        col += SkyStarColor(h.z, h2.x) * (F * core + halo);
+        col += SkyStarColor(h.z, h2.x) * (0.80 * F * core + halo);
     }
     return col;
 }
@@ -910,11 +925,10 @@ vec3 GalaxyModel(vec2 uv, int t, float incl, float seed, float detail) {
 // и без кислотных цветов, которые даёт покомпонентная кривая сцены с дырой.
 vec3 InvTone(vec3 y) {
     y = clamp(y, 0.0, 0.97);
-    if (g_bhOn < 0.5 && g_bodyN > 0) {
-        // y = (c (1 + c/25) / (1 + c))^1.4286, затем гамма 0.7/2.2
-        vec3 t = pow(pow(y, vec3(2.2 / 0.7)), vec3(0.7));
-        vec3 q = 1.0 - t;
-        return 12.5 * (sqrt(q * q + 0.16 * t) - q);
+    if (g_bhOn < 0.5) {
+        vec3 t = pow(y, vec3(2.2));
+        float Y = dot(t, vec3(0.2126, 0.7152, 0.0722));
+        return t * (ToneInvY(Y) / max(Y, 1e-6));
     }
     vec3 c = pow(y, vec3(2.2 / 0.7)) / 1.01;
     c = pow(c, 1.0 / vec3(1.3, 1.2, 1.0));
@@ -943,7 +957,7 @@ vec3 SkyGalaxyPhoto(vec3 d, vec3 c, vec3 up, float R, float layer, float flip, f
     // снимки Хаббла чуть насыщеннее, чем видит глаз
     c0 = max(mix(vec3(dot(c0, vec3(0.2126, 0.7152, 0.0722))), c0, 0.7), 0.0);
     vec3 disp = pow(c0, vec3(1.0 / 2.2)) * k * (g_skyExposure / 2.5);
-    return InvTone(disp) / max(g_skyExposure, 1e-3);
+    return pow(1.0 - exp(-0.25 * InvTone(disp)), vec3(1.0 / 2.2)) / max(g_skyExposure, 1e-3);
 }
 
 // Одна галактика на небе: c - направление, R - угловой радиус диска.
@@ -1143,8 +1157,13 @@ vec3 ProceduralSky(vec3 d, float variant) {
     vec3 gE = cross(gN, gC);
     float b = asin(clamp(dot(d, gN), -1.0, 1.0));            // галактическая широта
     float l = atan(dot(d, gE), dot(d, gC));                   // долгота, 0 - центр
-    float al = abs(l);
-    float sd = alt ? 37.0 : 0.0;
+    // у другого объекта - другое место в Галактике: центр в иной стороне и дальше
+    if (g_skyPlace > 0.5) {
+        float u = fract(g_skyPlace * 0.618034 + 0.21);
+        l = mod(l + 1.2 + 3.9 * u + 3.14159265, 6.2831853) - 3.14159265;
+    }
+    float al = abs(l), inG = 1.0 - g_skyOut;
+    float sd = (alt ? 37.0 : 0.0) + fract(g_skyPlace * 0.754877) * 61.0;
 
     // Звёздные облака: шум с искажением координат, чтобы были рваные края и рукава.
     vec3 q = d * 2.4 + sd;
@@ -1180,7 +1199,7 @@ vec3 ProceduralSky(vec3 d, float variant) {
     vec3 starlight = mix(diskCol, youngCol, smoothstep(0.2, 0.6, clouds) * (1.0 - bulge)) * disk
                    * (0.45 + 1.1 * smoothstep(-0.35, 0.55, clouds)) + bulgeCol * 1.3 * bulge * (0.85 + 0.3 * clouds);
     starlight *= light / max(disk * (0.45 + 1.1 * smoothstep(-0.35, 0.55, clouds)) + 1.3 * bulge * (0.85 + 0.3 * clouds), 1e-4);
-    vec3 col = starlight * ext * 0.14;
+    vec3 col = starlight * ext * 0.125 * (g_skyPlace > 0.5 ? 0.72 : 1.0);
 
     // Эмиссионные туманности (водород, красно-розовые) и отражательные (голубые),
     // у плоскости галактики, частично за пылью.
@@ -1199,6 +1218,8 @@ vec3 ProceduralSky(vec3 d, float variant) {
     }
 
     // Слабый фон далёких галактик и соседи.
+    col *= inG;
+    ext = mix(vec3(1.0), ext, inG); light *= inG;
     col += vec3(0.0012, 0.0013, 0.0016);
     float sk = g_skySeed * 13.7 + (alt ? 500.0 : 0.0);
     // за пылью Млечного Пути галактик почти не видно («зона избегания»)
@@ -1217,7 +1238,7 @@ vec3 ProceduralSky(vec3 d, float variant) {
         col += SkyDwarf(d, normalize(-gN * 0.8 + gC * 0.1 - gE * 0.58), 0.045, 8.0 + sk);
     }
     // далёкие галактики трёх размеров и одно скопление
-    col += clear_ * SkyGalaxyLayer(d, 55.0, 0.035, 0.0015, 0.006, 71.0 + sk, pix);
+    col += clear_ * SkyGalaxyLayer(d, 55.0, 0.035 * (1.0 + 2.5 * g_skyOut), 0.0015, 0.006, 71.0 + sk, pix);
     // настоящие размеры: кроме Андромеды и Магеллановых облаков все галактики меньше
     // градуса, большинство - пятнышки в угловые минуты
     col += clear_ * SkyGalaxyLayer(d, 12.0, 0.06, 0.003, 0.013, 171.0 + sk, pix);
@@ -1233,18 +1254,21 @@ vec3 ProceduralSky(vec3 d, float variant) {
 
     // Звёзды: у полосы их больше, далёкие слои гаснут за пылью.
     float dens = clamp(0.25 + 1.6 * light, 0.25, 2.2);
-    col += SkyStars(d, 22.0, 0.06, 0.10, 5.0, 1.0 + sd, pix);
+    float hs = mix(1.0, 0.30, g_skyOut);           // между галактиками звёзд почти нет
+    gSkyStars += SkyStars(d, 22.0, 0.06 * hs, 0.10, 5.0, 1.0 + sd, pix);
     // как на настоящем небе: тусклых звёзд тьма, ярких единицы
-    col += SkyStars(d, 70.0, 0.22 * min(dens, 1.6), 0.016, 1.2, 7.0 + sd, pix) * mix(vec3(1.0), ext, 0.5);
-    col += SkyStars(d, 200.0, 0.24 * min(dens, 2.2) / 2.2, 0.004, 0.2, 13.0 + sd, pix) * ext;
-    col += SkyStars(d, 520.0, 0.22 * smoothstep(0.15, 1.6, light), 0.0025, 0.03, 19.0 + sd, pix) * ext;
+    gSkyStars += SkyStars(d, 70.0, 0.22 * hs * min(dens, 1.6), 0.016, 1.2, 7.0 + sd, pix) * mix(vec3(1.0), ext, 0.5);
+    gSkyStars += SkyStars(d, 200.0, 0.24 * hs * min(dens, 2.2) / 2.2, 0.004, 0.2, 13.0 + sd, pix) * ext;
+    gSkyStars += SkyStars(d, 520.0, 0.22 * smoothstep(0.15, 1.6, light), 0.0025, 0.03, 19.0 + sd, pix) * ext;
     return col;
 }
 
 vec4 SampleBackground(vec3 Dir, float Shift, float Status) {
     if (g_showBackground == 0) return vec4(0.0);
     float variant = (mod(floor(Status + 0.01), 3.0) == 2.0) ? 1.0 : 0.0;
-    return ShiftBackground(ProceduralSky(Dir, variant) * g_skyExposure, Shift);
+    vec3 sky = ProceduralSky(Dir, variant) * g_skyExposure;
+    gSkyStars = ShiftBackground(gSkyStars * g_skyExposure, Shift).rgb;
+    return ShiftBackground(sky, Shift);
 }
 
 // Мягкий потолок: до 0.7 ничего не меняем, выше сжимаем плавно. Без него вблизи дыры
@@ -1672,9 +1696,12 @@ void BodyTerm(int i, vec3 X, out vec3 l, out float f) {
 bool gBodyForceOff = false;   // на последнем прямом шаге тела луч не тянут
 bool BodyLenses(int i) { int t = int(g_bodyM[i].y + 0.5); return t == 2 || t == 3 || t == 5; }
 
+// Тянет ли тело луч: кольца искажённого неба вокруг нейтронной звезды нужны только рядом с дырой
+bool BodyPulls(int i) { return BodyLenses(i) && (g_bodyLens == 1 || g_bodyM[i].y > 4.5); }
+
 void BodiesDeriv(vec4 X, vec4 P, inout State deriv) {
     for (int i = 0; i < g_bodyN; i++) {
-        if (!BodyLenses(i)) continue;
+        if (!BodyPulls(i)) continue;
         vec3 y = X.xyz - g_bodyP[i].xyz;
         float r = max(length(y), 0.7 * g_bodyP[i].w + 1e-4);
         float m = g_bodyM[i].x;
@@ -1705,7 +1732,7 @@ void ApplyHamiltonianCorrection(inout vec4 P, vec4 X, float E, float PhysicalSpi
         Coeff_C -= Pt * Pt * f2;
     }
     for (int i = 0; i < g_bodyN; i++) {
-        if (!BodyLenses(i)) continue;
+        if (!BodyPulls(i)) continue;
         vec3 lb; float fb; BodyTerm(i, X.xyz, lb, fb);
         float Lb = dot(lb, p);
         Coeff_A -= fb * Lb * Lb;
@@ -4088,6 +4115,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     vec2 Jitter = vec2(RandomStep(Uv, fract(iTime * 1.0 + 0.5)), RandomStep(Uv, fract(iTime * 1.0))) / iResolution;
 
     vec4 FinalColor = vec4(0.0);
+    vec3 Points = vec3(0.0);                 // свет компактных источников, линейный
     float CurrentShift = 1.0;
     float TessMix = smoothstep(0.42, 0.9, g_tessBlend);
     if (TessMix < 0.999) {
@@ -4122,6 +4150,11 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
                 FinalColor.rgb += (1.0 - FinalColor.a) * vec3(0.4, 0.6, 0.8) * gl * 0.35;
         }
 
+        // отсюда кадр линейный: дальше слои складываются как свет
+        vec3 Raw = max(FinalColor.rgb, 0.0);
+        FinalColor = max(ApplyToneMapping(max(FinalColor, vec4(0.0)), CurrentShift), vec4(FinalColor.rgb * 0.0, FinalColor.a));
+        FinalColor.a = clamp(res.AccumColor.a, 0.0, 1.0);
+
         // uv неба и его градиенты по экрану. Считаем до ветвления, иначе dFdx не определён.
         // Шов по долготе: берём производную и от сдвинутой на полоборота копии.
         vec2 SkyUV = SkyUv(length(CurrentDir) > 0.5 ? CurrentDir : vec3(1.0, 0.0, 0.0));
@@ -4139,15 +4172,27 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
             bool OtherUniverse = mod(floor(CurrentStatus + 0.01), 3.0) == 2.0;
             vec4 Bg = (g_skyMode == 1 && !OtherUniverse) ? SampleSkyTexture(CurrentDir, CurrentShift, SkyUV, sdx, sdy)
                                        : SampleBackground(CurrentDir, CurrentShift, CurrentStatus);
+            // у дыры джет и диск складываются с небом до кривой: на этом держится их яркость
+            float Tr = 1.0 - FinalColor.a;
+            vec3 Trv = vec3(Tr, pow(Tr, 1.6), pow(Tr, 2.5));
+            Bg.rgb = max(Bg.rgb, 0.0);
+            if (g_bhOn > 0.5) Bg.rgb = Raw + 0.9999 * Bg.rgb * Trv;
+            Bg.rgb = ApplyToneMapping(vec4(Bg.rgb, 1.0), CurrentShift).rgb;
+            Bg.rgb = g_bhOn > 0.5 ? max(Bg.rgb - FinalColor.rgb, 0.0) : Bg.rgb * Trv;
+            vec3 st = max(gSkyStars, 0.0);
+            Points = 4.0 * pow(st, vec3(2.2));
             // галактики и туманности в пространстве: фон за ними гаснет в их пыли
             if (g_volN > 0 && g_skyMode == 0 && !OtherUniverse && length(CurrentDir) > 0.5) {
-                vec3 VE, VT;
+                vec3 VE, VT, VS;
                 float jit = fract(52.9829189 * fract(dot(FragCoord.xy, vec2(0.06711056, 0.00583715))) + float(iFrame % 64) * 0.618034);
-                DeepSky(CamPosWorld, normalize(CurrentDir), gPixAng, jit, VE, VT);
-                Bg.rgb = Bg.rgb * VT + VE * g_skyExposure;
+                DeepSky(CamPosWorld, normalize(CurrentDir), gPixAng, jit, VE, VT, VS);
+                Bg.rgb = Bg.rgb * VT + VE * g_skyExposure * Trv;
+                Points = Points * VT + VS;
             }
-            FinalColor += 0.9999 * Bg * vec4(pow((1.0 - FinalColor.a),1.0+0.3*(1.0-1.0)),pow((1.0 - FinalColor.a),1.0+0.3*(3.0-1.0)),pow((1.0 - FinalColor.a),1.0+0.3*(6.0-1.0)),1.0);
+            FinalColor.rgb += Bg.rgb;
+            Points *= Trv;
         }
+        Points += gLayer.rgb;
     }
     if (TessMix > 0.001) {
         vec3 rdT = normalize(CamRotMat * FragUvToDir(Uv + 0.5 * Jitter, tan(iFovRadians / 2.0), iResolution));
@@ -4159,16 +4204,15 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
         } else Tess = RenderTesseract(CamPosWorld, rdT, g_tessTime);
         // проявляется от центра кадра к краям
         float reveal = smoothstep(0.0, 1.0, TessMix * 1.6 - length(Uv - 0.5) * 0.9);
+        Tess = ApplyToneMapping(vec4(max(Tess, 0.0), 1.0), 1.0).rgb;
         FinalColor = mix(FinalColor, vec4(Tess, 1.0), clamp(reveal, 0.0, 1.0));
+        Points *= 1.0 - clamp(reveal, 0.0, 1.0);
         // короткая тёплая вспышка в момент перехода
         float flash = exp(-pow((g_tessBlend - 0.62) / 0.07, 2.0)) * max(0.0, 1.0 - 1.6 * length(Uv - 0.5));
         FinalColor.rgb += vec3(0.5, 0.38, 0.26) * flash * 0.22;
         CurrentShift = 1.0;
     }
 
-    // страховка от отрицательных компонент цвета перед тонмаппингом
-    FinalColor = max(FinalColor, vec4(0.0));
-    FinalColor = ApplyToneMapping(FinalColor, CurrentShift);
     FinalColor = max(FinalColor, vec4(0.0));
     vec4 PrevColor = vec4(0.0);
     if(iFrame > 0) {
@@ -4186,6 +4230,13 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     // планета вращается или летит: если поверхность сдвинулась за кадр больше чем на
     // полпикселя, старый кадр смазал бы её (огни городов тянулись хвостами)
     if (gHitBody >= 0) bw = max(bw, clamp(g_bodyY[gHitBody].w / max(gHitDist * gPixAng, 1e-9) * 0.8, 0.0, 1.0));
+    if (gBeamLight > 0.0) bw = min(bw, mix(bw, 0.10, gBeamLight * clamp(1.0 - g_camMoving, 0.0, 1.0)));
     if (g_camMoving > 1.2) bw = 1.0;
+    // слой точек: своя история, в альфе - где поверхность тела
+    vec4 PrevL = iFrame > 0 ? texelFetch(g_layerTex, ivec2(FragCoord.xy), 0) : vec4(0.0);
+    gLayer = vec4(min(max(Points, 0.0), vec3(4000.0)), gHitBody >= 0 ? 1.0 : 0.0);
+    if (BadFloat4(gLayer)) gLayer = vec4(0.0);
+    if (BadFloat4(PrevL)) PrevL = gLayer;
+    gLayer = mix(PrevL, gLayer, bw);
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

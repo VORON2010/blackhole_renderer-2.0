@@ -192,6 +192,10 @@ bool Application::ApplySet(const char* kv) {
     if (k == "fov") { state.fovDeg = v; return true; }
     if (k == "around") { state.teleportOrbit = v; return true; }
     if (k == "near") { state.teleportNear = v; return true; }
+    if (k == "bodylens") { state.bodyLens = v > 0.5f; return true; }
+    if (k == "layer") { state.layerShow = (int)v; return true; }
+    if (k == "fly") { state.flyRequest = (int)v; state.skyObject = (int)v; return true; }
+    if (k == "flyat") { state.flyHold = v; return true; }
     if (k == "goto") { state.teleportRequest = (int)v; state.skyObject = (int)v; return true; }
     // юлианская дата для Солнечной системы (ставить до bodies=4)
     if (k == "jd") { state.jd = v; return true; }
@@ -410,6 +414,53 @@ void Application::PlaceCamera(const float pos[3], const float target[3], float r
     state.forceCamPos = true;
 }
 
+// Сколько до ближайшего объекта неба или до сцены в начале координат; внутри объекта - доля его размера.
+static float NearestSky(const SimulationState& st) {
+    const float* c = st.camPos;
+    float best = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) - 400.0f;
+    if (best < 0.0f) return 0.0f;
+    for (int i = 0; i < skyobj::kVolN + skyobj::kRandNebN; i++) {
+        skyobj::V3 p; float R;
+        if (i < skyobj::kVolN) { skyobj::VolPlace v = skyobj::Place(skyobj::kVols[i], st.skySeed); p = v.c; R = v.R; }
+        else { skyobj::RandNeb v = skyobj::CatalogObj(i - skyobj::kVolN, st.skySeed); p = v.c; R = v.R; }
+        const skyobj::V3 d = p - skyobj::V3{c[0], c[1], c[2]};
+        best = std::fmin(best, std::fmax(std::sqrt(skyobj::Dot(d, d)) - 0.6f * R, 0.35f * R));
+    }
+    return best;
+}
+
+// Перелёт: у концов пути медленно, в пустоте скорость растёт вместе с расстоянием до обоих
+// концов. Камера сначала поворачивается к цели, потом летит по пологой дуге.
+void Application::StepSkyFlight(float dt) {
+    if (state.flyT < 0.0f) return;
+    state.flyT = state.flyHold >= 0.0f ? state.flyHold : std::fmin(state.flyT + dt / 9.0f, 1.0f);
+    const float s = state.flyT;
+    auto ease = [](float a, float b, float x) { x = std::fmin(std::fmax((x - a) / (b - a), 0.0f), 1.0f); return x * x * (3.0f - 2.0f * x); };
+    const skyobj::V3 p0{flyP0[0], flyP0[1], flyP0[2]}, p1{flyP1[0], flyP1[1], flyP1[2]}, c{flyC[0], flyC[1], flyC[2]};
+    const skyobj::V3 way = p1 - p0;
+    const float L = std::fmax(std::sqrt(skyobj::Dot(way, way)), 1e-3f);
+    auto w = [&](float x) { return std::asinh(x / flyA) + std::asinh(L / flyB) - std::asinh((L - x) / flyB); };
+    const float goal = ease(0.10f, 1.0f, s) * w(L);
+    float lo = 0.0f, hi = L;
+    for (int i = 0; i < 40; i++) { float m = 0.5f * (lo + hi); (w(m) < goal ? lo : hi) = m; }
+    const float u = s >= 1.0f ? 1.0f : lo / L;
+    skyobj::V3 side = skyobj::Norm(skyobj::Cross(way, std::fabs(way.y) < 0.9f * L ? skyobj::V3{0, 1, 0} : skyobj::V3{1, 0, 0}));
+    const skyobj::V3 p = p0 + way * u + side * (0.24f * L * u * (1.0f - u));
+    // поворот по кратчайшей дуге; если цель ровно за спиной - через бок
+    const skyobj::V3 f0 = skyobj::Norm({flyF0[0], flyF0[1], flyF0[2]}), f1 = skyobj::Norm(c - p);
+    const float cs = std::fmin(std::fmax(skyobj::Dot(f0, f1), -1.0f), 1.0f), an = std::acos(cs), q = ease(0.0f, 0.30f, s);
+    skyobj::V3 ort = f1 - f0 * cs;
+    if (skyobj::Dot(ort, ort) < 1e-6f) ort = skyobj::Cross(f0, skyobj::V3{0.1f, 1.0f, 0.0f});
+    const skyobj::V3 f = f0 * std::cos(an * q) + skyobj::Norm(ort) * std::sin(an * q);
+    const float r = std::fmax(1.0f, 0.01f * std::sqrt(skyobj::Dot(p, p)));      // цель не ближе, чем позволяет точность float
+    float pos[3] = {p.x, p.y, p.z}, tgt[3] = {p.x + f.x * r, p.y + f.y * r, p.z + f.z * r};
+    PlaceCamera(pos, tgt); releaseFrames = 3;
+    state.fovDeg = flyFov0 + (60.0f - flyFov0) * ease(0.0f, 0.4f, s);
+    state.skyFade = ease(0.25f, 0.45f, s) * (1.0f - ease(0.60f, 0.85f, s));
+    if (s > 0.52f) state.skyPlace = flyPlace;
+    if (s >= 1.0f) { state.flyT = -1.0f; state.skyFade = 0.0f; }
+}
+
 void Application::UpdateFlight(float dt) {
     // запросы из панели / клавиши (позиция камеры с GPU появляется через пару кадров)
     if (state.ffRequest != 0 && frame < 8) return;
@@ -573,7 +624,7 @@ bool Application::Init(int argc, char** argv) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    window = glfwCreateWindow(state.windowWidth, state.windowHeight, "blackhole_render 2.0", nullptr, nullptr);
+    window = glfwCreateWindow(state.windowWidth, state.windowHeight, "BHEngine", nullptr, nullptr);
     if (!window) {
         glfwTerminate();
         return false;
@@ -677,6 +728,9 @@ void Application::Run() {
             if (galPlanet < (int)galList.size()) { state.bodyViewRequest = galList[galPlanet]; galT = 12; }
             else galT = -2;   // всё снято
         }
+        const bool fly = state.flyRequest >= 0 && frame > 4;
+        if (fly) { state.teleportRequest = state.flyRequest; state.flyRequest = -1; }
+        else if (state.teleportRequest >= 0) state.flyT = -1.0f, state.skyFade = 0.0f;
         if (state.teleportRequest >= 0) {
             // объект на бесконечности: камеру ставим на том же расстоянии от дыры, но со
             // стороны объекта - дыра остаётся за спиной, и смотрим прямо на него
@@ -711,8 +765,17 @@ void Application::Run() {
                 }
                 float pos[3] = {vp.c.x + o.x, vp.c.y + o.y, vp.c.z + o.z};
                 float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
-                PlaceCamera(pos, tgt); releaseFrames = frame < 5 ? 8 - frame : 3;   // первые кадры камеру сбрасывает шейдер
-                state.fovDeg = 60.0f;
+                if (fly) {
+                    // старт: шаг у концов пути - по расстоянию до ближайшего объекта и размеру цели
+                    for (int j = 0; j < 3; j++) { flyP0[j] = state.camPos[j]; flyF0[j] = state.camFwd[j]; flyP1[j] = pos[j]; flyC[j] = tgt[j]; }
+                    flyA = std::fmax(0.3f * NearestSky(state), 20.0f); flyB = 0.6f * vp.R * k; flyFov0 = state.fovDeg;
+                    state.flyT = 0.0f; flyPlace = state.teleportRequest + 1;
+                    if (state.freeFall) state.ffRequest = -1;
+                } else {
+                    PlaceCamera(pos, tgt); releaseFrames = frame < 5 ? 8 - frame : 3;   // первые кадры камеру сбрасывает шейдер
+                    state.fovDeg = 60.0f;
+                    state.skyPlace = state.teleportRequest + 1;
+                }
                 state.skyMode = 0;
                 state.teleportRequest = -1;
             }
@@ -854,6 +917,37 @@ void Application::Run() {
                     double ax[3] = {l[1] * up[2] - l[2] * up[1], l[2] * up[0] - l[0] * up[2], l[0] * up[1] - l[1] * up[0]};
                     double al = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]) + 1e-12;
                     double dir[3];
+                    // соседние тела, разрезанные краем кадра, портят вид: берём ближайшую к заданной
+                    // фазу, при которой каждый сосед либо целиком в кадре, либо целиком вне его
+                    const double tx = std::tan(state.fovDeg * 0.5 * 0.017453292519943), ty = tx * state.windowHeight / (state.windowWidth > 0 ? state.windowWidth : 1);
+                    auto cutBodies = [&](double q) {
+                        double f[3], fl = 0.0;
+                        for (int i = 0; i < 3; i++) { f[i] = l[i] * std::cos(q) + ax[i] / al * std::sin(q) + up[i] * viewUp; fl += f[i] * f[i]; }
+                        for (double& x : f) x /= std::sqrt(fl);
+                        double rt[3] = {f[2], 0.0, -f[0]}, rl = std::sqrt(rt[0] * rt[0] + rt[2] * rt[2]) + 1e-12;
+                        for (double& x : rt) x /= rl;
+                        const double u[3] = {f[1] * rt[2] - f[2] * rt[1], f[2] * rt[0] - f[0] * rt[2], f[0] * rt[1] - f[1] * rt[0]};
+                        double bad = 0.0;
+                        for (int k = 0; k < (int)state.bodies.size(); k++) {
+                            if (k == vi) continue;
+                            const Body& o = state.bodies[k];
+                            double z = 0, x = 0, y = 0;
+                            for (int i = 0; i < 3; i++) { double w = o.pos[i] - b.pos[i] - f[i] * D; z -= w * f[i]; x += w * rt[i]; y += w * u[i]; }
+                            if (z <= 0.0) continue;
+                            const double r = o.radius * (o.ring[1] > 1.0f ? o.ring[1] : 1.1) / z;
+                            x = std::fabs(x / z); y = std::fabs(y / z);
+                            if (r < 0.006 * tx) continue;                              // точка, резать нечего
+                            if (x - r > tx || y - r > ty) continue;                    // вне кадра
+                            if (x + r > tx || y + r > ty) bad += r / tx;               // разрезано краем
+                            else if (std::sqrt(x * x + y * y) < r + b.radius / D) bad += 0.5 * r / tx;   // налезает на цель
+                        }
+                        return bad;
+                    };
+                    double best = cutBodies(ph), ph0 = ph;
+                    for (int s = 2; s < 42 && best > 0.0; s++) {
+                        double q = ph0 + (s & 1 ? -1.0 : 1.0) * (s / 2) * 2.5 * 0.017453292519943, e = cutBodies(q);
+                        if (e < best - 1e-9) { best = e; ph = q; }
+                    }
                     for (int i = 0; i < 3; i++) dir[i] = l[i] * std::cos(ph) + ax[i] / al * std::sin(ph) + up[i] * viewUp;
                     if (b.look == bodies::LUranus || b.look == bodies::LNeptune) {
                         // тонкие кольца смотрим не с ребра
@@ -905,19 +999,14 @@ void Application::Run() {
         if (state.realUnits && state.autoCamSpeed) state.camSpeedEff = bodies::CamSpeed(state);
         else state.camSpeedEff = state.moveSpeed;
         if (state.skyVolumes && !state.realUnits) {
-            // у галактики или туманности летим со скоростью по её размеру: облёт за полминуты
-            for (int i = 0; i < skyobj::kVolN + skyobj::kRandNebN; i++) {
-                skyobj::VolPlace vp;
-                if (i < skyobj::kVolN) vp = skyobj::Place(skyobj::kVols[i], state.skySeed);
-                else { skyobj::RandNeb rn = skyobj::CatalogObj(i - skyobj::kVolN, state.skySeed); vp = {rn.c, rn.R, rn.axis}; }
-                float dx = state.camPos[0] - vp.c.x, dy = state.camPos[1] - vp.c.y, dz = state.camPos[2] - vp.c.z;
-                float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (dist < 4.0f * vp.R) {
-                    float v = std::fmax(0.06f * dist, 0.02f * vp.R) * state.moveSpeed / 10.0f;
-                    state.camSpeedEff = std::fmax(state.camSpeedEff, v);
-                }
-            }
+            // скорость - по расстоянию до ближайшего: у туманности облёт за полминуты, а в пустоте
+            // между галактиками разгон, поэтому до соседней долетаешь сам. У дыры и звёзд - как обычно
+            const float want = std::fmax(state.moveSpeed, 0.12f * NearestSky(state) * state.moveSpeed / 10.0f);
+            static float eff = 10.0f;
+            eff *= std::exp(std::log(want / std::fmax(eff, 1e-3f)) * std::fmin(1.0f, 4.0f * dt));
+            state.camSpeedEff = eff;
         }
+        StepSkyFlight(dt);
         bodies::UpdateExposure(state, shotPath.empty() ? dt : 10.0f);   // в снимке глаз уже привык
         star::Step(state, dt);
         tde::Step(state, dt);

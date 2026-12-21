@@ -77,7 +77,11 @@ private:
     // --views FILE: несколько кадров за один запуск. Строка: файл px py pz lx ly lz fov [ключ=значение ...]
     struct View { std::string out; float p[3], l[3], fov; std::vector<std::string> sets; };
     std::vector<View> views;
-    int viewIdx = -1, viewT = 0, viewHold = 8;
+    int viewIdx = -1, viewT = 0, viewHold = 16;
+    // перелёт между объектами неба: откуда, куда, на что смотреть, масштабы у концов пути
+    float flyP0[3] = {}, flyF0[3] = {0, 0, -1}, flyP1[3] = {}, flyC[3] = {}, flyA = 100.0f, flyB = 100.0f, flyFov0 = 60.0f;
+    int flyPlace = 0;
+    void StepSkyFlight(float dt);
     int quietMs = 0;              // --quiet N: пауза между кадрами, чтобы съёмка не мешала другим программам
     bool LoadViews(const char* path);
     bool LoadCamPath(const char* path);

@@ -1,3 +1,4 @@
+//@tone
 vec3 saturate(vec3 x)
 {
     return clamp(x, vec3(0.0), vec3(1.0));
@@ -188,6 +189,13 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     // у планет ореол от bloom выглядит как вклейка - там его почти нет. Сумма весов
     // GetBloom около 10: при 0.02 добавлялось ~20% размытого кадра - ореол вокруг диска
     // и серая пелена по небу, как на снимке через грязное стекло
+    vec4 layer = texture(g_layerTex, uv);
+    if (g_layerShow > 0) {
+        // проверка слоёв: линейный свет, только гамма - ни свечения, ни кривой
+        vec3 c = g_layerShow == 1 ? layer.rgb : (g_layerShow == 2 ? color * (1.0 - layer.a) : (g_layerShow == 3 ? color * layer.a : color + layer.rgb));
+        fragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+        return;
+    }
     color += GetBloom(uv) * g_bloomK;
     
 
@@ -204,47 +212,27 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         float lp = dot(max(color, 0.0), vec3(0.2126, 0.7152, 0.0722));
         color *= clamp(pow((lp + 0.03) / (max(ln_, 0.0) + 0.03), 0.42), 0.50, 1.40);
     }
+    // компактные источники - после местной экспозиции: звезда не должна темнить газ вокруг
+    color += layer.rgb;
     vec3 hdr = max(color, 0.0);
-    color = pow(color, vec3(1.5));
-    color = color / (1.0 + color);
-    color = pow(color, vec3(1.0 / 1.5));
-
-    
-    color = mix(color, color * color * (3.0 - 2.0 * color), vec3(1.0));
-    color = pow(color, vec3(1.3, 1.20, 1.0));    
-    if (g_bhOn < 0.5 && g_bodyN == 0) {
-        // Плёночная кривая по яркости с мягким плечом: белого среза нет, самое яркое
-        // теряет насыщенность, а не упирается каналом в потолок
-        float Y = dot(hdr, vec3(0.2126, 0.7152, 0.0722)) * 0.72;
-        float y = Y * (2.51 * Y + 0.03) / (Y * (2.43 * Y + 0.59) + 0.14);
-        vec3 h = hdr * (0.72 * y / max(Y, 1e-6));
-        h = mix(h, vec3(y), 0.40 * smoothstep(0.65, 1.0, y));
-        float m = max(max(h.r, h.g), h.b);
-        if (m > 0.80) { float k = (0.80 + 0.18 * (1.0 - exp(-(m - 0.80) / 0.18))) / m; h = mix(h * k, vec3(dot(h, vec3(0.333)) * k), 0.35 * smoothstep(0.80, 1.8, m)); }
-        // половина прежней кривой: цвет туманностей остаётся знакомым
-        color = mix(color, pow(max(h, 0.0), vec3(1.4286)), 0.30);
-    }
-    if (g_bhOn < 0.5 && g_bodyN > 0) {
-        // звёзды и планеты без дыры: та же кривая, но по яркости, оттенок не трогаем.
-        // Иначе каждый канал гнётся сам по себе и Марс с пустынями становятся кислотными.
-        float Y = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-        // Рейнхард с белой точкой 5: тени не давит (океан Земли ~3% остаётся синим),
-        // яркие облака плавно уходят в белый. Ниже ещё общая гамма 0.7/2.2 -
-        // сюда подаём так, чтобы на экране вышло обычное y^(1/2.2).
-        float y = min(Y * (1.0 + Y / 25.0) / (1.0 + Y), 1.0);
-        y = pow(y, 1.4286);
+    if (g_bhOn > 0.5) {
+        color = pow(hdr, vec3(1.5));
+        color = color / (1.0 + color);
+        color = pow(color, vec3(1.0 / 1.5));
+        color = color * color * (3.0 - 2.0 * color);
+        color = pow(color, vec3(1.3, 1.20, 1.0));
+        color = pow(saturate(color * 1.01), vec3(0.7 / 2.2));
+    } else {
+        // одна кривая по яркости (Tone.glsl), оттенок не трогаем: по каналам Марс кислотный
+        float Y = dot(hdr, vec3(0.2126, 0.7152, 0.0722)), y = ToneY(Y);
         vec3 h = hdr * (y / max(Y, 1e-6));
-        h = max(mix(vec3(y), h, 1.12), 0.0);
-        // что выше белого - уходит в белый, а не срезается по каналам
-        float m = max(max(h.r, h.g), h.b);
-        if (m > 0.9) h = h * (0.9 + 0.1 * (1.0 - exp(-(m - 0.9) / 0.1))) / m;
-        color = h;
+        // мягкое плечо по каналам: яркий красный уходит в оранжевый и жёлтый, как у раскалённого
+        // тела на плёнке, и только самое яркое белеет. Ничего не срезается
+        vec3 over = max(h - 0.62, 0.0);
+        h = min(h, vec3(0.62)) + 0.38 * min((1.0 - exp(-over / 0.38)) / 0.80, 1.0);
+        h += (1.0 - h) * 0.10 * (1.0 - exp(-dot(over, vec3(0.3333)) * 0.8));
+        color = pow(saturate(h), vec3(1.0 / 2.2));
     }
-
-	color = saturate(color * 1.01);
-    
-    color = pow(color, vec3(0.7 / 2.2));
-
 
     if (g_thermalMode == 1) {
         float lum = dot(color, vec3(0.299, 0.587, 0.114));

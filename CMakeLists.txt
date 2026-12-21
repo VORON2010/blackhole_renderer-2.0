@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(blackhole2_0)
+project(BHEngine)
 
 set(CMAKE_CXX_STANDARD 17)
 
@@ -33,13 +33,13 @@ target_include_directories(imgui_lib PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_D
 target_link_libraries(imgui_lib PUBLIC glfw glad)
 
 # Main executable
-add_executable(blackhole2.0 src/main.cpp src/Application.cpp src/Renderer.cpp src/Shader.cpp src/UIManager.cpp src/Cinematic.cpp src/ui/ClocksPanel.cpp src/ui/MapPanel.cpp src/ui/BodiesPanel.cpp resources.rc)
-target_link_libraries(blackhole2.0 PRIVATE glfw glad imgui_lib)
+add_executable(BHEngine src/main.cpp src/Application.cpp src/Renderer.cpp src/Shader.cpp src/UIManager.cpp src/Cinematic.cpp src/ui/ClocksPanel.cpp src/ui/MapPanel.cpp src/ui/BodiesPanel.cpp resources.rc)
+target_link_libraries(BHEngine PRIVATE glfw glad imgui_lib)
 
 if(WIN32)
-    target_link_libraries(blackhole2.0 PRIVATE winmm)
+    target_link_libraries(BHEngine PRIVATE winmm)
 endif()
 
 if(MSVC)
-    set_target_properties(blackhole2.0 PROPERTIES LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
+    set_target_properties(BHEngine PROPERTIES LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
 endif()

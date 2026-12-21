@@ -31,10 +31,11 @@
 void FBO::destroy() {
     if (fbo) glDeleteFramebuffers(1, &fbo);
     if (tex) glDeleteTextures(1, &tex);
-    fbo = 0; tex = 0;
+    if (layer) glDeleteTextures(1, &layer);
+    fbo = 0; tex = 0; layer = 0;
 }
 
-void FBO::init(int width, int height) {
+void FBO::init(int width, int height, bool twoLayers) {
     destroy();
     w = width; h = height;
     glGenFramebuffers(1, &fbo);
@@ -47,6 +48,18 @@ void FBO::init(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    if (twoLayers) {
+        glGenTextures(1, &layer);
+        glBindTexture(GL_TEXTURE_2D, layer);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, layer, 0);
+        const GLenum db[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+        glDrawBuffers(2, db);
+    }
     // новая текстура не очищена: в ней старая видеопамять, первый кадр мигал белым
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -96,6 +109,12 @@ void Renderer::loadShaders() {
             if (at != std::string::npos) code->replace(at, 15, interiorMap);
         }
         // тела сцены и лист кривизны
+        std::string toneCode = readFile("assets/Tone.glsl");
+        if (toneCode.empty()) toneCode = readFile("../assets/Tone.glsl");
+        for (std::string* code : {&bufferACode, &imageCode}) {
+            size_t ta = code->find("//@tone");
+            if (ta != std::string::npos) code->replace(ta, 7, toneCode);
+        }
         std::string bodiesCode = readFile("assets/Bodies.glsl");
         if (bodiesCode.empty()) bodiesCode = readFile("../assets/Bodies.glsl");
         size_t at = bufferACode.find("//@bodies");
@@ -379,9 +398,9 @@ void Renderer::Init() {
         for (Pre& p : pre) if (p.px) stbi_image_free(p.px);
         {
             // объёмы туманностей (tools/make_nebula_volumes.py): 224 слоя мозаикой 15 x 15
-            const int VN = 224, VC = 15, VK = 21;
+            const int VN = 224, VC = 15, VK = 23;
             const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a",
-                                    "butterfly", "dumbbell", "rosette", "crescent", "jelly", "trunk"};
+                                    "butterfly", "dumbbell", "rosette", "crescent", "jelly", "trunk", "lmc", "smc"};
             std::vector<unsigned char> vb((size_t)VN * VN * VN * VK * 4, 0);
             const int VS = 15;                      // у стольких есть карта поверхностей
             std::vector<unsigned char> vs((size_t)VN * VN * VN * VS * 4, 255);
@@ -389,7 +408,7 @@ void Renderer::Init() {
             for (int k = 0; k < 4; k++) th.emplace_back([&, k] {
                 for (int l = k; l < VK; l += 4) {
                     // цвет - свечение газа, альфа - пыль (второй файл)
-                    for (int part = 0; part < (l < 9 || l > 14 ? 3 : 2); part++) {
+                    for (int part = 0; part < (l < 9 || (l > 14 && l < 21) ? 3 : 2); part++) {
                         std::string a = std::string("assets/sky/volumes/") + vn[l] + (part == 2 ? "_s.jpg" : part ? "_d.jpg" : ".jpg"), b = "../" + a;
                         int w = 0, h = 0, n = 0, ch = part == 1 ? 1 : 3;
                         unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, ch);
@@ -587,7 +606,7 @@ void Renderer::Init() {
     currentRenderW = 1280;
     currentRenderH = 720;
     
-    fboA[0].init(currentRenderW, currentRenderH); fboA[1].init(currentRenderW, currentRenderH);
+    fboA[0].init(currentRenderW, currentRenderH, true); fboA[1].init(currentRenderW, currentRenderH, true);
     fboB[0].init(currentRenderW, currentRenderH); fboB[1].init(currentRenderW, currentRenderH);
     fboC.init(currentRenderW, currentRenderH); fboD.init(currentRenderW, currentRenderH);
     
@@ -796,11 +815,21 @@ void Renderer::Resize(int windowW, int windowH, float renderScale) {
         // так что после растяжения она остаётся на месте.
         FBO* olds[6] = {&fboA[0], &fboA[1], &fboB[0], &fboB[1], &fboC, &fboD};
         for (FBO* o : olds) {
-            FBO n; n.init(targetW, targetH);
+            const bool two = o == &fboA[0] || o == &fboA[1];
+            FBO n; n.init(targetW, targetH, two);
             if (o->fbo && o->w > 0) {
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, o->fbo);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, n.fbo);
                 glBlitFramebuffer(0, 0, o->w, o->h, 0, 0, targetW, targetH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                if (two) {
+                    // второй выход переносим отдельно, иначе блит положил бы туда первый
+                    const GLenum one = GL_COLOR_ATTACHMENT0, sec[2] = {GL_NONE, GL_COLOR_ATTACHMENT1}, both[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+                    glDrawBuffers(1, &one);
+                    glBlitFramebuffer(0, 0, o->w, o->h, 0, 0, targetW, targetH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                    glReadBuffer(GL_COLOR_ATTACHMENT1); glDrawBuffers(2, sec);
+                    glBlitFramebuffer(0, 0, o->w, o->h, 0, 0, targetW, targetH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                    glReadBuffer(GL_COLOR_ATTACHMENT0); glDrawBuffers(2, both);
+                }
             }
             o->destroy();
             *o = n;
@@ -1086,6 +1115,20 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     bindUniforms(progA, currentRenderW, currentRenderH, time, dt, frame, state);
     bindTexture(progA, 2, fboB[frame%2].tex, currentRenderW, currentRenderH);
     bindTexture(progA, 3, fboA[(frame+1)%2].tex, currentRenderW, currentRenderH);
+    glActiveTexture(GL_TEXTURE0 + 22);
+    glBindTexture(GL_TEXTURE_2D, fboA[(frame+1)%2].layer);
+    glUniform1i(glGetUniformLocation(progA, "g_layerTex"), 22);
+    glUniform1i(glGetUniformLocation(progA, "g_bodyLens"), state.bodyLens || state.bhOn ? 1 : 0);
+    {
+        // небо зависит от места в Галактике: у другой туманности полоса Млечного Пути повёрнута
+        // и облака в ней другие, а у далёкой галактики её нет вовсе
+        double r2 = 0.0; for (int k = 0; k < 3; k++) r2 += (double)state.camPos[k] * state.camPos[k];
+        const float rc = (float)std::sqrt(r2);
+        if (rc < 60000.0f && state.flyT < 0.0f) state.skyPlace = 0;
+        float o = std::fmin(std::fmax((rc - 560000.0f) / 100000.0f, 0.0f), 1.0f);
+        glUniform1f(glGetUniformLocation(progA, "g_skyPlace"), (float)state.skyPlace);
+        glUniform1f(glGetUniformLocation(progA, "g_skyOut"), std::fmax(state.skyFade, state.skyVolumes ? o * o * (3.0f - 2.0f * o) : 0.0f));
+    }
     glActiveTexture(GL_TEXTURE0 + 4);
     glBindTexture(GL_TEXTURE_3D, noiseTex);
     glUniform1i(glGetUniformLocation(progA, "g_noise3D"), 4);
@@ -1335,6 +1378,10 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     // у туманности ореол от bloom - второй, размытый кадр поверх чёткого: мыло и чужой цвет
     glUniform1f(glGetUniformLocation(progImage, "g_bloomK"), state.bhOn ? 0.0015f + 0.0785f * nebFar : 0.0015f);
     glUniform2f(glGetUniformLocation(progImage, "g_viewOffset"), (float)state.viewX, (float)state.viewY);
+    glActiveTexture(GL_TEXTURE0 + 5);
+    glBindTexture(GL_TEXTURE_2D, fboA[frame%2].layer);
+    glUniform1i(glGetUniformLocation(progImage, "g_layerTex"), 5);
+    glUniform1i(glGetUniformLocation(progImage, "g_layerShow"), state.layerShow);
     bindTexture(progImage, 0, fboA[frame%2].tex, currentRenderW, currentRenderH);
     bindTexture(progImage, 3, fboD.tex, currentRenderW, currentRenderH);
     glDrawArrays(GL_TRIANGLES, 0, 6);

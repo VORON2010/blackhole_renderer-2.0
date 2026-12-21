@@ -440,6 +440,8 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
                         &state.skySeed, skyobj::kAll, 24);
                     ImGui::SameLine();
                     if (ImGui::Button(u8"Телепорт")) state.teleportRequest = state.skyObject;
+                    ImGui::SameLine();
+                    if (ImGui::Button(u8"Долететь")) { state.flyRequest = state.skyObject; state.skyVolumes = true; }
                     if (ImGui::Button(u8"Обзор (угол 60)")) state.fovDeg = 60.0f;
                 }
             }
