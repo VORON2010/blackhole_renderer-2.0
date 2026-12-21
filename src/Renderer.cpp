@@ -123,6 +123,25 @@ void Renderer::loadShaders() {
 
 void Renderer::Init() {
     {
+        // Реликтовое излучение: «Планк», SMICA (ESA / Planck Collaboration, CC BY 4.0)
+        int w = 0, h = 0, n = 0;
+        unsigned char* px = nullptr;
+        for (const char* p : {"assets/sky/cmb_planck.jpg", "../assets/sky/cmb_planck.jpg"}) { px = stbi_load(p, &w, &h, &n, 3); if (px) break; }
+        if (px) {
+            glGenTextures(1, &cmbTex);
+            glBindTexture(GL_TEXTURE_2D, cmbTex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, px);
+            glGenerateMipmap(GL_TEXTURE_2D);
+            stbi_image_free(px);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        } else std::cerr << "cmb map not found\n";
+    }
+    {
         // Небо: NASA/Goddard SVS, Deep Star Maps 2020 (Gaia DR2: ESA/Gaia/DPAC), 8192x4096.
         const char* paths[] = {"assets/sky/starmap_2020_8k.jpg", "../assets/sky/starmap_2020_8k.jpg"};
         int w = 0, h = 0, n = 0;
@@ -359,30 +378,38 @@ void Renderer::Init() {
         for (std::thread& th : preT) th.join();
         for (Pre& p : pre) if (p.px) stbi_image_free(p.px);
         {
-            // объёмы туманностей (tools/make_deepsky_volumes.py): 160 слоёв мозаикой 13 x 13
-            const int VN = 160, VC = 13, VK = 13;
-            const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87"};
-            std::vector<unsigned char> vb((size_t)VN * VN * VN * VK * 3, 0);
+            // объёмы туманностей (tools/make_nebula_volumes.py): 224 слоя мозаикой 15 x 15
+            const int VN = 224, VC = 15, VK = 15;
+            const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a"};
+            std::vector<unsigned char> vb((size_t)VN * VN * VN * VK * 4, 0);
             std::vector<std::thread> th;
             for (int k = 0; k < 3; k++) th.emplace_back([&, k] {
                 for (int l = k; l < VK; l += 3) {
-                    std::string a = std::string("assets/sky/volumes/") + vn[l] + ".jpg", b = "../" + a;
-                    int w = 0, h = 0, n = 0;
-                    unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, 3);
-                    if (!px) px = stbi_load(b.c_str(), &w, &h, &n, 3);
-                    if (px && w == VN * VC && h == VN * VC) {
-                        for (int z = 0; z < VN; z++) for (int y = 0; y < VN; y++)
-                            std::memcpy(&vb[(((size_t)l * VN + z) * VN + y) * VN * 3],
-                                        px + (((size_t)(z / VC) * VN + y) * w + (size_t)(z % VC) * VN) * 3, VN * 3);
-                    } else std::fprintf(stderr, "sky volume not found: %s\n", a.c_str());
-                    if (px) stbi_image_free(px);
+                    // цвет - свечение газа, альфа - пыль (второй файл)
+                    for (int part = 0; part < 2; part++) {
+                        std::string a = std::string("assets/sky/volumes/") + vn[l] + (part ? "_d.jpg" : ".jpg"), b = "../" + a;
+                        int w = 0, h = 0, n = 0, ch = part ? 1 : 3;
+                        unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, ch);
+                        if (!px) px = stbi_load(b.c_str(), &w, &h, &n, ch);
+                        if (px && w == VN * VC && h == VN * VC) {
+                            for (int z = 0; z < VN; z++) for (int y = 0; y < VN; y++) {
+                                unsigned char* o = &vb[(((size_t)l * VN + z) * VN + y) * VN * 4];
+                                const unsigned char* q = px + (((size_t)(z / VC) * VN + y) * w + (size_t)(z % VC) * VN) * ch;
+                                for (int x = 0; x < VN; x++) {
+                                    if (part) o[x * 4 + 3] = q[x];
+                                    else { o[x * 4] = q[x * 3]; o[x * 4 + 1] = q[x * 3 + 1]; o[x * 4 + 2] = q[x * 3 + 2]; }
+                                }
+                            }
+                        } else std::fprintf(stderr, "sky volume not found: %s\n", a.c_str());
+                        if (px) stbi_image_free(px);
+                    }
                 }
             });
             for (std::thread& x : th) x.join();
             glGenTextures(1, &dsVol);
             glBindTexture(GL_TEXTURE_3D, dsVol);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB8, VN, VN, VN * VK, 0, GL_RGB, GL_UNSIGNED_BYTE, vb.data());
+            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, VN, VN, VN * VK, 0, GL_RGBA, GL_UNSIGNED_BYTE, vb.data());
             dsVolN = VK; dsVolD = VN;
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1055,7 +1082,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glBindTexture(GL_TEXTURE_3D, gnoiseTex);
     glUniform1i(glGetUniformLocation(progA, "g_gnoise"), 18);
     glActiveTexture(GL_TEXTURE0 + 5);
-    glBindTexture(GL_TEXTURE_2D, skyTex);
+    glBindTexture(GL_TEXTURE_2D, state.skyMode == 2 && cmbTex ? cmbTex : skyTex);
     glUniform1i(glGetUniformLocation(progA, "g_sky"), 5);
     glActiveTexture(GL_TEXTURE0 + 6);
     glBindTexture(GL_TEXTURE_2D_ARRAY, snapArr);
@@ -1095,7 +1122,8 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glUniform1f(glGetUniformLocation(progA, "g_dsVolD"), (float)dsVolD);
     {
         // объёмные галактики и туманности
-        float vol[48][4] = {}, volA[48][4] = {}, volB[48][4] = {};
+        constexpr int VMAX = 192;
+        float vol[VMAX][4] = {}, volA[VMAX][4] = {}, volB[VMAX][4] = {};
         int nv = 0;
         for (int i = 0; i < skyobj::kVolN && nv < 32 && state.skyVolumes; i++, nv++) {
             const skyobj::VolDesc& v = skyobj::kVols[i];
@@ -1106,13 +1134,30 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
             volB[nv][0] = (float)(v.obj * 17 % 23) + 0.37f * state.skySeed; volB[nv][1] = v.p1; volB[nv][2] = v.type == skyobj::VT_PHOTO ? skyobj::kVolGain[skyobj::PhotoSlot(v.obj)] : v.p2; volB[nv][3] = v.bright;
         }
         if (state.skyVolumes) {
-            skyobj::RandNeb rn[skyobj::kRandNebN];
-            int k = skyobj::RandomNebulae(state.skySeed, rn);
-            for (int i = 0; i < k && nv < 48; i++, nv++) {
-                vol[nv][0] = rn[i].c.x; vol[nv][1] = rn[i].c.y; vol[nv][2] = rn[i].c.z; vol[nv][3] = rn[i].R;
-                volA[nv][0] = rn[i].axis.x; volA[nv][1] = rn[i].axis.y; volA[nv][2] = rn[i].axis.z; volA[nv][3] = (float)rn[i].type;
-                volB[nv][0] = rn[i].seed; volB[nv][1] = rn[i].p1; volB[nv][2] = rn[i].p2; volB[nv][3] = rn[i].bright;
+            for (int q = 0; q < skyobj::kRandNebN && nv < VMAX; q++, nv++) {
+                const skyobj::RandNeb rn = skyobj::CatalogObj(q, state.skySeed);
+                vol[nv][0] = rn.c.x; vol[nv][1] = rn.c.y; vol[nv][2] = rn.c.z; vol[nv][3] = rn.R;
+                volA[nv][0] = rn.axis.x; volA[nv][1] = rn.axis.y; volA[nv][2] = rn.axis.z; volA[nv][3] = (float)rn.type;
+                volB[nv][0] = rn.seed; volB[nv][1] = rn.p1; volB[nv][2] = rn.p2; volB[nv][3] = rn.bright;
             }
+        }
+        // Рядом с большой туманностью чужие мелкие туманности гасим: пятнышки у её края
+        // читаются как мусор в кадре. Гаснут плавно по мере подлёта.
+        {
+            auto dist = [&](int i) { float d = 0.0f; for (int k = 0; k < 3; k++) d += (vol[i][k] - state.camPos[k]) * (vol[i][k] - state.camPos[k]); return std::sqrt(d); };
+            float keep = 1.0f;
+            for (int i = 0; i < nv; i++)
+                if ((int)volA[i][3] == skyobj::VT_PHOTO) keep = std::fmin(keep, std::fmax(0.0f, (dist(i) / vol[i][3] - 5.0f) / 5.0f));
+            nebFar = keep;
+            int m = 0;
+            for (int i = 0; i < nv && keep < 1.0f; i++) {
+                bool dim = (int)volA[i][3] != skyobj::VT_SPIRAL && (int)volA[i][3] != skyobj::VT_ELLIPT && dist(i) > 12.0f * vol[i][3];
+                if (dim && keep <= 0.0f) continue;
+                if (m != i) for (int k = 0; k < 4; k++) { vol[m][k] = vol[i][k]; volA[m][k] = volA[i][k]; volB[m][k] = volB[i][k]; }
+                if (dim) volB[m][3] *= keep;
+                m++;
+            }
+            if (keep < 1.0f) nv = m;
         }
         // Без дыры и нейтронных звёзд лучи прямые: что за кадром, то и не считаем.
         bool straight = !state.bhOn && !state.ff.active;
@@ -1133,6 +1178,24 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
                 m++;
             }
             nv = m > 0 ? m : 1;                                                // ноль включил бы старый плоский фон
+        }
+        // в шейдер входит 48 облаков: берём самые крупные на небе, остальные меньше пикселя-двух
+        {
+            int ord[VMAX]; float A[VMAX];
+            for (int i = 0; i < nv; i++) {
+                float D = 0.0f;
+                for (int k = 0; k < 3; k++) { float d = vol[i][k] - state.camPos[k]; D += d * d; }
+                ord[i] = i; A[i] = vol[i][3] * vol[i][3] / std::fmax(D, 1.0f);
+            }
+            if (nv > 48) {
+                std::partial_sort(ord, ord + 48, ord + nv, [&](int a, int b) { return A[a] > A[b]; });
+                float tmp[48][4];
+                for (auto* arr : {vol, volA, volB}) {
+                    for (int i = 0; i < 48; i++) for (int k = 0; k < 4; k++) tmp[i][k] = arr[ord[i]][k];
+                    std::memcpy(arr, tmp, sizeof tmp);
+                }
+                nv = 48;
+            }
         }
         // от ближних к дальним: шейдер складывает их по порядку, и ближнее облако закрывает
         // то, что за ним
@@ -1174,7 +1237,8 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tde::N, 4, GL_RGBA, GL_FLOAT, &tde::G().tex[0][0][0]);
         glUniform1i(glGetUniformLocation(progA, "g_tdeTex"), 7);
     }
-    glUniform1i(glGetUniformLocation(progA, "g_skyMode"), (state.skyMode == 1 && skyLoaded) ? 1 : 0);
+    glUniform1i(glGetUniformLocation(progA, "g_cmb"), state.skyMode == 2 && cmbTex ? 1 : 0);
+    glUniform1i(glGetUniformLocation(progA, "g_skyMode"), ((state.skyMode == 1 && skyLoaded) || (state.skyMode == 2 && cmbTex)) ? 1 : 0);
     glUniform1f(glGetUniformLocation(progA, "g_skyExposure"), state.skyExposure * state.skyGain);
     glUniform1f(glGetUniformLocation(progA, "g_skySeed"), (float)state.skySeed);
     {
@@ -1240,6 +1304,8 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glClear(GL_COLOR_BUFFER_BIT);
     glViewport(state.viewX, state.viewY, state.viewW, state.viewH);
     bindUniforms(progImage, state.viewW, state.viewH, time, dt, frame, state);
+    // у туманности ореол от bloom - второй, размытый кадр поверх чёткого: мыло и чужой цвет
+    glUniform1f(glGetUniformLocation(progImage, "g_bloomK"), state.bhOn ? 0.0015f + 0.0785f * nebFar : 0.0015f);
     glUniform2f(glGetUniformLocation(progImage, "g_viewOffset"), (float)state.viewX, (float)state.viewY);
     bindTexture(progImage, 0, fboA[frame%2].tex, currentRenderW, currentRenderH);
     bindTexture(progImage, 3, fboD.tex, currentRenderW, currentRenderH);

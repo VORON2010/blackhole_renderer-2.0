@@ -34,3 +34,6 @@ M31 - Adam Evans, CC BY 2.0. Пыль (*_dust.jpg) измерена по тем 
 volumes/*.jpg - объёмы туманностей, собранные по снимкам 27-36 и 41-43 из списка выше
 (tools/make_deepsky_volumes.py). Вид с Земли совпадает со снимком; глубина восстановлена,
 настоящий вид сбоку у этих туманностей никто не снимал.
+
+cmb_planck.jpg - карта реликтового излучения SMICA: ESA / Planck Collaboration, CC BY 4.0
+(Wikimedia Commons), развёртка и палитра - tools/make_cmb_map.py.

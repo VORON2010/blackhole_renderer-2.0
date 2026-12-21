@@ -346,8 +346,14 @@ vec4 ShiftBackground(vec3 c, float Shift) {
     return iBackgroundBrightmut * vec4(Scolor, 1.0) * pow(Shift, 4.0);
 }
 
+vec3 InvTone(vec3 y);
 vec4 SampleSkyTexture(vec3 Dir, float Shift, vec2 uv, vec2 dx, vec2 dy) {
     if (g_showBackground == 0) return vec4(0.0);
+    if (g_cmb == 1) {
+        // карта температуры: на экране те же цвета, что в палитре, яркость неба её не меняет
+        vec3 t = pow(textureGrad(g_sky, uv, dx, dy).rgb, vec3(1.0 / 2.2)) * 0.62;
+        return ShiftBackground(InvTone(t), Shift);
+    }
     // чуть поднимаем слабый диффузный свет Млечного Пути, яркие звёзды почти не меняются
     vec3 c = pow(textureGrad(g_sky, uv, dx, dy).rgb, vec3(0.85)) * g_skyExposure;
     return ShiftBackground(c, Shift);
@@ -4061,6 +4067,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
         CamUpWorld    = normalize(cross(CamRightWorld, fwd));
     }
     vec3 CamBackWorld = normalize(cross(CamRightWorld, CamUpWorld));
+    g_volRight = CamRightWorld; g_volUp = CamUpWorld;   // лучи и блики звёзд внутри туманностей
 
     mat3 CamRotMat = mat3(CamRightWorld, CamUpWorld, CamBackWorld);
     mat4 iInverseCamRot = mat4(CamRotMat);

@@ -426,16 +426,18 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
             if (state.showBackground) {
                 ImGui::RadioButton(u8"Небо NASA (Gaia)", &state.skyMode, 1); ImGui::SameLine();
                 ImGui::RadioButton(u8"Процедурное", &state.skyMode, 0);
+                ImGui::RadioButton(u8"Реликтовое излучение (Planck)", &state.skyMode, 2);
+                if (state.skyMode == 2) ImGui::TextDisabled(u8"цвета условные: синее холоднее, рыжее теплее на 0.0002 градуса");
                 ImGui::SliderFloat(u8"Яркость неба", &state.skyExposure, 0.1f, 8.0f);
-                if (state.skyMode == 1) ImGui::SliderFloat(u8"Поворот неба", &state.skyYaw, -180.0f, 180.0f);
+                if (state.skyMode != 0) ImGui::SliderFloat(u8"Поворот неба", &state.skyYaw, -180.0f, 180.0f);
                 if (state.skyMode == 0) {
                     ImGui::SliderInt(u8"Номер неба", &state.skySeed, 0, 999);
                     ImGui::SameLine();
                     if (ImGui::Button(u8"Другое")) state.skySeed = (state.skySeed * 7 + 13) % 1000;
                     // телепорт к знаменитым галактикам и туманностям
                     ImGui::Combo(u8"Объект", &state.skyObject,
-                        [](void*, int i) -> const char* { return skyobj::Name(i); },
-                        nullptr, skyobj::kCount);
+                        [](void* sd, int i) -> const char* { return skyobj::NameAll(i, *(int*)sd); },
+                        &state.skySeed, skyobj::kAll, 24);
                     ImGui::SameLine();
                     if (ImGui::Button(u8"Телепорт")) state.teleportRequest = state.skyObject;
                     if (ImGui::Button(u8"Обзор (угол 60)")) state.fovDeg = 60.0f;

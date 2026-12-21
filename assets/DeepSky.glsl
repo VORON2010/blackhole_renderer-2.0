@@ -36,6 +36,16 @@ vec3 PhotoColumn(vec3 c0, float k) {
 // диск, пухлый балдж старых звёзд и ещё более тонкий слой пыли, он виден ребром полосой.
 float gGalLod = 0.0, gGalCos = 1.0, gGalStep = 0.0;
 vec3 gGalCross = vec3(0.0);   // где луч протыкает плоскость диска, z - вес этой точки
+vec3 gBulge = vec3(0.0, 0.05, 0.7), gBulgeC = vec3(0.0);   // доля света, размер, сжатие; цвет ядра со снимка
+void BulgeOf(int kind) {
+    // M101, M51, NGC 1232, M83, NGC 1300, NGC 6744, Хога, две неправильные, M33, Андромеда
+    const vec3 K[11] = vec3[11](vec3(0.75, 0.042, 0.75), vec3(0.85, 0.050, 0.75), vec3(0.8, 0.048, 0.75), vec3(0.8, 0.045, 0.7),
+        vec3(0.85, 0.055, 0.65), vec3(0.9, 0.060, 0.7), vec3(0.42, 0.050, 0.95), vec3(0.0, 0.05, 0.7), vec3(0.0, 0.05, 0.7),
+        vec3(0.45, 0.035, 0.7), vec3(1.0, 0.070, 0.68));
+    gBulge = K[clamp(kind, 0, 10)];
+    vec3 cc = textureLod(g_diskTex, vec3(0.5, 0.5, float(kind)), 6.5).rgb;
+    gBulgeC = PhotoColumn(min(mix(vec3(dot(cc, vec3(0.3, 0.55, 0.15))), cc, kind == 6 ? 0.45 : 0.8), vec3(0.93)), 0.8);
+}
 void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     float r = length(p.xy);
     if (r > 0.995) return;
@@ -46,6 +56,7 @@ void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     vec2 xy = mix(p.xy, gGalCross.xy, gGalCross.z);
     float cr = cos(B.x), sr = sin(B.x);
     vec2 q = vec2(cr * xy.x - sr * xy.y, sr * xy.x + cr * xy.y);
+    if (irr) q += p.z * vec2(0.55, -0.4) * (1.0 - gGalCross.z);   // наклонные столбцы, без вертикальных полос
     if (B.z > 0.5) q.x = -q.x;
     vec3 uv = vec3(q * 0.5 + 0.5, float(kind));
     // над плоскостью диска скопления расплываются шаром, а не тянутся вверх полосками
@@ -62,12 +73,14 @@ void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     float z = p.z;
     // у неправильных нет плоского диска: облака звёзд лежат на разной глубине
     if (irr) z -= 0.11 * SkyFbmN(vec3(p.xy * 2.6, B.x), 2) + 0.05 * SkyFbmN(vec3(p.xy * 9.0, B.x + 3.0), 2);
-    float zH = irr ? 0.035 : 0.004 + 0.005 * r;
+    if (irr) m.rgb *= clamp(1.0 + 1.5 * SkyFbmN(vec3(p.xy, p.z * 1.6) * 7.0 + B.x, 3), 0.25, 2.2);   // клочья и в глубину
+    // диск тоньше к краю: ребром галактика - чечевица, а не доска
+    float zH = irr ? 0.13 * sqrt(max(1.0 - r * r, 0.02)) : 0.0065 * (1.0 - 0.6 * r);
     float thin = exp(-abs(z) / zH) / (2.0 * zH);
     float bw = hoag ? 0.24 : 0.15;                     // размер балджа
-    float zB = irr ? 0.12 : 0.017 + 0.012 * r + (hoag ? 0.16 : 0.085) * exp(-VSq(r / bw));
+    float zB = irr ? 0.22 * sqrt(max(1.0 - r * r, 0.02)) : 0.034 * (1.0 - 0.72 * r) + 0.05 * exp(-VSq(r / bw));
     float thick = exp(-VSq(z / zB)) / (zB * 1.7725);
-    float fb = irr ? 0.30 : max((hoag ? 0.95 : 0.55) * exp(-VSq(r / (bw * 0.8))), hoag ? 0.0 : 0.34);   // доля старых звёзд толстого слоя
+    float fb = irr ? 0.30 : max(0.55 * exp(-VSq(r / (bw * 0.8))), hoag ? 0.0 : 0.34);   // доля старых звёзд толстого слоя
     float slant = pow(max(gGalCos, 0.05), irr ? 0.25 : 0.6);
     m.rgb = mix(vec3(dot(m.rgb, vec3(0.3, 0.55, 0.15))), m.rgb, hoag ? 0.5 : 0.76);
     sm = mix(vec3(dot(sm, vec3(0.3, 0.55, 0.15))), sm, hoag ? 0.5 : 0.76);
@@ -84,7 +97,14 @@ void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     if (gGalLod <= 0.0) c *= 0.75 + 0.5 * smoothstep(-0.2, 0.5, SkyFbmN(p * 420.0 + B.x, 2));
     // балдж почти круглый: его яркость от угла не зависит. С лица толстый слой берёт резкий снимок
     vec3 cs = mix(PhotoColumn(sm, 0.80), c, 0.75 * gGalCross.z);
-    em += c * (1.0 - fb) * thin * slant + cs * fb * thick * mix(slant, 1.0, exp(-VSq(r / (bw * 1.3))) * 0.8);
+    // Балдж - настоящий шар старых звёзд вокруг ядра: он одинаково выпуклый с любой стороны,
+    // а диск под ним притушен, чтобы в сумме с лица осталась яркость снимка
+    float bs = gBulge.x, hb = gBulge.y;
+    float cut = 1.0 - min(bs, 0.92) * exp(-VSq(r / (hb * 1.9)));
+    if (hoag) cut = smoothstep(0.30, 0.42, r);
+    em += (c * (1.0 - fb) * thin * slant + cs * fb * thick * mix(slant, 1.0, exp(-VSq(r / (bw * 1.3))) * 0.8)) * cut;
+    float rb = length(vec3(p.xy, p.z / gBulge.z));
+    if (bs > 0.0 && rb < 0.45) em += gBulgeC * bs * exp(-rb / hb) / (2.0 * hb * gBulge.z) * smoothstep(0.45, 0.25, rb);
     // слой пыли рваный: клочья, просветы, выбросы над плоскостью; к краю диска сходит на нет
     // ребром это главная примета галактики: тёмная клочковатая полоса поверх свечения диска
     float side = 1.0 - smoothstep(0.1, 0.5, gGalCos);  // с лица пыль уже есть на снимке
@@ -169,171 +189,157 @@ void VolSample(int type, vec3 p, vec4 B, int oct, inout vec3 em, inout vec3 ext)
     }
 }
 
-// ---------------------------------------------------------------- объём по снимку
-// Настоящий снимок (Хаббл, Webb, ESO) - это свет, сложенный вдоль луча зрения. Каждый
-// его пиксель раскладываем по глубине в столбик газа с нормированным профилем: с той
-// стороны, откуда снимали, сумма по лучу даёт ровно снимок, а сбоку видна толщина.
-// Туманность - толстое облако, рельеф по яркости и шуму; галактика - наклонный диск
-// с толстым балджем; эллиптическая - эллипсоид.
-// Свои координаты: x - вправо по снимку, -y - вверх, z - вглубь от Земли.
-const float PH_S = 1.2;   // половина снимка = радиус / PH_S
-// точка съёмки: туда же ставит камеру телепорт. Столбики сходятся в неё, поэтому оттуда
-// снимок точный при любой толщине
-const float PH_V = 1.55;
+// ---------------------------------------------------------------- туманности
+// Полностью трёхмерные, без снимков: tools/make_nebula_volumes.py считает плотность газа и
+// пыли, тени от звезды и свечение (224^3). Здесь - только луч сквозь этот объём и волокна
+// мельче его точек. Всё закреплено в пространстве, поэтому с любой стороны и с любого
+// расстояния это один и тот же объект.
+const float PH_S = 1.2;   // куб объёма занимает |x|,|y|,|z| < радиус / PH_S
 
-vec3 PhotoTex(vec2 uv, float layer, float lod) {
-    if (max(abs(uv.x), abs(uv.y)) >= 1.0) return vec3(0.0);
-    return textureLod(g_galTex, vec3(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5, layer), lod).rgb;
-}
-
-// Объёмы туманностей заранее собраны tools/make_deepsky_volumes.py: у каждой точки
-// пространства свой цвет и яркость (160^3), сумма вдоль любой из двух осей - настоящий
-// снимок. g_dsVol - стопка объёмов, хранит кубический корень яркости.
-// A.x - слот, A.y - поворот, A.z - отражение; B.y - слой атласа с резким снимком,
-// |B.z| - масштаб яркости объёма, знак минус - сбоку резкого вида нет.
-vec3 VolLight(vec3 p, float slot) {
+// rgb - свечение (доля от наибольшего), a - плотность пыли. Вблизи - кубический сплайн
+// (8 выборок): у линейной выборки видны грани точек объёма.
+vec4 VolLight(vec3 p, float slot, float px) {
     vec3 u = p * PH_S * 0.5 + 0.5;
-    if (any(greaterThan(abs(u - 0.5), vec3(0.5)))) return vec3(0.0);
-    u.z = clamp(u.z, 0.5 / g_dsVolD, 1.0 - 0.5 / g_dsVolD);
-    vec3 c = texture(g_dsVol, vec3(u.xy, (slot + u.z) / float(g_dsVolN))).rgb;
-    return c * c * c;
-}
-// во сколько раз снимок в этом месте ярче себя, размытого до точек объёма
-vec3 PhotoSharp(vec2 q, float layer, float lod) {
-    vec2 uv = q * PH_S;
-    vec3 hi = PhotoTex(uv, layer, lod), lo = PhotoTex(uv, layer, max(lod, 2.7));
-    return clamp((PhotoColumn(hi, 0.8) + 0.004) / (PhotoColumn(lo, 0.8) + 0.004), 0.15, 6.0);
-}
-
-// Вид с любой стороны - сам снимок: он лежит на плоскостях, повёрнутых через 45 градусов и
-// закреплённых в облаке, работают те, что смотрят на нас. Плоскости не гладкие: яркое
-// выступает к камере, тёмное утоплено, поэтому при облёте волокна сдвигаются друг
-// относительно друга. Плоскость с земной стороны - это снимок как есть.
-vec3 PhotoFace(vec3 lo, vec3 ld, vec3 v, float layer, float pixR, float bright, out float cover) {
-    vec3 c = vec3(0.0);
-    float ws = 0.0;
-    cover = 0.0;
-    vec3 vc = normalize(-lo);                          // от камеры к середине облака
-    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = 0; z <= 1; z++) {
-        if (z == 0 && (x < 0 || (x == 0 && y <= 0))) continue;
-        vec3 n = normalize(vec3(x, y, z));
-        float cs = dot(n, vc);
-        if (cs < 0.0) { n = -n; cs = -cs; }
-        // самый большой просвет между направлениями - 27.4 градуса: одна плоскость есть всегда
-        float w = pow(max(abs(cs) - 0.86, 0.0) / 0.14, 7.0);
-        if (w <= 1e-7) continue;
-        // лист почти повёрнут к камере, а его рельеф закреплён в облаке: соседние направления
-        // при смене ракурса совпадают, и картинка не двоится
-        vec3 nf = normalize(mix(n, vc, 0.8));
-        vec3 e1 = normalize(cross(abs(nf.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0), nf)), e2 = -cross(nf, e1);
-        vec3 sh = v - n * dot(v, n);
-        vec2 par = vec2(dot(sh, e1), dot(sh, e2)) / max(dot(v, n), 0.5);
-        float h = 0.0, t = 0.0;
-        vec2 q = vec2(0.0);
-        for (int k = 0; k < 4; k++) {
-            t = -dot(lo, nf) / dot(ld, nf);
-            vec3 p = lo + ld * t;
-            q = vec2(dot(p, e1), dot(p, e2)) - par * h;
-            if (k == 3) break;
-            float l1 = dot(PhotoTex(q * PH_S, layer, 5.0), vec3(0.35, 0.45, 0.2)), l2 = dot(PhotoTex(q * PH_S, layer, 3.0), vec3(0.35, 0.45, 0.2));
-            h = mix(h, (sqrt(l1) - 0.35) * 0.22 + (sqrt(l2) - sqrt(l1)) * 0.12, 0.7);
-        }
-        w *= smoothstep(0.0, 0.5, t);
-        if (w <= 0.0) continue;
-        float lod = log2(max(pixR * t * PH_S * 512.0, 1.0));
-        // край кадра растворяется рвано, клочьями, а не ровным кругом
-        vec3 qe = vec3(q * 0.55, layer * 1.7);
-        float edge = 1.0 - smoothstep(0.42, 0.98, length(q) + 0.26 * GNoise(qe) + 0.13 * GNoise(qe * 2.7 + 5.0) + 0.06 * GNoise(qe * 7.0 + 9.0));
-        // у компактных туманностей фон снимка чёрный, гасить там нечего
-        if (layer > 32.5 && layer < 35.5 || layer < 28.5) edge = smoothstep(1.0, 0.72, length(q));
-        vec3 s = PhotoTex(q * PH_S, layer, lod);
-        c += PhotoColumn(s, bright) * edge * w;
-        cover += smoothstep(0.02, 0.35, dot(PhotoTex(q * PH_S, layer, max(lod, 3.5)), vec3(0.35, 0.45, 0.2))) * edge * w;
-        ws += w;
+    if (any(greaterThan(abs(u - 0.5), vec3(0.5)))) return vec4(0.0);
+    vec3 D = vec3(g_dsVolD), st = u * D;
+    float zn = float(g_dsVolN) * g_dsVolD, z0 = slot * g_dsVolD;
+    vec4 c;
+    if (px * PH_S * 0.5 * g_dsVolD > 0.7) {
+        st.z = clamp(st.z, 0.5, g_dsVolD - 0.5);
+        c = texture(g_dsVol, vec3(st.xy / D.xy, (z0 + st.z) / zn));
+    } else {
+        vec3 i = floor(st - 0.5), f = st - 0.5 - i, q = 1.0 - f;
+        vec3 w0 = q * q * q / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w3 = f * f * f / 6.0;
+        vec3 g0 = w0 + w1, g1 = 1.0 - g0;
+        vec3 a = (i - 0.5 + w1 / g0) / D, b = (i + 1.5 + w3 / g1) / D;
+        float za = (z0 + clamp(a.z * D.z, 0.5, D.z - 0.5)) / zn, zb = (z0 + clamp(b.z * D.z, 0.5, D.z - 0.5)) / zn;
+        vec4 ca = mix(mix(texture(g_dsVol, vec3(b.x, b.y, za)), texture(g_dsVol, vec3(a.x, b.y, za)), g0.x),
+                      mix(texture(g_dsVol, vec3(b.x, a.y, za)), texture(g_dsVol, vec3(a.x, a.y, za)), g0.x), g0.y);
+        vec4 cb = mix(mix(texture(g_dsVol, vec3(b.x, b.y, zb)), texture(g_dsVol, vec3(a.x, b.y, zb)), g0.x),
+                      mix(texture(g_dsVol, vec3(b.x, a.y, zb)), texture(g_dsVol, vec3(a.x, a.y, zb)), g0.x), g0.y);
+        c = mix(cb, ca, g0.z);
     }
-    if (ws < 1e-7) return vec3(-1.0);
-    cover /= ws;
-    return c / ws;
+    return vec4(c.rgb * c.rgb * c.rgb, c.a * c.a * 60.0);
+}
+// Звёзды внутри туманности: молодые скопления, а в остатках - пульсар или белый карлик.
+int PhotoStars(int slot, float seed, int k, out vec3 sp, out vec3 sl) {
+    sp = vec3(0.0); sl = vec3(0.0);
+    bool pn = slot >= 5 && slot <= 7, snr = slot == 0 || slot == 8;
+    if (slot > 8 && slot < 13) return 0;
+    if (slot >= 13) return 0;
+    if (pn) { if (k > 0) return 0; sl = vec3(0.72, 0.85, 1.25) * 0.9; return 1; }      // белый карлик
+    if (snr) { if (k > 0) return 0; sl = vec3(0.75, 0.85, 1.2) * 0.7; return 1; }      // пульсар
+    if (k >= 14) return 0;
+    vec3 h = Hash33(vec3(float(k) * 1.7, seed, 7.0)), h2 = Hash33(vec3(seed, float(k) * 2.3, 3.0));
+    if (k < 5) { sp = (slot == 3 ? vec3(0.10, -0.74, -0.05) : (slot == 1 ? vec3(0.15, -0.70, 0.1) : (slot == 2 ? vec3(0.12, -0.16, 0.05) : vec3(0.0, -0.05, 0.0)))) + (h - 0.5) * 0.10; sl = mix(vec3(0.7, 0.82, 1.25), vec3(1.0), h2.x) * (0.35 + 1.1 * h2.y * h2.y); }
+    else { sp = (h - 0.5) * 1.15; sl = mix(vec3(0.75, 0.85, 1.2), vec3(1.2, 0.8, 0.5), h2.x) * (0.1 + 0.5 * h2.y * h2.y); }
+    return 1;
 }
 
-void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, float pix, float jit,
+void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, float pix, float jit, mat3 W3,
               out vec3 Eo, out vec3 To) {
     Eo = vec3(0.0); To = vec3(1.0);
     if (g_dsVolN <= 0) return;
     float cr = cos(A.y), sr = sin(A.y);
     mat2 rt = mat2(cr, sr, -sr, cr);
     lo.xy = rt * lo.xy; ld.xy = rt * ld.xy;
-    if (A.z > 0.5) { lo.x = -lo.x; ld.x = -ld.x; }
-    vec3 v = normalize(ld);
-    float gain = abs(B.z) * B.w / 0.8 * (2.5 / max(g_skyExposure, 1e-3)) * 0.4;
-    // резкость: где луч протыкает середину облака поперёк той оси, вдоль которой смотрим
-    float wf = smoothstep(0.80, 0.97, abs(v.z)), ws = B.z > 0.0 ? smoothstep(0.80, 0.97, abs(v.x)) : 0.0;
-    float tf = -lo.z / (abs(ld.z) > 1e-9 ? ld.z : 1e-9), ts = -lo.x / (abs(ld.x) > 1e-9 ? ld.x : 1e-9);
-    vec3 sharp = vec3(1.0);
-    // точно с земной стороны сумма объёма обязана совпасть со снимком: пыль внутри облака
-    // чуть меняет её, поэтому остаток поправляем по самому снимку
-    vec3 snap = vec3(0.0); float kSnap = 0.0;
-    if (wf > 0.0 && tf > 0.0) {
-        vec3 p = lo + ld * tf;
-        float lp = log2(max(pix * tf * PH_S * 512.0 / R, 1.0));
-        sharp = mix(sharp, PhotoSharp(vec2(p.x, -p.y), B.y, lp), wf);
-        kSnap = smoothstep(0.89, 0.985, abs(v.z)) * 0.9;
-        if (kSnap > 0.0) snap = PhotoColumn(PhotoTex(vec2(p.x, -p.y) * PH_S, B.y, lp), B.w) * smoothstep(1.0, 0.8, length(p.xy));
-    }
-    if (ws > 0.0 && ts > 0.0) {
-        vec3 p = lo + ld * ts;
-        sharp = mix(sharp, PhotoSharp(vec2(-p.z, -p.y), B.y, log2(max(pix * ts * PH_S * 512.0 / R, 1.0))), ws);
-    }
-    if (g_turbo == 1) {
-        // МЕГА ТУРБО ОПТИМИЗОН: плоский снимок, один выбор на луч
-        if (tf <= 0.0) return;
-        vec3 p = lo + ld * tf;
-        vec3 c0 = PhotoTex(vec2(p.x, -p.y) * PH_S, B.y, log2(max(pix * tf * PH_S * 512.0 / R, 1.0)));
-        Eo = PhotoColumn(c0, B.w) * smoothstep(0.02, 0.25, abs(v.z));
-        return;
-    }
+    W3 = mat3(rt[0].x, rt[0].y, 0.0, rt[1].x, rt[1].y, 0.0, 0.0, 0.0, 1.0) * W3;
+    if (A.z > 0.5) { lo.x = -lo.x; ld.x = -ld.x; W3 = mat3(-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) * W3; }
+    float gain = abs(B.z) * B.w / 0.8;
+    vec3 Es = vec3(0.0);                              // звёзды - отдельно, их свет не сжимаем
+    // газ есть только внутри куба
+    vec3 inv = 1.0 / (ld + vec3(equal(ld, vec3(0.0))) * 1e-12);
+    vec3 ka = (-1.0 / PH_S - lo) * inv, kb = (1.0 / PH_S - lo) * inv;
+    vec3 kn = min(ka, kb), kx = max(ka, kb);
+    t0 = max(t0, max(kn.x, max(kn.y, kn.z)));
+    t1 = min(t1, min(kx.x, min(kx.y, kx.z)));
+    if (t1 <= t0) return;
     // мелкому на экране облаку сто шагов не нужны
-    int N = int(mix(110.0, 18.0, smoothstep(1.0, 5.0, log2(max(pix * length(lo) / length(ld) / R * 400.0, 1.0)))));
+    float far_ = smoothstep(1.0, 5.0, log2(max(pix * length(lo) / length(ld) / R * 400.0, 1.0)));
+    float span = (t1 - t0) * length(ld);
+    int N = int(mix(g_turbo == 1 ? 80.0 : 260.0, 24.0, far_) * clamp(span / 1.6, 0.35, 1.0));
     float dt = (t1 - t0) / float(N), dsl = dt / R;
-    // под прочими углами мелкие волокна даёт турбулентность: сдвиг точки и рябь плотности
-    float ob = (1.0 - wf) * (1.0 - ws);
-    // снаружи облака - снимок на плоскостях, внутри - объём
-    vec3 face = vec3(0.0); float kFace = 0.0, cover = 0.0;
-    float out_ = smoothstep(0.85, 1.25, length(lo));
-    if (out_ > 0.0) {
-        face = PhotoFace(lo, ld / length(ld), v, B.y, pix, B.w, cover);
-        kFace = face.r < 0.0 ? 0.0 : 0.92 * out_;
-        // рисунок уже есть на снимке, объёму остаётся слабое свечение: шагов нужно меньше
-        N = max(int(float(N) * mix(1.0, 0.3, kFace)), 10);
-        dt = (t1 - t0) / float(N); dsl = dt / R;
+    int slot = int(A.x + 0.5);
+    bool irrG = slot >= 13, smoothG = slot >= 9 && slot <= 12;
+    int starI[14]; vec3 starL[14]; int ns = 0;
+    for (int k = 0; k < 14; k++) {
+        vec3 sp, sl;
+        if (PhotoStars(slot, B.x, k, sp, sl) == 0) break;
+        vec3 rel = sp - lo;
+        float ts = dot(rel, ld) / dot(ld, ld);
+        if (ts <= 0.0) continue;
+        vec3 off = (rel - ld * ts) * R / max(ts, 1e-3);     // угловой промах
+        float ang = length(off) / pix;
+        // издалека звезда тонет в туманности, вблизи разгорается
+        float L = clamp(0.35 * R / ts, 0.15, 3.0);
+        starI[ns] = int(floor((ts - t0) / dt - jit + 0.5));
+        starL[ns] = sl * L * (exp(-ang * ang / 2.0) * 1.5 + 0.10 / (1.0 + ang * ang * 0.5) * exp(-ang / 14.0));
+        // вблизи звезда слепит: ореол, лучи и горизонтальный блик объектива
+        float near_ = smoothstep(1.4, 0.2, ts / R) * min(dot(sl, vec3(0.33)), 0.6);
+        if (near_ > 0.0) {
+            float a = length(off), size = 0.007 + 0.008 * near_;
+            vec3 ow = off * W3;                              // обратно в мировые оси
+            float th = atan(dot(ow, g_volUp), dot(ow, g_volRight));
+            float ray = 0.6 + 0.4 * sin(th * 13.0 + 2.0 * sin(th * 5.0));
+            starL[ns] += sl * near_ * (0.9 * exp(-a * a / (size * size * 0.06)) + 0.16 * ray * exp(-a / size) + 0.02 * exp(-a / (5.0 * size)));
+        }
+        ns++;
     }
     for (int s = 0; s < min(N, g_volN * 1000); s++) {
         float t = t0 + (float(s) + jit) * dt;
         vec3 p = lo + ld * t;
-        if (max(abs(p.x), max(abs(p.y), abs(p.z))) * PH_S > 1.0) continue;
-        float tex = 1.0;
-        if (ob > 0.01) {
-            float lodn = log2(max(pix * t * 60.0 / R, 1.0));
+        float px = pix * t / R;
+        vec4 v = VolLight(p, A.x, px);
+        vec3 e = v.rgb;
+        float du = v.a;
+        float k1 = 1.0 - smoothstep(0.006, 0.02, px), k2 = 1.0 - smoothstep(0.0025, 0.009, px), k3 = 1.0 - smoothstep(0.0009, 0.0035, px);
+        if (k1 > 0.0 && !smoothG && max(e.r, max(e.g, e.b)) + du > 1e-5) {
+            // волокна мельче точек объёма: трёхмерные плёнки, всё тоньше по мере подлёта
+            // каждый слой повёрнут по-своему, чтобы решётки шума не складывались в узор
+            const mat3 Q = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+            float amp = 0.95;
+            vec3 pn = p;
+            // у планетарных туманностей волокна - хвосты, вытянутые от оси кольца
+            if (slot == 5 || slot == 6) { float ct = slot == 5 ? 0.9553 : 0.9689, sn = slot == 5 ? 0.2955 : 0.2474;
+                vec3 a = vec3(p.x, -p.y * ct - p.z * sn, -p.y * sn + p.z * ct);
+                float rl = length(a.xy); pn = vec3(a.xy / max(rl, 1e-3) * 0.42, a.z) + a * 0.18; amp = 0.8 * smoothstep(0.18, 0.36, rl); }
+            // у Краба туман гладкий, рвутся только нити
+            if (slot == 0) amp *= smoothstep(0.25, 0.6, e.r / max(e.r + e.b, 1e-6));
+            vec3 p1 = Q * pn, p2 = Q * p1, p3 = Q * p2;
             vec3 w = vec3(GNoise(p * 9.0 + 3.0), GNoise(p * 9.0 + 17.0), GNoise(p * 9.0 + 31.0));
-            p += ob * 0.035 * w;
-            float n = 1.0 - abs(GNoise(p * 22.0 + 2.0 * w)) * 1.6 + 0.6 * GNoise(p * 55.0 + w) * clamp(1.0 - lodn * 0.5, 0.0, 1.0);
-            tex = mix(1.0, clamp(0.35 + 1.1 * n, 0.2, 2.2), ob * 0.75);
+            float n = 0.0;
+            if (irrG) {
+                n = k1 * 0.6 * GNoise(p1 * 35.0 + w) + k2 * 1.2 * GNoise(p2 * 80.0);
+                if (k3 > 0.0) n += k3 * 1.6 * GNoise(p3 * 190.0);
+            } else {
+                n = k1 * (0.36 - 1.9 * abs(GNoise(p1 * 27.0 + 2.6 * w)));
+                if (k2 > 0.0) n += k2 * (0.36 - 1.9 * abs(GNoise(p2 * 64.0 + 3.6 * w.yzx)));
+                if (k3 > 0.0 && g_turbo == 0) n += k3 * (0.32 - 1.7 * abs(GNoise(p3 * 160.0 + 4.5 * w.zxy)));
+            }
+            e *= clamp(exp((irrG ? 1.0 : amp) * n), 0.08, 3.0);
+            du *= clamp(exp(-0.7 * amp * n), 0.3, 2.5);
         }
-        vec3 e = VolLight(p, A.x) * tex;
-        Eo += To * e * dsl * gain;
-        // плотный газ заслоняет то, что за ним: от этого и видна глубина
-        To *= exp(-vec3(0.9, 1.0, 1.15) * dot(e, vec3(0.33)) * abs(B.z) * dsl * 0.55);
+        vec3 ab = exp(-vec3(0.85, 1.0, 1.2) * du * dsl);
+        Eo += To * e * dsl * gain * mix(vec3(1.0), ab, 0.5);
+        To *= ab;
+        for (int k = 0; k < ns; k++) if (starI[k] == s) Es += To * starL[k];
     }
-    Eo *= sharp;
-    {
-        float Le = dot(Eo, vec3(0.35, 0.45, 0.2)) * g_skyExposure;
-        Eo *= mix(1.0, 1.0 / (1.0 + 0.55 * Le), ob);
-    }
-    Eo = mix(Eo, snap, kSnap * (1.0 - kFace));
-    Eo = mix(Eo, face, kFace);
+    for (int k = 0; k < ns; k++) if (starI[k] < 0 || starI[k] >= N) Es += (starI[k] < 0 ? vec3(1.0) : To) * starL[k];
     // Облако газа и пыли непрозрачно: далёкие галактики и слабые звёзды за ним не видны
-    float Lo = dot(Eo, vec3(0.35, 0.45, 0.2)) * g_skyExposure;
-    To *= exp(-vec3(3.2, 3.6, 4.1) * max(cover * kFace, smoothstep(0.004, 0.12, Lo)));
+    // Общий тонмаппинг рассчитан на диск дыры и выжигает газ добела, поэтому задаём, как
+    // облако должно выглядеть на экране: яркое плавно насыщается, цвет остаётся.
+    float mxE = max(Eo.r, max(Eo.g, Eo.b));
+    vec3 disp = 1.0 - exp(-Eo * 0.85);
+    disp = mix(disp, Eo / max(mxE, 1e-5) * (1.0 - exp(-mxE * 0.85)), 0.55);
+    float Lo = dot(disp, vec3(0.35, 0.45, 0.2));
+    disp = pow(max(disp, 0.0), vec3(1.0 / 2.2));
+    disp = mix(disp, disp * disp * (3.0 - 2.0 * disp), 0.55);        // контраст: тени глубже, света ярче
+    disp = clamp(mix(vec3(dot(disp, vec3(0.3, 0.5, 0.2))), disp, 1.22), 0.0, 1.0);
+    disp *= 0.92 * clamp(g_skyExposure / 2.5, 0.0, 1.05);
+    // InvTone обращает кривую Image.glsl, ещё одна (-4 ln(1 - x^2.2)) стоит в ApplyToneMapping
+    vec3 sc = pow(1.0 - exp(-0.25 * InvTone(disp)), vec3(1.0 / 2.2));
+    Eo = sc / max(g_skyExposure, 1e-3) + Es;
+    To *= exp(-vec3(3.2, 3.6, 4.1) * smoothstep(0.004, 0.12, Lo));
 }
 
 // Луч из O в направлении d через все объекты: E - свет, T - пропускание
@@ -366,7 +372,7 @@ void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
         int oct = VolOct(lod, 5);
         if (type == VT_PHOTO) {
             vec3 Eo, To;
-            PhotoVol(lo, ld, t0, t1, R, g_volA[i], B, pix, jit, Eo, To);
+            PhotoVol(lo, ld, t0, t1, R, g_volA[i], B, pix, jit, W, Eo, To);
             E += T * Eo;
             T *= To;
             continue;
@@ -375,19 +381,20 @@ void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
         // у плоской галактики идём только через слой у диска и балдж
         float ta = t0, tb = t1;
         if (type == VT_SPIRAL) {
-            float H = (B.y > 6.5 && B.y < 8.5) ? 0.26 : 0.07;
+            float H = (B.y > 6.5 && B.y < 8.5) ? 0.45 : 0.10;
+            BulgeOf(int(B.y + 0.5));
             float s0 = lo.z + ld.z * t0;
             if (abs(ld.z) > 1e-6 * length(ld)) {
                 float u0 = (-H - lo.z) / ld.z, u1 = (H - lo.z) / ld.z;
                 float sa = max(min(u0, u1), t0), sb = min(max(u0, u1), t1);
-                // балдж - шар радиуса 0.18
-                float bb = dot(lo, ld), bc = dot(lo, lo) - (abs(B.y - 6.0) < 0.5 ? 0.2 : 0.0324), bd = bb * bb - bc * dot(ld, ld);
+                // балдж - шар радиуса 0.45
+                float bb = dot(lo, ld), bc = dot(lo, lo) - ((B.y > 6.5 && B.y < 8.5) ? 0.03 : 0.2), bd = bb * bb - bc * dot(ld, ld);
                 float ba = 1e9, bz = -1e9;
                 if (bd > 0.0) { float sb2 = sqrt(bd); ba = (-bb - sb2) / dot(ld, ld); bz = (-bb + sb2) / dot(ld, ld); }
                 ta = min(sa < sb ? sa : 1e9, ba);
                 tb = max(sa < sb ? sb : -1e9, bz);
                 ta = max(ta, t0); tb = min(tb, t1);
-            } else if (abs(s0) > (abs(B.y - 6.0) < 0.5 ? 0.45 : 0.18)) continue;
+            } else if (abs(s0) > 0.45) continue;
             if (tb <= ta) continue;
         }
         int N = type == VT_HII ? 72 : (type == VT_SPIRAL ? (g_turbo == 1 ? 26 : 90) : 48);
@@ -413,7 +420,7 @@ void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
                 if (B.z > 0.5) qk.x = -qk.x;
                 vec3 uk = vec3(qk * 0.5 + 0.5, floor(B.y + 0.5));
                 float a1 = dot(textureLod(g_diskTex, uk, 5.0).rgb, vec3(0.3, 0.55, 0.15)), a2 = dot(textureLod(g_diskTex, uk, 7.0).rgb, vec3(0.3, 0.55, 0.15));
-                float hk = 0.055 * exp(-dot(xy, xy) / 0.028) + 0.075 * clamp(a1 - 0.55 * a2, 0.0, 0.5);
+                float hk = 0.085 * clamp(a1 - 0.55 * a2, 0.0, 0.5);
                 hz = mix(hz, hk * (B.y > 5.5 && B.y < 8.5 ? 0.3 : 1.0), 0.65);
             }
         }

@@ -2,6 +2,7 @@
 // Знаменитые объекты процедурного неба: где они на небе (повторяет ProceduralSky и
 // SkyFamous в BufferA.glsl - менять вместе). Нужно для телепорта камеры к объекту.
 #include <cmath>
+#include <cstdio>
 
 namespace skyobj {
 
@@ -30,7 +31,7 @@ inline const Obj kFamous[] = {
     {u8"Центавр A (радиогалактика)", -50.5f, 19.4f, 0.014f},
     {u8"Крабовидная туманность", -175.4f, -5.8f, 0.006f},
     {u8"Конская Голова", -153.1f, -16.6f, 0.012f},
-    {u8"Туманность Карина", -72.4f, -0.6f, 0.06f},
+    {u8"Туманность Киля (Карина)", -72.4f, -0.6f, 0.06f},
     {u8"Столпы Творения", 17.0f, 0.8f, 0.007f},
     {u8"Туманность Ориона", -151.0f, -19.4f, 0.03f},
     {u8"Улитка", 36.2f, -57.1f, 0.01f},
@@ -125,8 +126,8 @@ inline const VolDesc kVols[] = {
     {20, VT_SPIRAL, 1080000.0f, 1.0f, 4, 0, 1.0f, 45.0f, 0.0f},
     {21, VT_SPIRAL, 1080000.0f, 1.0f, 5, 0, 1.0f, 48.0f, 0.0f},
     {22, VT_SPIRAL, 1080000.0f, 1.0f, 6, 0, 1.0f, 12.0f, 0.0f},    // объект Хога
-    {23, VT_SPIRAL, 1080000.0f, 1.0f, 7, 0, 1.0f, 25.0f, 0.0f},    // неправильные
-    {24, VT_SPIRAL, 1080000.0f, 1.0f, 8, 0, 1.0f, 20.0f, 0.0f},
+    {23, VT_PHOTO, 1080000.0f, 1.3f, 37, 0, 0.8f, 0.0f, 0.0f},    // неправильные
+    {24, VT_PHOTO, 1080000.0f, 1.3f, 38, 0, 0.8f, 0.0f, 0.0f},
     // эллиптические: p1 - чей профиль света, p2 - сжатие
     {25, VT_ELLIPT, 1080000.0f, 1.0f, 0, 0.82f, 1.0f, 60.0f, 0.0f},
     {26, VT_ELLIPT, 1080000.0f, 1.0f, 1, 0.68f, 1.0f, 75.0f, 0.0f},
@@ -134,13 +135,14 @@ inline const VolDesc kVols[] = {
 // слот объёма в assets/sky/volumes (порядок как в tools/make_deepsky_volumes.py)
 inline int PhotoSlot(int obj) {
     static const int s[16] = {-1, -1, -1, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12};
+    if (obj == 23) return 13;          // неправильные галактики - тоже облака
+    if (obj == 24) return 14;
     return obj >= 0 && obj < 16 ? s[obj] : -1;
 }
 // диск: наклон плоскости (глубина = a*x + b*y) и толщина; объём: номер слота
-// Масштаб яркости объёмов (печатает tools/make_deepsky_volumes.py, порядок слотов тот же).
-// Минус - сбоку своего снимка нет, вид определяет известная форма (оболочки, шары).
-inline const float kVolGain[13] = {2.7226f, 3.3697f, 4.5413f, 2.1210f, 2.4698f, -3.4944f, -3.5299f, -1.6405f, 3.5451f,
-                                   -2.5546f, -2.8634f, -2.6788f, -2.1555f};
+// Масштаб яркости объёмов (печатает tools/make_nebula_volumes.py, порядок слотов тот же).
+
+inline const float kVolGain[15] = {21.9109f, 2.4763f, 45.0000f, 9.3357f, 22.2196f, 13.4375f, 13.3761f, 7.3909f, 30.1997f, 45.0000f, 10.3423f, 45.0000f, 34.7140f, 8.3755f, 9.0962f};
 inline void PhotoShape(const VolDesc& v, float out[3]) {
     out[0] = (float)PhotoSlot(v.obj); out[1] = 0.0f; out[2] = 0.0f;
 }
@@ -162,72 +164,78 @@ inline VolPlace Place(const VolDesc& v, int skySeed) {
     p.axis = Norm(dir * (-std::cos(a)) + up * std::sin(a));
     return p;
 }
-// Случайные туманности номера неба: облака в пространстве, у плоскости Галактики гуще.
-// Каждая собрана из объёма по настоящему снимку (assets/sky/volumes), но повёрнута,
-// отражена и своего размера - одна и та же туманность в разных местах не узнаётся.
-struct RandNeb { V3 c; float R; V3 axis; int type; float p1, p2, bright, seed; };
-constexpr int kRandNebN = 16;
-inline int RandomNebulae(int skySeed, RandNeb* out) {
+// Каталог номера неба: 70 далёких галактик и 60 туманностей. Они маленькие на небе (глазом -
+// пятнышки), зато к каждой можно телепортироваться. Рисунок - с одного из настоящих снимков,
+// но повёрнут, отражён и другого размера.
+struct RandNeb { V3 c; float R; V3 axis; int type; float p1, p2, bright, seed; int like; };
+constexpr int kRandGalN = 70, kRandNebN = 130;
+inline RandNeb CatalogObj(int i, int skySeed) {
     V3 gC = Norm({0.09f, 0.15f, -0.98f});
     V3 gN = Norm({0.55f, 0.8f, 0.2f});
     gN = Norm(gN - gC * Dot(gN, gC));
-    V3 gE = {gN.y * gC.z - gN.z * gC.y, gN.z * gC.x - gN.x * gC.z, gN.x * gC.y - gN.y * gC.x};
-    // слот объёма, слой снимка, угловой размер (от, до), доля
-    struct Kind { int slot, layer; float a0, a1, w; };
+    V3 gE = Cross(gN, gC);
+    // слот объёма, слой снимка, угловой размер (от, до), доля, на кого похожа (номер объекта)
+    struct Kind { int slot, layer; float a0, a1, w; int like; };
     static const Kind K[] = {
-        {2, 30, 0.02f, 0.06f, 0.16f},   // как Карина
-        {4, 32, 0.02f, 0.05f, 0.16f},   // как Орион
-        {3, 31, 0.01f, 0.03f, 0.10f},   // столбы
-        {1, 29, 0.01f, 0.03f, 0.12f},   // тёмная голова на светящемся фоне
-        {5, 33, 0.005f, 0.012f, 0.09f}, // планетарные
-        {6, 34, 0.004f, 0.01f, 0.09f},
-        {7, 35, 0.004f, 0.01f, 0.07f},
-        {0, 28, 0.008f, 0.025f, 0.10f}, // остатки сверхновых
-        {8, 36, 0.015f, 0.04f, 0.11f},
+        {2, 30, 0.004f, 0.014f, 0.16f, 6}, {4, 32, 0.004f, 0.013f, 0.16f, 8}, {3, 31, 0.003f, 0.009f, 0.10f, 7},
+        {1, 29, 0.003f, 0.009f, 0.10f, 5}, {5, 33, 0.002f, 0.005f, 0.10f, 9}, {6, 34, 0.002f, 0.004f, 0.10f, 10},
+        {7, 35, 0.002f, 0.004f, 0.08f, 11}, {0, 28, 0.003f, 0.007f, 0.10f, 4}, {8, 36, 0.004f, 0.012f, 0.10f, 12},
     };
-    int n = 0;
-    for (int i = 0; i < 64 && n < kRandNebN; i++) {
-        V3 h = Hash33({(float)i * 7.13f + 1.0f, (float)skySeed * 3.7f + 11.0f, 5.3f});
-        V3 h2 = Hash33({(float)i * 3.31f + 9.0f, 2.0f, (float)skySeed * 1.9f + 4.0f});
-        V3 h3 = Hash33({(float)i * 5.77f + 3.0f, (float)skySeed * 2.3f + 7.0f, 8.1f});
-        float l = h.x * 6.2831853f;
-        float b = (h.y < 0.5f ? -1.0f : 1.0f) * -0.18f * std::log(std::fmax(1e-3f, std::fabs(2.0f * h.y - 1.0f)));
-        if (std::fabs(b) > 1.2f) continue;
+    static const int likeSpiral[] = {16, 17, 18, 19, 20, 21, 22, -1, -1, 2, 0};
+    V3 h = Hash33({(float)i * 7.13f + 1.0f, (float)skySeed * 3.7f + 11.0f, 5.3f});
+    V3 h2 = Hash33({(float)i * 3.31f + 9.0f, 2.0f, (float)skySeed * 1.9f + 4.0f});
+    V3 h3 = Hash33({(float)i * 5.77f + 3.0f, (float)skySeed * 2.3f + 7.0f, 8.1f});
+    RandNeb r;
+    float l = h.x * 6.2831853f;
+    if (i < kRandGalN) {
+        // галактики - вдали от полосы Млечного Пути: там их закрывает пыль
+        float b = std::asin(0.25f + 0.74f * h2.y) * (h.y < 0.5f ? -1.0f : 1.0f);
         V3 d = Norm((gC * std::cos(l) + gE * std::sin(l)) * std::cos(b) + gN * std::sin(b));
-        float t = h.z, acc = 0.0f;
-        int k = 0;
-        for (int j = 0; j < 9; j++) { acc += K[j].w; if (t < acc) { k = j; break; } k = j; }
-        if (n < 5) {
-            // галактики: спирали разных видов и эллиптическая
-            RandNeb g;
-            float lg = h.x * 6.2831853f, bg = (h.y < 0.5f ? -1.0f : 1.0f) * (0.45f + 0.8f * h2.y);
-            V3 dg = Norm((gC * std::cos(lg) + gE * std::sin(lg)) * std::cos(bg) + gN * std::sin(bg));
-            float da = 700000.0f + 300000.0f * h2.z, ag = 0.012f + 0.035f * h2.x * h2.x;
-            g.c = dg * da; g.R = ag * da;
-            g.axis = Norm(h3 - V3{0.5f, 0.5f, 0.5f});
-            bool ell = n == 4;
-            g.type = ell ? VT_ELLIPT : VT_SPIRAL;
-            g.p1 = ell ? (h3.x > 0.5f ? 1.0f : 0.0f) : (float)((n * 2 + skySeed + (int)(h3.x * 1.99f)) % 10);   // какой снимок
-            g.p2 = ell ? 0.55f + 0.4f * h3.y : (h3.z > 0.5f ? 1.0f : 0.0f);        // отражение
-            g.bright = 1.0f;
-            g.seed = (float)(i * 11 % 23) + 0.61f * (float)skySeed + 2.0f;
-            out[n++] = g;
-            continue;
+        float dist = 700000.0f + 350000.0f * h2.z;
+        r.c = d * dist; r.R = (0.0022f + 0.0075f * h2.x * h2.x) * dist;
+        r.axis = Norm(h3 - V3{0.5f, 0.5f, 0.5f});
+        r.bright = 1.0f; r.seed = 6.2831853f * Fract(h.z * 17.3f);
+        if (h.z < 0.14f) {                                              // эллиптические
+            r.type = VT_ELLIPT; r.p1 = h3.x > 0.5f ? 1.0f : 0.0f; r.p2 = 0.55f + 0.4f * h3.y;
+            r.like = r.p1 > 0.5f ? 26 : 25;
+        } else if (h.z < 0.30f) {                                       // неправильные
+            int k = h3.x > 0.5f ? 1 : 0;
+            r.type = VT_PHOTO; r.axis = {13.0f + k, h2.y * 6.2831853f, h3.y > 0.5f ? 1.0f : 0.0f};
+            r.p1 = 37.0f + k; r.p2 = kVolGain[13 + k]; r.bright = 0.7f; r.like = 23 + k;
+        } else {
+            static const int kinds[] = {0, 1, 2, 3, 4, 5, 9, 10, 0, 1, 2, 5};
+            int k = Fract(h.z * 31.7f) < 0.03f ? 6 : kinds[(int)(Fract(h3.z * 13.9f) * 11.99f)];
+            r.type = VT_SPIRAL; r.p1 = (float)k; r.p2 = h3.y > 0.5f ? 1.0f : 0.0f;
+            r.like = likeSpiral[k];
         }
-        RandNeb r;
-        float ang = (K[k].a0 + (K[k].a1 - K[k].a0) * h2.x) * 2.5f;
-        float dist = 150000.0f + 350000.0f * h2.z;
-        r.c = d * dist;
-        r.R = ang * dist;
-        // снимок, разложенный в объём: слот объёма, поворот, отражение
-        r.axis = {(float)K[k].slot, h2.y * 6.2831853f, Fract(h2.y * 7.3f) < 0.5f ? 1.0f : 0.0f};
-        r.type = VT_PHOTO;
-        r.p1 = (float)K[k].layer; r.p2 = kVolGain[K[k].slot];
-        r.bright = 0.55f + 0.3f * Fract(h.z * 13.1f);
-        r.seed = (float)(i * 13 % 29) + 0.37f * (float)skySeed + 3.0f;
-        out[n++] = r;
+        return r;
     }
-    return n;
+    float b = (h.y < 0.5f ? -1.0f : 1.0f) * std::fmin(-0.10f * std::log(std::fmax(1e-3f, h2.y)), 1.0f);
+    V3 d = Norm((gC * std::cos(l) + gE * std::sin(l)) * std::cos(b) + gN * std::sin(b));
+    float acc = 0.0f;
+    int k = 0;
+    for (int j = 0; j < 9; j++) { acc += K[j].w; k = j; if (h.z < acc) break; }
+    float dist = 150000.0f + 400000.0f * h2.z;
+    r.c = d * dist;
+    r.R = (K[k].a0 + (K[k].a1 - K[k].a0) * h2.x * h2.x) * 1.4f * dist;
+    r.axis = {(float)K[k].slot, h3.y * 6.2831853f, h3.x < 0.5f ? 1.0f : 0.0f};
+    r.type = VT_PHOTO;
+    r.p1 = (float)K[k].layer; r.p2 = kVolGain[K[k].slot];
+    r.bright = 0.6f + 0.25f * h3.z;
+    r.seed = (float)(i * 13 % 29) + 0.37f * (float)skySeed + 3.0f;
+    r.like = K[k].like;
+    return r;
+}
+constexpr int kAll = kCount + kRandNebN;
+// имя в списке: сначала известные, потом каталог этого неба
+inline const char* NameAll(int i, int skySeed) {
+    if (i < kCount) return Name(i);
+    static char buf[160];
+    int k = i - kCount;
+    RandNeb r = CatalogObj(k, skySeed);
+    const char* t = k >= kRandGalN ? u8"Туманность" : (r.type == VT_SPIRAL ? u8"Спиральная галактика" : (r.type == VT_ELLIPT ? u8"Эллиптическая галактика" : u8"Неправильная галактика"));
+    std::snprintf(buf, sizeof buf, u8"%s %03d, вид: %s", t, k + 1, r.like >= 0 ? Name(r.like) : "");
+    return buf;
 }
 
 inline int VolOf(int obj) {

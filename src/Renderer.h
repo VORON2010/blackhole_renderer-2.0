@@ -60,12 +60,13 @@ private:
     unsigned int diskArr = 0;       // диски спиральных галактик по снимкам
     unsigned int gnoiseTex = 0;      // градиентный шум 256^3
     GLuint tdeTex = 0;
-    GLuint skyTex = 0;
+    GLuint skyTex = 0, cmbTex = 0;
     GLuint planetArr = 0;     // карты планет (assets/planets), слои - см. Renderer::Init
     GLuint earthArr = 0;      // Земля 4k: день с облаками и ночь
     GLuint sunMap = 0;        // карта Солнца по снимкам SDO
     GLuint galArr = 0;        // снимки галактик (Хаббл и др.) - для процедурного неба
     GLuint dsVol = 0;         // объёмы туманностей по снимкам (tools/make_deepsky_volumes.py)
+    float nebFar = 1.0f;          // 0 - камера у туманности, 1 - далеко от всех
     int dsVolN = 0, dsVolD = 1;
     int galLayers = 0;
     GLuint moonArr = 0;       // карты спутников и карликовых планет (assets/planets/moons)

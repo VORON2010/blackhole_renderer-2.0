@@ -45,6 +45,8 @@ OBJECTS = [
     ("herca", 41),
     ("qso", 42),
     ("m87", 43),
+    ("n4449", 37),
+    ("n1427a", 38),
 ]
 
 rng = np.random.default_rng(7)
@@ -234,16 +236,105 @@ def inv_tone(y):
     return (c ** (1 / 1.5)).astype(np.float32)
 
 
-# туманности, у которых настоящая глубина неизвестна: вид сбоку подгоняется под такой же
-# по характеру снимок. Остальные (оболочки, эллиптические) - по известной форме.
-SIDE = ("crab", "horse", "carina", "pillars", "orion", "veil")
+# туманности из газа: глубина по размеру деталей. Остальные (эллиптические, струи) - build()
+GAS = ("crab", "horse", "carina", "pillars", "orion", "veil", "ring", "helix", "cat", "n4449", "n1427a")
+
+
+def disc(r):
+    k = np.arange(-r, r + 1)
+    return (k[:, None] ** 2 + k[None] ** 2) <= r * r + 0.5
+
+
+def middle(name, L, rgb):
+    """Средняя поверхность облака и полутолщина оболочки (0 - оболочки нет)."""
+    cx, cy = bright_center(L, 8.0)
+    r2 = (qx - cx) ** 2 + (qy - cy) ** 2
+    zero = np.zeros((N, N), np.float32)
+    if name == "orion":
+        return 0.28 - 0.8 * np.minimum(r2, 0.8), zero          # чаша, края загнуты к нам
+    if name == "carina":
+        return 0.2 - 0.6 * np.minimum(r2, 0.8), zero
+    if name == "veil":
+        return 0.9 * ((qx + qy) * 0.7 + 0.1) ** 2 - 0.25, zero   # край огромного пузыря
+    if name in ("pillars", "horse"):
+        # тёмное облако стоит перед светящимся фоном
+        b = rgb[..., 2] - 0.6 * rgb[..., 0] if name == "pillars" else L
+        b = ndimage.gaussian_filter(b, 2.5)
+        lo, hi = np.percentile(b, [25, 80])
+        m = np.clip((b - lo) / (hi - lo + 1e-6), 0, 1)
+        return -0.18 + 0.5 * m * m * (3 - 2 * m), zero
+    if name == "crab":
+        rho2 = (qx / 0.78) ** 2 + (qy / 0.62) ** 2
+        return zero, 0.40 * np.sqrt(np.clip(1.0 - rho2, 0.0, 1.0))
+    if name in ("n4449", "n1427a"):
+        # неправильные галактики - толстые рваные облака звёзд
+        return 0.14 * noise2(16.0, 77), 0.16 * np.sqrt(np.clip(1.0 - r2 / 0.6, 0.0, 1.0))
+    a = ring_radius(L)
+    c = {"ring": 1.5, "helix": 0.75, "cat": 1.0}[name] * a
+    return zero, c * np.sqrt(np.clip(1.0 - (qx ** 2 + qy ** 2) / (1.3 * a * a), 0.0, 1.0))
+
+
+def ridges(sigma, seed, w):
+    """Трёхмерные волокна и плёнки: там, где гладкий шум проходит через ноль."""
+    n = noise3(sigma, seed)
+    return np.exp(-(n / w) ** 2)
+
+
+def gas(name, L, F, edge):
+    """Снимок делится на две части. Мелкие детали (уже 12 точек) шейдер берёт с самого
+    снимка в полном разрешении и кладёт на две изогнутые поверхности внутри облака
+    (карты глубины - в служебных слоях). Широкое свечение - облако из трёхмерных волокон:
+    сумма вдоль луча съёмки равна снимку, а сбоку видны свои волокна, а не полосы."""
+    seed = sum(map(ord, name))
+    Z, H = middle(name, L, F / (F.max() + 1e-6))
+    wave = lambda sg, k: noise2(sg, seed * 7 + k)
+    # поверхности пологие: иначе снимок на них растянется в глубину
+    Z1 = Z - H - 0.05 + 0.07 * wave(22.0, 1)
+    Z2 = Z + H + 0.09 + 0.07 * wave(22.0, 2)
+    Z1, Z2 = (np.clip(ndimage.gaussian_filter(q, 4.0), -0.62, 0.62) for q in (Z1, Z2))
+    side = np.clip(0.5 + 1.1 * wave(9.0, 3), 0, 1)
+
+    def broad_of(r):
+        o = np.stack([ndimage.grey_opening(F[..., c], footprint=disc(r)) for c in range(3)], -1)
+        return np.minimum(ndimage.gaussian_filter(o, (r * 0.45, r * 0.45, 0)), F)
+    B1 = broad_of(3)
+    warp = 0.10 * noise3(9.0, seed + 5)
+    fil = 0.28 + 0.75 * ridges(8.0, seed + 11, 0.55) * (0.4 + ridges(3.4, seed + 12, 0.6)) + 0.3 * ridges(1.8, seed + 13, 0.5)
+    fil *= np.exp(0.5 * noise3(13.0, seed + 14) + 0.3 * noise3(5.0, seed + 15))
+    # тело облака заполнено целиком: рваный эллипсоид, с любой стороны похожий на вид спереди
+    w = F.sum(-1) + 1e-6
+    w = w / w.sum()
+    mx, my = (w * qx).sum(), (w * qy).sum()
+    rad = 1.9 * np.sqrt((w * ((qx - mx) ** 2 + (qy - my) ** 2)).sum() / 2)      # видимый радиус
+    dep = {"veil": 0.45, "helix": 0.85, "ring": 1.2, "n4449": 0.7, "n1427a": 0.6}.get(name, 0.9) * rad
+    zz = zs[:, None, None]
+    Zm = np.clip(ndimage.gaussian_filter(0.5 * (Z1 + Z2), 10.0), -0.3, 0.3) * 0.6
+    ro = np.sqrt(((qx - mx) ** 2 + (qy - my) ** 2)[None] * 0.55 / rad ** 2 + ((zz - Zm) / dep) ** 2) + warp * 2.2
+    body = np.clip((1.12 - ro) / 0.55, 0, 1)
+    body = body * body * (3 - 2 * body)
+    if name in ("ring", "helix", "cat", "crab"):
+        body *= 0.45 + 0.75 * np.exp(-((ro - 0.72) / 0.24) ** 2)                   # к стенкам плотнее, но и внутри дымка
+    P = body * fil + 1e-6
+    # цвет и узор снимка в глубине смещаются турбулентностью: столбики не тянутся полосами
+    dxv = 13.0 * noise3(8.0, seed + 21) + 5.0 * noise3(3.0, seed + 22)
+    dyv = 13.0 * noise3(8.0, seed + 23) + 5.0 * noise3(3.0, seed + 24)
+    rr_, cc_ = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    at = [np.clip(rr_[None] + dyv, 0, N - 1).ravel(), np.clip(cc_[None] + dxv, 0, N - 1).ravel()]
+    V = np.zeros((D, N, N, 3), np.float32)
+    for ch in range(3):
+        soft = ndimage.gaussian_filter(B1[..., ch], 1.2)
+        g = P * (ndimage.map_coordinates(soft, at, order=1).reshape(D, N, N) + 0.02 * soft.max())
+        # сумма вдоль луча съёмки обязана быть снимком
+        V[..., ch] = g * (B1[..., ch] / np.maximum(g.sum(0) * dz, 1e-7))[None]
+    return V, B1, Z1, Z2, side
+
+
+META = 3          # служебные слои в начале объёма: глубины, широкое свечение, край
+BMAX = 6.0
 
 
 def volume(name, layer):
-    """Цветной объём [z][строка][столбец][rgb]: сумма вдоль z - снимок спереди, вдоль x -
-    такой же вид сбоку. Подгонка поочерёдным масштабированием (IPF, как в томографии),
-    начиная с формы из build() с турбулентным шумом."""
-    S = build(name, load_layer(layer))
+    """Цветной объём [z][строка][столбец][rgb]: сумма вдоль луча съёмки - ровно снимок."""
     im = Image.open(ATLAS).convert("RGB")
     w = im.size[0]
     a = np.asarray(im.crop((0, layer * w, w, (layer + 1) * w)).resize((N, N), Image.BOX), np.float32) / 255
@@ -252,35 +343,27 @@ def volume(name, layer):
     F = inv_tone(np.maximum(lum + (a - lum) * 0.85, 0) * 0.8)
     seed = sum(map(ord, name))
     rr = np.sqrt(qx ** 2 + qy ** 2) / QMAX
-    if name in SIDE:
+    meta = np.zeros((META, N, N, 3), np.float32)
+    if name in GAS:
         # рваный край вместо рамки снимка
-        e = np.clip((1.0 - rr - 0.10 * noise2(9.0, seed) - 0.04 * noise2(3.0, seed + 1)) / 0.36, 0, 1)
-        F = F * (e * e * (3 - 2 * e))[..., None]
-        nz = 0.55 * noise3(7.0, seed + 2) + 0.55 * noise3(3.0, seed + 3) + 0.4 * noise3(1.3, seed + 4)
-        S = (S + 0.25) * np.exp(0.9 * nz)
-        r3 = np.sqrt(qx[None] ** 2 + qy[None] ** 2 + zs[:, None, None] ** 2) / QMAX + 0.08 * noise3(6.0, seed + 5)
-        e = np.clip((1.05 - r3) / 0.4, 0, 1)
-        S *= e * e + 1e-5
-        # сверху облако тоже круглое и рваное, а не коробка
-        rt = np.sqrt(qx[0][None] ** 2 + zs[:, None] ** 2) / QMAX + 0.10 * noise2(12.0, seed + 6)[:D] + 0.04 * noise2(4.0, seed + 7)[:D]
-        e = np.clip((1.04 - rt) / 0.4, 0, 1)
-        top = (e * e * (3 - 2 * e))[:, None, :] + 1e-4
-    V = np.zeros((D, N, N, 3), np.float32)
-    for c in range(3):
-        v = S.copy()
-        Fc = F[..., c] + 1e-6
-        Gc = Fc[:, ::-1]                       # сбоку - отражённый снимок: суммы по строкам те же
-        for it in range(12 if name in SIDE else 1):
-            if name in SIDE:
-                g = v.sum(axis=2) * dz         # [z][строка]
-                v *= np.clip(Gc.T / np.maximum(g, 1e-9), 0, 30)[:, :, None]
-            f = v.sum(axis=0) * dz
-            v *= np.clip(Fc / np.maximum(f, 1e-9), 0, 1e5 if it == 0 else 30)[None]
-            if name in SIDE and it < 11:
-                v *= top ** 0.5
-        V[..., c] = v
+        k = 0.0 if name in ("ring", "helix", "cat", "crab") else 1.0
+        e = np.clip((1.0 - rr - k * (0.10 * noise2(9.0, seed) + 0.04 * noise2(3.0, seed + 1))) / (0.12 + 0.2 * k), 0, 1)
+        if name == "n4449":
+            # снимок обрезан кадром: край гасим по рваному эллипсу
+            q = np.sqrt((qx / 0.66) ** 2 + (qy / 0.40) ** 2) + 0.16 * noise2(10.0, seed + 3) + 0.07 * noise2(3.0, seed + 4)
+            e *= np.clip((1.15 - q) / 0.6, 0, 1)
+        e = e * e * (3 - 2 * e)
+        F = F * e[..., None]
+        V, B1, Z1, Z2, side = gas(name, load_layer(layer), F, e)
+        meta[0] = np.stack([Z1 * 0.5 / QMAX + 0.5, Z2 * 0.5 / QMAX + 0.5, side], -1)
+        meta[1] = np.clip(B1 / BMAX, 0, 1) ** (1 / 3)
+        meta[2] = np.stack([e, e * 0, e * 0], -1)
+    else:
+        V = build(name, load_layer(layer))[..., None] * F[None]
     m = float(np.percentile(V.max(axis=3), 99.98))
-    return np.clip(V / m, 0, 1) ** (1 / 3), m
+    V = np.clip(V / m, 0, 1) ** (1 / 3)
+    V[:META] = meta
+    return V, m
 
 
 def main():
@@ -294,7 +377,7 @@ def main():
         big = np.zeros((C * N, C * N, 3), np.uint8)
         for k in range(D):
             big[k // C * N:(k // C + 1) * N, k % C * N:(k % C + 1) * N] = E[k] * 255 + 0.5
-        Image.fromarray(big).save(os.path.join(OUT, name + ".jpg"), quality=90, subsampling=0)
+        Image.fromarray(big).save(os.path.join(OUT, name + ".jpg"), quality=93, subsampling=0)
         print(f"{name} {m:.4f}", flush=True)
 
 

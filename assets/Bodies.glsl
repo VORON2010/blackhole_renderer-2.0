@@ -588,6 +588,28 @@ vec3 StarLimb(int i, vec3 A, vec3 Dn, float segEnd) {
     return c * (k / 0.35) * lum * 0.85 * g_bodyM[i].w * g_bodyC[i].rgb;
 }
 
+// Издалека звезда - не шарик, а слепящая точка: диск тонет в белом ореоле с лучами.
+// Чем меньше диск на экране, тем сильнее блик.
+vec3 StarGlare(int i, vec3 A, vec3 Dn, float segEnd) {
+    vec3 C = g_bodyP[i].xyz;
+    float R = g_bodyP[i].w, D = length(C - gCamPos), aR = R / max(D, 1e-6);
+    float g = smoothstep(0.045, 0.006, aR);
+    if (g <= 0.0) return vec3(0.0);
+    float tcu = dot(C - A, Dn);
+    bool hit = tcu > segEnd && length(A + Dn * segEnd - C) < 1.02 * R;
+    if (tcu < 0.0 || (tcu > segEnd && !hit)) return vec3(0.0);
+    vec3 off = (A + Dn * tcu - C) / D;
+    float a = length(off);
+    if (a > 0.5) return vec3(0.0);
+    vec2 o = vec2(dot(off, g_volRight), dot(off, g_volUp));
+    float th = atan(o.y, o.x), core = max(aR * 1.15, gPixAng * 1.6);
+    float ray = 0.5 + 0.5 * sin(th * 19.0 + 2.5 * sin(th * 4.0)) * sin(th * 7.0 + 0.6);
+    float e = 7.0 * exp(-(a * a) / (core * core)) + 0.9 * exp(-a / 0.010) + 0.22 * ray * exp(-a / 0.030) + 0.035 * exp(-a / 0.11);
+    e += 0.30 * exp(-abs(o.y) / max(0.0012, gPixAng)) * exp(-abs(o.x) / 0.075);
+    vec3 kc = mix(KelvinToRgb(clamp(g_bodyM[i].z, 1500.0, 40000.0)), vec3(1.0), 0.45);
+    return kc * e * g;
+}
+
 // ---------- пульсары ----------
 
 // Поверхность нейтронной звезды: плотная горячая плазма с медленными течениями, к краю
@@ -2104,7 +2126,7 @@ vec4 BodiesGlow(vec4 Result, vec3 A, vec3 Dn, float segEnd, float jit) {
         }
         if (ty == BT_STAR || ty == BT_WD) {
             // край и арки считаются точно, без выборок
-            Result.rgb += (1.0 - Result.a) * StarLimb(i, A, Dn, segEnd) * gexp;
+            Result.rgb += (1.0 - Result.a) * (StarLimb(i, A, Dn, segEnd) * gexp + StarGlare(i, A, Dn, segEnd));
             if (dmin < 2.0 * g_bodyP[i].w) Result = StarLoops(i, Result, A, Dn, segEnd);
             continue;
         }

@@ -188,7 +188,7 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     // у планет ореол от bloom выглядит как вклейка - там его почти нет. Сумма весов
     // GetBloom около 10: при 0.02 добавлялось ~20% размытого кадра - ореол вокруг диска
     // и серая пелена по небу, как на снимке через грязное стекло
-    color += GetBloom(uv) * ((g_bhOn < 0.5 && g_bodyN > 0) ? 0.0015 : 0.08);
+    color += GetBloom(uv) * g_bloomK;
     
 
     

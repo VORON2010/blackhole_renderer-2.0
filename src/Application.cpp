@@ -191,6 +191,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "skyseed") { state.skySeed = (int)v; return true; }
     if (k == "fov") { state.fovDeg = v; return true; }
     if (k == "around") { state.teleportOrbit = v; return true; }
+    if (k == "near") { state.teleportNear = v; return true; }
     if (k == "goto") { state.teleportRequest = (int)v; state.skyObject = (int)v; return true; }
     // юлианская дата для Солнечной системы (ставить до bodies=4)
     if (k == "jd") { state.jd = v; return true; }
@@ -679,15 +680,20 @@ void Application::Run() {
             // объект на бесконечности: камеру ставим на том же расстоянии от дыры, но со
             // стороны объекта - дыра остаётся за спиной, и смотрим прямо на него
             float R = 0.01f;
-            skyobj::V3 d = skyobj::Dir(state.teleportRequest, state.skySeed, R);
-            int vi = state.skyVolumes ? skyobj::VolOf(state.teleportRequest) : -1;
+            int cat = state.teleportRequest - skyobj::kCount;         // объект каталога этого неба
+            if (cat >= skyobj::kRandNebN) { cat = -1; state.teleportRequest = 0; }
+            if (cat >= 0) state.skyVolumes = true;
+            skyobj::V3 d = cat >= 0 ? skyobj::Norm(skyobj::CatalogObj(cat, state.skySeed).c) : skyobj::Dir(state.teleportRequest, state.skySeed, R);
+            int vi = cat >= 0 ? 0 : (state.skyVolumes ? skyobj::VolOf(state.teleportRequest) : -1);
             if (vi >= 0) {
                 // объект стоит в пространстве: подлетаем к нему со стороны дыры
                 skyobj::VolPlace vp = skyobj::Place(skyobj::kVols[vi], state.skySeed);
+                if (cat >= 0) { skyobj::RandNeb rn = skyobj::CatalogObj(cat, state.skySeed); vp = {rn.c, rn.R, rn.axis}; }
                 // галактику видно целиком, туманность - крупно
-                int ty = skyobj::kVols[vi].type;
+                int ty = cat >= 0 ? skyobj::CatalogObj(cat, state.skySeed).type : skyobj::kVols[vi].type;
                 float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
                 if (ty == skyobj::VT_PHOTO) k = 2.1f;    // облако целиком в кадре
+                k *= state.teleportNear;
                 // orbit: обойти объект на угол вокруг вертикали (для снимков сбоку)
                 skyobj::V3 o = d * (-vp.R * k);
                 float oa = state.teleportOrbit * 0.017453293f, co = std::cos(oa), so = std::sin(oa);
@@ -699,7 +705,7 @@ void Application::Run() {
                 }
                 float pos[3] = {vp.c.x + o.x, vp.c.y + o.y, vp.c.z + o.z};
                 float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
-                PlaceCamera(pos, tgt);
+                PlaceCamera(pos, tgt); releaseFrames = frame < 5 ? 8 - frame : 3;   // первые кадры камеру сбрасывает шейдер
                 state.fovDeg = 60.0f;
                 state.skyMode = 0;
                 state.teleportRequest = -1;
@@ -712,7 +718,7 @@ void Application::Run() {
             if (!(r > 60.0f)) r = 400.0f;
             float pos[3] = {d.x * r, d.y * r, d.z * r};
             float tgt[3] = {pos[0] + d.x * 1000.0f, pos[1] + d.y * 1000.0f, pos[2] + d.z * 1000.0f};
-            PlaceCamera(pos, tgt);
+            PlaceCamera(pos, tgt); releaseFrames = frame < 5 ? 8 - frame : 3;   // первые кадры камеру сбрасывает шейдер
             // угол по горизонтали: объект занимает около 70% высоты кадра
             state.fovDeg = std::fmax(0.2f, 2.0f * R * 57.29578f * 1.45f * 1.7f);
             state.skyMode = 0;
@@ -887,8 +893,10 @@ void Application::Run() {
         else state.camSpeedEff = state.moveSpeed;
         if (state.skyVolumes && !state.realUnits) {
             // у галактики или туманности летим со скоростью по её размеру: облёт за полминуты
-            for (int i = 0; i < skyobj::kVolN; i++) {
-                skyobj::VolPlace vp = skyobj::Place(skyobj::kVols[i], state.skySeed);
+            for (int i = 0; i < skyobj::kVolN + skyobj::kRandNebN; i++) {
+                skyobj::VolPlace vp;
+                if (i < skyobj::kVolN) vp = skyobj::Place(skyobj::kVols[i], state.skySeed);
+                else { skyobj::RandNeb rn = skyobj::CatalogObj(i - skyobj::kVolN, state.skySeed); vp = {rn.c, rn.R, rn.axis}; }
                 float dx = state.camPos[0] - vp.c.x, dy = state.camPos[1] - vp.c.y, dz = state.camPos[2] - vp.c.z;
                 float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist < 4.0f * vp.R) {
