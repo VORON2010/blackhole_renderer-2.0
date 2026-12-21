@@ -913,8 +913,8 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
             int k = skyobj::RandomNebulae(state.skySeed, rn);
             for (int i = 0; i < k && nv < 32; i++, nv++) {
                 vol[nv][0] = rn[i].c.x; vol[nv][1] = rn[i].c.y; vol[nv][2] = rn[i].c.z; vol[nv][3] = rn[i].R;
-                volA[nv][0] = rn[i].A[0]; volA[nv][1] = rn[i].A[1]; volA[nv][2] = rn[i].A[2]; volA[nv][3] = (float)skyobj::VT_PHOTO;
-                volB[nv][0] = rn[i].seed; volB[nv][1] = rn[i].layer; volB[nv][2] = 0.0f; volB[nv][3] = rn[i].bright;
+                volA[nv][0] = rn[i].axis.x; volA[nv][1] = rn[i].axis.y; volA[nv][2] = rn[i].axis.z; volA[nv][3] = (float)rn[i].type;
+                volB[nv][0] = rn[i].seed; volB[nv][1] = rn[i].p1; volB[nv][2] = rn[i].p2; volB[nv][3] = rn[i].bright;
             }
         }
         glUniform1i(glGetUniformLocation(progA, "g_volN"), nv);

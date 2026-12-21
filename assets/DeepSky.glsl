@@ -107,51 +107,107 @@ void VolEllipt(vec3 p, vec4 B, int oct, inout vec3 em, inout vec3 ext) {
 }
 
 // ---------------------------------------------------------------- область HII
-// звёзды молодого скопления выдули в облаке пузырь; их ультрафиолет ионизует стенку
-// пузыря - она светится, а свет не проходит в облако глубоко. У самых горячих звёзд
-// светится кислород (бирюзовый), дальше - водород (красный). Пыль стоит лентами и
-// столбами, обращёнными к звёздам (испаряемые светом глобулы)
-vec3 HiiCluster(vec4 B) { return vec3(0.1, 0.08, -0.12) * (0.5 + fract(B.x * 0.31)); }
+// Облако молекулярного газа, в нём молодое скопление. Ультрафиолет звёзд ионизует газ,
+// пока не упрётся в плотное: там, где облако смотрит на звёзды, стоит тонкая яркая
+// кромка (фронт ионизации), за ней - тёмная пыль в тени. Поэтому свет считаем не по
+// формуле, а по тени: от точки к скоплению идём по плотности и смотрим, сколько газа
+// заслоняет звёзды. Свечение рекомбинации растёт как квадрат плотности - отсюда резкие
+// яркие края и слабое сияние разреженного газа в полости.
+// B: x - зерно, y - радиус полости, z - вид (0 Орион, 1 Карина, 2 Столпы, 3 случайная)
+vec3 HiiCluster(vec4 B) {
+    int kind = int(B.z + 0.5);
+    if (kind == 0) return vec3(0.05, -0.05, -0.28);   // Трапеция перед «чашей» облака
+    if (kind == 2) return vec3(-0.1, -0.85, -0.25);    // скопление над столбами, за кадром
+    return vec3(0.1, 0.08, -0.12) * (0.5 + fract(B.x * 0.31));
+}
 
-void VolHII(vec3 p, vec4 B, int oct, inout vec3 em, inout vec3 ext) {
+// плотность газа и пыли (0 - пусто), oct - сколько октав деталей
+float HiiDens(vec3 p, vec4 B, int oct, out float fil) {
     float seed = B.x;
-    int kind = int(B.z + 0.5);       // 0 Орион, 1 Карина, 2 Столпы
+    int kind = int(B.z + 0.5);
     vec3 sc = HiiCluster(B);
-    // повёрнуто и сдвинуто: иначе на крупном масштабе проступает период шумовой текстуры
-    vec3 q = kSkyRot * (p * 2.0) + vec3(seed * 1.7, seed * 0.6, -seed);
-    vec3 w = vec3(SkyFbmN(q, 3), SkyFbmN(q + 5.2, 3), SkyFbmN(q + 9.7, 3));
-    vec3 pw = p + 0.3 * w;
+    vec3 q = kSkyRot * (p * 1.7) + vec3(seed * 1.7, seed * 0.6, -seed);
+    // крупный вихрь сдвигает всё: облака не круглые, а рваные и вытянутые потоками
+    vec3 w = vec3(SkyFbmN(q * 0.7, 3), SkyFbmN(q * 0.7 + 5.2, 3), SkyFbmN(q * 0.7 + 9.7, 3));
+    vec3 pw = p + 0.32 * w;
+    float env = smoothstep(1.0, 0.55, length(pw)) * smoothstep(1.0, 0.8, length(p));
+    if (env <= 0.0) { fil = 0.0; return 0.0; }
+    // турбулентный газ: крупные облака + волокна на всех масштабах
+    float big = SkyFbmN(q * 1.9 + 1.6 * w, 3);
+    float det = oct > 2 ? SkyFbmN(q * 7.0 + 2.6 * w, oct) : 0.0;
+    fil = pow(SkyRidge(q * 4.2 + 3.0 * w, oct), 3.0);
+    float d = big + 0.5 * det + 0.45 * fil - 0.1;
     vec3 dv = pw - sc;
     float rs = length(dv);
-    vec3 u = dv / max(rs, 1e-4);
-    float cav = B.y * (0.8 + 0.45 * SkyFbmN(u * 2.2 + seed, 3));
-    float edge = smoothstep(1.0, 0.6, length(pw)) * smoothstep(1.0, 0.7, length(p));
-    float gas = smoothstep(-0.25, 0.55, SkyFbmN(q * 2.2 + 1.4 * w, oct)) * edge;
-    float inside = smoothstep(cav * 0.75, cav * 1.05, rs);
-    gas *= mix(0.06, 1.0, inside);
-    float lit = exp(-max(rs - cav, 0.0) / (0.12 + 0.12 * B.y));
-    float fil = 0.35 + 1.7 * pow(SkyRidge(q * 3.2 + 2.0 * w, oct), 3.0);
-    float ion = gas * lit * fil;
-    float o3w = exp(-VSq(max(rs - cav * 0.55, 0.0) / (cav * 0.55)));
-    em += (C_HA * (1.0 - 0.55 * o3w) + C_O3 * o3w * 0.75) * ion * 5.0;
-    // свет звёзд, рассеянный пылью: голубоватое отражение
-    em += vec3(0.35, 0.45, 0.75) * gas * 0.1 * exp(-rs * 2.5);
-    float dn = SkyFbmN(q * 1.5 + 7.0 + w, oct);
-    float dust = smoothstep(0.08, 0.5, dn) * edge * inside * (0.4 + 1.2 * VSq(SkyRidge(q * 2.6 + 3.0, oct)));
-    if (kind == 2) {
-        // столбы: в сферических координатах вокруг скопления пыль собрана в колонны,
-        // их вершины съедает свет, края светятся
-        float colN = SkyFbmN(u * 4.0 + seed, 3) + 0.25 * SkyFbmN(u * 13.0 + seed, 2);
-        float along = (rs - cav) / (1.0 - cav);
-        float pil = smoothstep(0.2, 0.3, colN - along * 0.25) * smoothstep(-0.05, 0.08, along) * edge;
-        float skin = smoothstep(0.12, 0.2, colN - along * 0.25) * (1.0 - smoothstep(0.22, 0.3, colN - along * 0.25));
-        dust += pil * 3.5;
-        em += (C_HA * 0.9 + vec3(1.0, 0.6, 0.3) * 0.3) * skin * smoothstep(-0.05, 0.1, along) * edge * 6.0 * lit;
+    float cav = B.y * (0.8 + 0.4 * SkyFbmN(dv / max(rs, 1e-4) * 2.2 + seed, 3));
+    float th = 0.08;
+    if (kind == 0) {
+        // Орион: звёзды стоят перед вогнутой стенкой облака, мы смотрим в чашу
+        float bowl = pw.z - sc.z - 0.12 - 0.55 * dot(pw.xy - sc.xy, pw.xy - sc.xy);
+        d += 0.55 * smoothstep(-0.05, 0.25, bowl) - 0.4;
+        th = 0.0;
+    } else if (kind == 2) {
+        // столбы: три колонны холодного газа растут из облака внизу к скоплению наверху;
+        // свет звёзд объедает их вершины, оставляя пальцы и капли (испаряющиеся глобулы)
+        float col = 0.0;
+        for (int k = 0; k < 3; k++) {
+            float fk = float(k);
+            vec3 base = vec3(-0.42 + 0.4 * fk + 0.05 * sin(seed + fk), 0.75, 0.05 * fk - 0.05);
+            vec3 tip = vec3(base.x * 0.7 + 0.04 * cos(seed * 1.3 + fk), -0.05 - (k == 0 ? 0.4 : k == 1 ? 0.15 : 0.0), base.z);
+            vec3 ba = tip - base;
+            vec3 pa = pw - base;
+            float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+            float rad = mix(0.15, 0.065, h) * (k == 0 ? 1.15 : 0.9);
+            float dd = length(pa - ba * h) - rad * (1.0 + 0.45 * SkyFbmN(pw * 9.0 + seed + fk * 5.0, 3));
+            col = max(col, smoothstep(0.03, -0.04, dd));
+        }
+        // облако, из которого они растут, и слабый газ позади
+        float floor_ = smoothstep(0.45, 0.8, pw.y + 0.15 * big);
+        float back = 0.35 * smoothstep(0.1, 0.4, pw.z) * smoothstep(-0.2, 0.6, big + 0.3 * det);
+        d = max(col * (1.0 + 0.3 * det), max(floor_ * (0.8 + 0.4 * det), back));
+        th = 0.0;
     }
-    if (kind == 1) dust *= 1.6; // в Карине пыли больше: тёмные провалы и «Замочная скважина»
-    ext += dust * vec3(8.0, 10.0, 13.0);
-    // пыль у стенки пузыря отражает свет звёзд: тёплая, коричнево-золотая
-    em += vec3(0.75, 0.5, 0.3) * min(dust, 1.5) * lit * 0.35;
+    // внутри полости газ выметен ветром звёзд
+    float inside = smoothstep(cav * 0.7, cav * 1.1, rs);
+    // резкие края облаков: плотность растёт быстрее порога шума
+    float dn = max(d - th, 0.0);
+    dn = dn * dn * 6.0 + dn * 0.6;
+    // разреженный газ полости: он ионизован насквозь и даёт ровное сияние вокруг звёзд
+    float haze = 0.06 * smoothstep(-0.4, 0.4, big + 0.5 * det) * smoothstep(cav * 1.6, cav * 0.5, rs);
+    return (dn * mix(0.03, 1.0, inside) + haze) * env;
+}
+
+void VolHII(vec3 p, vec4 B, int oct, inout vec3 em, inout vec3 ext) {
+    float fil;
+    float dens = HiiDens(p, B, oct, fil);
+    vec3 sc = HiiCluster(B);
+    vec3 toS = sc - p;
+    float L = length(toS);
+    // тень: сколько газа между точкой и скоплением (грубо, крупные формы)
+    float tau = 0.0;
+    float dummy;
+    for (int k = 1; k <= 4; k++) tau += HiiDens(p + toS * (float(k) / 5.0), B, 2, dummy);
+    tau *= L / 5.0;
+    float ion = exp(-tau * 16.0) / (1.0 + VSq(L / 0.6));
+    if (dens <= 0.0) {
+        return;
+    }
+    // излучает ионизованный газ: n^2; у горячих звёзд - кислород, дальше водород, на самой
+    // кромке - сера (густо-красная)
+    float o3w = exp(-VSq(L / (0.22 + 0.5 * B.y)));
+    float front = smoothstep(0.02, 0.4, tau) * ion * 4.0;
+    float rec = dens * dens * ion;
+    // на настоящих цветных снимках водород не алый: H-альфа с H-бета и азотом дают
+    // розово-красный, в ярком - почти белый
+    vec3 ha = vec3(1.0, 0.36, 0.42);
+    em += (ha * (1.0 - 0.6 * o3w) + vec3(0.35, 0.9, 0.78) * o3w * 0.8) * (rec * 5.0 + dens * ion * 0.8);
+    em += vec3(1.0, 0.25, 0.22) * front * dens * 0.9;
+    // нейтральный газ - это пыль: гасит свет позади, синий сильнее
+    float dust = dens * (1.0 - min(ion * 3.0, 0.9));
+    ext += dust * vec3(14.0, 17.0, 22.0);
+    // пыль отражает свет звёзд: у скопления голубоватая, в глубине - тёплая
+    float lit = exp(-tau * 4.0) / (1.0 + VSq(L / 0.45));
+    em += mix(vec3(0.75, 0.55, 0.38), vec3(0.42, 0.55, 0.95), exp(-L * 3.0)) * dust * lit * 0.7;
 }
 
 // ---------------------------------------------------------------- планетарная туманность
@@ -461,7 +517,7 @@ void DeepSky(vec3 O, vec3 d, float pix, float jit, out vec3 E, out vec3 T) {
             } else if (abs(s0) > H) continue;
             if (tb <= ta) continue;
         }
-        const int N = 40;
+        int N = type == VT_HII ? 72 : 48;
         float dt = (tb - ta) / float(N);
         float dsl = dt / R;                            // длина шага в своих единицах
         vec3 Eo = vec3(0.0);
