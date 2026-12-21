@@ -192,6 +192,18 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     
 
     
+    if (g_bhOn < 0.5 && g_bodyN == 0) {
+        // Глаз привыкает к яркости не всего кадра, а каждого места: яркое облако чуть
+        // прикрываем, тёмное приоткрываем, мелкие перепады не трогаем. Среднее по округе
+        // берём из уровней свечения, широких, чтобы у края не было каймы.
+        vec3 ls = Grab(uv, 5.0, CalcOffset(4.0)) + Grab(uv, 6.0, CalcOffset(5.0)) + Grab(uv, 7.0, CalcOffset(6.0));
+        float la = max(dot(ls, vec3(0.2126, 0.7152, 0.0722)) / 3.0, 0.0);
+        color *= clamp(pow((la + 0.03) / 0.20, -0.22), 0.66, 1.06);
+        // и местный контраст: волокно против своей ближней округи, иначе вблизи газ - мыло
+        float ln_ = dot(Grab(uv, 3.0, CalcOffset(2.0)) + Grab(uv, 4.0, CalcOffset(3.0)), vec3(0.2126, 0.7152, 0.0722)) * 0.5;
+        float lp = dot(max(color, 0.0), vec3(0.2126, 0.7152, 0.0722));
+        color *= clamp(pow((lp + 0.03) / (max(ln_, 0.0) + 0.03), 0.42), 0.50, 1.40);
+    }
     vec3 hdr = max(color, 0.0);
     color = pow(color, vec3(1.5));
     color = color / (1.0 + color);
@@ -200,6 +212,18 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     
     color = mix(color, color * color * (3.0 - 2.0 * color), vec3(1.0));
     color = pow(color, vec3(1.3, 1.20, 1.0));    
+    if (g_bhOn < 0.5 && g_bodyN == 0) {
+        // Плёночная кривая по яркости с мягким плечом: белого среза нет, самое яркое
+        // теряет насыщенность, а не упирается каналом в потолок
+        float Y = dot(hdr, vec3(0.2126, 0.7152, 0.0722)) * 0.72;
+        float y = Y * (2.51 * Y + 0.03) / (Y * (2.43 * Y + 0.59) + 0.14);
+        vec3 h = hdr * (0.72 * y / max(Y, 1e-6));
+        h = mix(h, vec3(y), 0.40 * smoothstep(0.65, 1.0, y));
+        float m = max(max(h.r, h.g), h.b);
+        if (m > 0.80) { float k = (0.80 + 0.18 * (1.0 - exp(-(m - 0.80) / 0.18))) / m; h = mix(h * k, vec3(dot(h, vec3(0.333)) * k), 0.35 * smoothstep(0.80, 1.8, m)); }
+        // половина прежней кривой: цвет туманностей остаётся знакомым
+        color = mix(color, pow(max(h, 0.0), vec3(1.4286)), 0.30);
+    }
     if (g_bhOn < 0.5 && g_bodyN > 0) {
         // звёзды и планеты без дыры: та же кривая, но по яркости, оттенок не трогаем.
         // Иначе каждый канал гнётся сам по себе и Марс с пустынями становятся кислотными.

@@ -372,7 +372,7 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
     // мелкому на экране облаку сто шагов не нужны
     float far_ = smoothstep(1.0, 5.0, log2(max(pix * length(lo) / length(ld) / R * 400.0, 1.0)));
     float span = (t1 - t0) * length(ld);
-    int N = int(mix(g_turbo == 1 ? 80.0 : 260.0, 24.0, far_) * clamp(span / 1.6, 0.35, 1.0));
+    int N = int(mix(g_turbo == 1 ? 64.0 : (g_camMoving > 0.5 ? 130.0 : 260.0), 24.0, far_) * clamp(span / 1.6, 0.35, 1.0));
     float dt = (t1 - t0) / float(N), dsl = dt / R;
     if (slot == 11) gain *= 0.10;
     float bright = B.w / 0.8;
@@ -450,6 +450,10 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
         else {
             // мелочь тоньше точек объёма: каждый слой повёрнут по-своему, чтобы решётки не складывались
             float k1 = 1.0 - smoothstep(0.006, 0.02, px), k2 = 1.0 - smoothstep(0.0025, 0.009, px), k3 = 1.0 - smoothstep(0.0009, 0.0035, px);
+            // где света почти нет, мелочь всё равно не видна - не считаем её
+            float seen = max(e.r, max(e.g, e.b)) * gain * dsl * To.g + (solid || cls == 0 ? 1.0 : du * dsl);
+            if (seen < 2.5e-4) { k2 = 0.0; k3 = 0.0; if (seen < 6e-5 && cls != 8) k1 = 0.0; }
+            if (solid && sf.x > 0.10) { k2 = 0.0; k3 = 0.0; }
             const mat3 Q = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
             vec3 pn = p;
             float amp = cls == 0 || cls == 8 ? 0.0 : (cls == 7 ? 0.35 : (solid ? 0.35 : 0.6));

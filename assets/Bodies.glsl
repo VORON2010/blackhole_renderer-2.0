@@ -287,7 +287,13 @@ vec3 StarSurface(int i, vec3 n, float mu, float g, float fp) {
         I = a * (0.85 + 0.35 * pow(1.0 - mu, 2.0));
         // холодные звёзды пятнистее; горячие гладкие: только потемнение к краю и слабые разводы
         if (T < 4200.0) I *= mix(1.0, 0.45 + 0.9 * smoothstep(-0.35, 0.25, GFbmL(q * 3.0 + o, 4, fp * 3.0)), smoothstep(4200.0, 3300.0, T));
-        float calm = (0.16 + 1.05 * pow(max(mu, 0.0), 0.75)) * (1.0 + 0.10 * GFbmL(GWarp(q * 5.0 + o + t * 0.3, 0.8), 5, fp * 5.0) + 0.05 * fl);
+        float calm = (0.10 + 1.02 * pow(max(mu, 0.0), 0.85)) * (1.0 + 0.10 * GFbmL(GWarp(q * 5.0 + o + t * 0.3, 0.8), 5, fp * 5.0) + 0.05 * fl);
+        // железная зона горячих звёзд бурлит под поверхностью: крупные вихри и мелкая зернь,
+        // к краю контраст гаснет вместе со светом
+        vec3 qh = GWarp(q * 3.2 + o + vec3(0.0, t * 0.4, 0.0), 1.3);
+        float hv = GFbmL(qh * 2.0, 6, fp * 7.0), hr = 1.0 - abs(GFbmL(qh * 3.5 + 7.0, 5, fp * 11.0));
+        float hg = GFbmL(GWarp(q * 38.0 + o, 0.9), 4, fp * 38.0);
+        calm *= 1.0 + (0.42 * hv + 0.32 * (hr - 0.80) + 0.16 * hg) * (0.35 + 0.65 * mu);
         I = mix(calm, I, actS);
     } else {
         float hm = sm.g * 255.0 / 200.0;
@@ -710,10 +716,10 @@ vec3 PulsarSurface(int i, vec3 n, float mu, float g) {
         // после звездотрясения шов разгорается и остывает
         vec3 qc = GWarp(q * 2.4, 0.35);
         vec2 pl = Worley3(qc);
-        float seam = 1.0 - smoothstep(0.0, 0.035, pl.y - pl.x);
+        float seam = 1.0 - smoothstep(0.0, 0.012 + 0.030 * (0.5 + 0.5 * GNoise(q * 9.0)), pl.y - pl.x);
         float hot = 0.5 + 0.5 * GNoise(q * 1.7 + vec3(0.0, t * 0.25, 5.0));
         hot = smoothstep(0.45, 0.85, hot);
-        I += seam * (0.05 + 0.9 * hot) + 0.18 * hot * exp(-(pl.y - pl.x) * 9.0);
+        I += seam * (0.03 + 0.55 * hot) + 0.22 * hot * exp(-(pl.y - pl.x) * 9.0);
     }
     I *= 1.25;
     vec3 col = mix(c0, c1, smoothstep(0.15, 0.55, I));
@@ -756,7 +762,7 @@ vec3 PulsarGlow(int i, vec3 d, float r) {
             if (mag) strand *= 0.6 + 0.4 * (0.5 + 0.5 * GNoise(vec3(L * 0.9, ph * 2.0, t * 0.6)));
             // плотность падает как поле ~ 1/r^3, к краю магнитосферы мягко гаснет
             float dens = strand * pow(R / r, 2.2) * smoothstep(Lmax * 1.5, Lmax * 0.6, L) * smoothstep(1.05 * R, 1.6 * R, L);
-            col += (mag ? vec3(0.62, 0.48, 1.0) : vec3(0.48, 0.64, 1.0)) * dens * g_bodyF[i].x * 0.55 / R;
+            col += (mag ? vec3(0.62, 0.48, 1.0) : vec3(0.48, 0.64, 1.0)) * dens * g_bodyF[i].x * (mag ? 0.26 : 0.40) / R;
         }
     }
 
@@ -1601,6 +1607,16 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     }
     // свет звёзд и отражённый свет соседей: ночная сторона не совсем чёрная
     col += alb * length(E) * 0.0025 * Tv;
+    if (look == 2) {
+        // лунная ночь: видны облака и берега, под овалом сияния они зеленеют
+        float nt = smoothstep(0.05, -0.20, mu0);
+        vec3 S = g_bodyS[i].xyz, e1 = g_bodyX[i].xyz, e2 = cross(S, e1);
+        vec3 Mq = cos(1.4084) * (cos(-1.2688) * e1 + sin(-1.2688) * e2) + sin(1.4084) * S;
+        float cl0 = acos(clamp(abs(dot(n, BodyRot(Mq, S, g_bodyS[i].w))), 0.0, 1.0));
+        vec3 sc = mix(alb, vec3(0.75), cl);
+        col += sc * length(E) * nt * (vec3(0.70, 0.85, 1.15) * 0.020 * (0.35 + 0.65 * max(dot(nN, normalize(S + 0.8 * e2)), 0.0))
+             + vec3(0.10, 0.85, 0.36) * 0.016 * exp(-pow((cl0 - 0.375) / 0.065, 2.0))) * Tv;
+    }
     // лава светится и сквозь ночь; через облака - размыто
     col += em * Tv * (1.0 - 0.6 * cl);
     // свет диска дыры
