@@ -230,6 +230,7 @@ bool Application::ApplySet(const char* kv) {
     if (k == "viewphase") { viewPhase = v; return true; }
     if (k == "viewdist") { viewDist = v; return true; }
     if (k == "viewup") { viewUp = v; return true; }
+    if (k == "viewaim") { viewAim = v; return true; }        // на сколько радиусов поднять прицел: вид на горизонт с низкой орбиты
     if (k == "lookat") { lookAt = (int)v; return true; }
     if (k == "gw") { state.gwShow = v > 0.5f; return true; }
     if (k == "gwsheet") { state.gwSheet = v; return true; }
@@ -863,7 +864,13 @@ void Application::Run() {
                     double dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
                     float p[3];
                     for (int i = 0; i < 3; i++) p[i] = c[i] + (float)(dir[i] / dl) * D;
-                    PlaceCamera(p, c); releaseFrames = 3;
+                    float tg[3] = {c[0], c[1], c[2]};
+                    if (viewAim != 0.0f) {
+                        double uy = dir[1] / dl, n[3] = {-dir[0] / dl * uy, 1.0 - uy * uy, -dir[2] / dl * uy};
+                        double nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) + 1e-12;
+                        for (int i = 0; i < 3; i++) tg[i] += (float)(n[i] / nl * viewAim * b.radius);
+                    }
+                    PlaceCamera(p, tg); releaseFrames = 3;
                     vi = -100;
                 }
             } else if (!state.bodies.empty()) {
@@ -883,7 +890,8 @@ void Application::Run() {
                 D = std::fmax(1.25f * ext, 14.0f);
             }
             if (vi != -100) {
-                float p[3] = {c[0] + 0.32f * D, c[1] + 0.3f * D, c[2] + 0.9f * D};
+                float va = viewPhase >= 0.0f ? viewPhase * 0.0174533f : 0.3419f;      // облёт вокруг вертикали
+                float p[3] = {c[0] + 0.955f * D * std::sin(va), c[1] + 0.3f * D, c[2] + 0.955f * D * std::cos(va)};
                 PlaceCamera(p, c); releaseFrames = 3;
             }
         }

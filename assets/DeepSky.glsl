@@ -110,7 +110,7 @@ void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     if (irr) z -= 0.11 * SkyFbmN(vec3(p.xy * 2.6, B.x), 2) + 0.05 * SkyFbmN(vec3(p.xy * 9.0, B.x + 3.0), 2);
     if (irr) m.rgb *= clamp(1.0 + 1.5 * SkyFbmN(vec3(p.xy, p.z * 1.6) * 7.0 + B.x, 3), 0.25, 2.2);   // клочья и в глубину
     // диск тоньше к краю: ребром галактика - чечевица, а не доска
-    float zH = irr ? 0.13 * sqrt(max(1.0 - r * r, 0.02)) : 0.0085 * (1.0 - 0.45 * r);
+    float zH = irr ? 0.13 * sqrt(max(1.0 - r * r, 0.02)) : 0.0085 * (1.0 - 0.45 * r) * (0.75 + 0.9 * fract(float(kind) * 0.381 + 0.13));
     float thin = exp(-abs(z) / zH) / (2.0 * zH);
     float bw = hoag ? 0.24 : 0.15;                     // размер балджа
     float zB = irr ? 0.22 * sqrt(max(1.0 - r * r, 0.02)) : 0.034 * (1.0 - 0.72 * r) + 0.05 * exp(-VSq(r / bw));
@@ -139,7 +139,7 @@ void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     if (hoag) { bs = 1.0; hb = 0.060; }
     float cut = 1.0 - min(bs, 0.92) * exp(-VSq(r / (hb * 1.9)));
     if (hoag) cut = smoothstep(0.30, 0.42, r);
-    em += (c * (1.0 - fb) * thin * slant + cs * fb * thick * mix(slant, 1.0, exp(-VSq(r / (bw * 1.3))) * 0.8)) * cut;
+    em += (c * (1.0 - fb) * thin * slant + cs * fb * thick * mix(slant, 1.0, exp(-VSq(r / (bw * 1.3))) * 0.8)) * cut * mix(1.0, 0.42, 1.0 - smoothstep(0.02, 0.30, gGalCos));   // вдоль плоскости луч собирает больше света: не даём выгореть
     float rb = length(vec3(p.xy, p.z / gBulge.z));
     if (bs > 0.0 && rb < 0.45) em += (hoag ? vec3(1.0, 0.80, 0.50) * max(gBulgeC.r, 0.35) : gBulgeC) * bs * exp(-rb / hb) / (2.0 * hb * gBulge.z) * smoothstep(0.45, 0.25, rb);
     // слой пыли рваный: клочья, просветы, выбросы над плоскостью; к краю диска сходит на нет
@@ -153,8 +153,10 @@ void VolSpiral(vec3 p, vec4 B, inout vec3 em, inout vec3 ext) {
     }
     float zd = (0.0035 + 0.006 * r) * (1.0 + 0.9 * w) * (irr ? 5.0 : 1.0);
     zd = max(zd, 0.0015);
+    // полоса не по линейке: вспучивается и рвётся на облака
+    z -= side * (0.0045 + 0.004 * r) * 1.6 * SkyFbmN(vec3(p.xy * 6.0, B.x + 2.0), 2);
     float tau = 0.45 * m.a + 0.62 * side * smoothstep(0.004, 0.06, dot(sm, vec3(0.3, 0.55, 0.15)));
-    tau *= (0.35 + 1.6 * smoothstep(-0.25, 0.5, w)) * smoothstep(0.92, 0.45, r) * mix(0.34, 1.0, smoothstep(0.0, 0.35, gGalCos));
+    tau *= mix(0.35 + 1.6 * smoothstep(-0.25, 0.5, w), 0.06 + 3.2 * VSq(smoothstep(-0.20, 0.60, w)), side) * smoothstep(0.92, 0.45, r) * mix(0.34, 1.0, smoothstep(0.0, 0.35, gGalCos));
     tau *= mix(1.0, 0.45, smoothstep(0.08, 0.25, gGalCos) * (1.0 - smoothstep(0.35, 0.6, gGalCos)));   // под углом пыль уже видна на снимке
     if (hoag) tau *= smoothstep(0.35, 0.5, r) * 0.5;
     ext += vec3(0.80, 1.0, 1.28) * tau * exp(-VSq(z / zd)) / (zd * 1.7725);
@@ -471,7 +473,7 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
             if (irrG) e *= clamp(exp(0.6 * n1 + 1.2 * n2 + 1.6 * n3), 0.08, 3.0);
             else {
                 if (amp > 0.0) e *= clamp(exp(amp * rid), 0.08, 3.0);
-                if (solid) sf.x += 0.030 * n0 + (slot == 3 ? 0.75 : 0.5) * (0.014 * abs(n1) + 0.007 * abs(n2) + 0.003 * abs(n3) - 0.004);       // крупные складки, мелочи немного
+                if (solid) sf.x += 0.030 * n0 + (slot == 3 ? 0.55 : 0.22) * (0.014 * abs(n1) + 0.007 * abs(n2) + 0.003 * abs(n3) - 0.004);       // крупные складки, мелочи немного
                 else sf += 0.010 * n1 * vec3(1.0, -0.8, 0.9) + 0.0055 * n2 * vec3(-0.9, 1.0, 0.8) + 0.0026 * n3;
                 if (!have) sPrev = sf;
                 vec3 S = Sheet(sPrev, sf, wS, px);
@@ -498,6 +500,8 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
                     src = vec3(0.016, 0.007, 0.006) * ins;
                 } else {
                     // твёрдое тело: пыль, освещённая звездой сверху, с тонкой испаряющейся кромкой
+                    // край рваный: шум сильнее у поверхности, вглубь тело сплошное
+                    sf.x += 0.009 * (0.7 * n0 + n1 + 0.8 * n2) * smoothstep(-0.03, 0.0, sf.x);
                     float d = smoothstep(0.004 + px, -0.004 - px, sf.x), out_ = max(sf.x, 0.0);
                     float lit = clamp(sf.y / 0.24 + 0.5, 0.0, 1.0);
                     if (d > 0.02 && To.g > 0.03) {
@@ -506,10 +510,18 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
                         float ahead = textureLod(g_dsSurf, vec3(ua.xy, (A.x - (A.x > 14.5 ? 6.0 : 0.0) + clamp(ua.z, 0.01, 0.99)) / SURF_N), 0.0).r * 0.24 - 0.12;
                         lit *= clamp(0.35 + 0.75 * (ahead - sf.x) / 0.022, 0.05, 1.1);
                     }
+                    // тень не чёрная: её подсвечивает газ позади, и видна крупная лепка тела
+                    float amb = 0.0;
+                    if (d > 0.02 && To.g > 0.03) {
+                        vec3 ub = u + normalize(vec3(-0.45, 0.35, 0.55) - 0.9 * ld / max(length(ld), 1e-5)) * 0.030 * PH_S * 0.5;
+                        float s2 = textureLod(g_dsSurf, vec3(ub.xy, (A.x - (A.x > 14.5 ? 6.0 : 0.0) + clamp(ub.z, 0.01, 0.99)) / SURF_N), 0.0).r * 0.24 - 0.12;
+                        amb = clamp(0.25 + 0.9 * (s2 - sf.x) / 0.030, 0.0, 1.2);
+                    }
                     float grain = clamp(1.0 + 0.5 * n0 + lit * (0.6 * n1 + 0.4 * n2 + 0.3 * n3), 0.45, 1.5);   // в тени фактуры не видно
-                    e *= (0.6 + 4.0 * S.z) * (1.0 - d);
-                    du = 90.0 * d + (3.0 + 4.0 * max(n0 + n1, 0.0)) * exp(-out_ / 0.028);      // край размыт: пыль сходит на нет бахромой
+                    e *= (slot == 1 ? 0.95 + 0.7 * S.z : 0.85 + 1.4 * S.z) * (1.0 - d);
+                    du = mix(16.0, 90.0, smoothstep(0.0, -0.022, sf.x)) * d + (1.5 + 7.0 * max(0.6 * n0 + n1 + 0.7 * n2, 0.0)) * exp(-out_ / 0.034);      // край размыт: пыль сходит на нет бахромой
                     src = (slot == 3 ? mix(vec3(0.050, 0.022, 0.020), vec3(0.66, 0.42, 0.20), lit) : mix(vec3(0.034, 0.016, 0.018), vec3(0.42, 0.25, 0.19), lit)) * grain * d;
+                    src += (slot == 3 ? vec3(0.055, 0.052, 0.060) : vec3(0.085, 0.034, 0.038)) * amb * amb * (1.0 + 0.8 * n0) * d;
                     own = (slot == 3 ? vec3(9.0, 7.6, 3.6) : vec3(6.0, 2.6, 2.2)) * lit * S.x * (1.0 - d * 0.5);
                 }
                 sPrev = sf; have = true;

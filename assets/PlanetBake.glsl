@@ -548,7 +548,15 @@ float Clouds(vec3 q, float cover, float sub) {
         // пояса и циклоны остаются на своих широтах)
         mat3 R1 = RotY(SU(220.0) * 2.0 * PI);
         vec3 q1 = R1 * vec3(q.x, SU(221.0) < 0.5 ? q.y : -q.y, q.z);
-        q1 = normalize(q1 + 0.02 * vec3(Noise(q * 4.0 + SO + 2.0), Noise(q * 4.0 + SO + 9.0), Noise(q * 4.0 + SO + 5.0)));
+        // своя погода: снимок сильно гнём крупным шумом и закручиваем в нескольких вихрях
+        q1 = normalize(q1 + 0.16 * vec3(Noise(q * 2.3 + SO + 2.0), 0.6 * Noise(q * 2.3 + SO + 9.0), Noise(q * 2.3 + SO + 5.0))
+                          + 0.035 * vec3(Noise(q * 9.0 + SO + 1.0), Noise(q * 9.0 + SO + 4.0), Noise(q * 9.0 + SO + 7.0)));
+        for (int k = 0; k < 5; k++) {
+            float fk = float(k), hs = SU(230.0 + fk) < 0.5 ? -1.0 : 1.0, cl = (0.35 + 0.6 * SU(235.0 + fk)) * hs, cn = 6.2831853 * SU(240.0 + fk);
+            vec3 cc = vec3(cos(cl) * cos(cn), sin(cl), -cos(cl) * sin(cn));
+            float r = 0.05 + 0.13 * SU(245.0 + fk), dd = acos(clamp(dot(q1, cc), -1.0, 1.0)), a = hs * 2.6 * exp(-dd / r);
+            q1 = normalize(q1 * cos(a) + cross(cc, q1) * sin(a) + cc * dot(cc, q1) * (1.0 - cos(a)));
+        }
         float c = textureLod(u_earth, vec3(UVof(q1), 0.0), 0.5).a;
         // для пасмурных - второй снимок поверх (другой поворот)
         if (cover > 0.7) {
