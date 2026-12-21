@@ -78,6 +78,7 @@ private:
     struct View { std::string out; float p[3], l[3], fov; std::vector<std::string> sets; };
     std::vector<View> views;
     int viewIdx = -1, viewT = 0, viewHold = 8;
+    int quietMs = 0;              // --quiet N: пауза между кадрами, чтобы съёмка не мешала другим программам
     bool LoadViews(const char* path);
     bool LoadCamPath(const char* path);
     void ApplyCamPath(float t);

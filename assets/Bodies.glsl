@@ -1134,12 +1134,12 @@ bool RealMap(int look, float sd, float teq, out RMap m) {
         float u = SeedU(sd, 50.0), v = SeedU(sd, 51.0);
         // только тела с измеренным рельефом: Луна, Меркурий, Церера, Веста, Харон
         if (look == 10) RMapBody(m, u < 0.10 ? 0 : (u < 0.55 ? 1 : (u < 0.80 ? 3 : (u < 0.90 ? 4 : 1))));
-        else if (look == 11) RMapBody(m, u < 0.75 ? 5 : 14);
+        else if (look == 11) RMapBody(m, 5);                        // Марс; у Титана полюса не сняты
         else if (look == 14) RMapBody(m, u < 0.5 ? 0 : 1);           // остывшая корка с рельефом Луны или Меркурия
-        else if (look == 28) RMapBody(m, u < 0.45 ? 11 : (u < 0.8 ? 15 : 7));   // замёрзший океан: Европа, Энцелад, Плутон
+        else if (look == 28) RMapBody(m, u < 0.55 ? 11 : 15);   // замёрзший океан: Европа, Энцелад (у Плутона юг не снят)
         else {
             int c = int(u * 10.99);
-            RMapBody(m, c < 1 ? 7 : (c < 3 ? 12 : (c < 5 ? 18 : (c == 5 ? 11 : (c == 6 ? 15 : (c == 7 ? 19 : (c == 8 ? 20 : 1)))))));
+            RMapBody(m, c < 1 ? 15 : (c < 3 ? 12 : (c < 5 ? 18 : (c == 5 ? 11 : (c == 6 ? 15 : (c == 7 ? 19 : (c == 8 ? 20 : 1)))))));
         }
         m.flip = vec2(SeedU(sd, 52.0) < 0.5 ? -1.0 : 1.0, SeedU(sd, 53.0) < 0.5 ? -1.0 : 1.0);
         m.off = SeedU(sd, 54.0);
@@ -1350,6 +1350,22 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         float det = clamp(-lod * 0.45, 0.0, 1.0);
         vec2 sl = vec2(0.0);
         if (rm.rel > -0.5) sl = ReliefSlope(textureLod(g_relief, vec3(mu_, rm.rel), lod).rg) * rm.k * rm.flip * vec2(1.0, 1.0);
+        if ((look == 10 || look == 13 || look == 14) && (rm.lay == 100.0 || rm.lay == 102.0 || rm.lay < 20.0)) {
+            // чужой мир не должен быть узнаваемой Луной: поверх его карты ложится вторая,
+            // от другого тела и с другим поворотом - и пятнами, и кратерами
+            float o2 = rm.lay == 102.0 ? 0.0 : 2.0;
+            vec2 u2 = vec2(uv.x + SeedU(sd, 58.0), SeedU(sd, 59.0) < 0.5 ? uv.y : 1.0 - uv.y);
+            vec3 b2 = textureLod(g_planets, vec3(u2, o2), lod).rgb;
+            float m2 = dot(textureLod(g_planets, vec3(u2, o2), 9.0).rgb, vec3(0.3333));
+            float r2 = clamp(dot(b2, vec3(0.3333)) / max(m2, 0.01), 0.3, 2.2);
+            // тёмные моря Луны - главная примета: приглушаем крупные пятна, мелкое оставляем
+            if (rm.lay == 100.0) {
+                float big = dot(RMapAlb(rm, mu_, max(lod, 6.5)), vec3(0.3333)) * dot(rm.tint, vec3(0.3333));
+                alb *= mix(1.0, clamp(ml / max(big, 0.01), 0.6, 2.2), 0.6);
+            }
+            alb *= mix(1.0, r2, 0.55);
+            sl += ReliefSlope(textureLod(g_relief, vec3(u2, o2), lod).rg) * 1.1 * (u2.y == uv.y ? vec2(1.0) : vec2(1.0, -1.0));
+        }
         if (det > 0.0 && look != 21 && rm.lay < 199.0) {
             for (int o = 0; o < DYN(2); o++) {
                 float fr = o == 0 ? 11.0 : 83.0;

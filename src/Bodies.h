@@ -1273,7 +1273,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         if (Emits(b)) target = 1.0 / std::fmax(StarRadiance(b), 0.05);
         else if (b.type == Planet) {
             double E; int li = MainLight(s, b.pos, subj, E);
-            target = E > 0.0 ? 1.05 / E : 1.0;
+            target = E > 0.0 ? 1.22 / E : 1.0;
             // глаз подстраивается и под то, насколько тело светлое: тёмный Титан под
             // дымкой (альбедо 0.22) и Фобос не должны выглядеть провалом
             double dim = b.look == LTitan ? 2.2 : (b.look == LCallisto ? 1.4 : 1.0);

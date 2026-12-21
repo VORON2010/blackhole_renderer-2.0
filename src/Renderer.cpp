@@ -1134,6 +1134,21 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
             }
             nv = m > 0 ? m : 1;                                                // ноль включил бы старый плоский фон
         }
+        // от ближних к дальним: шейдер складывает их по порядку, и ближнее облако закрывает
+        // то, что за ним
+        {
+            int ord[48]; float D[48];
+            for (int i = 0; i < nv; i++) {
+                ord[i] = i; D[i] = 0.0f;
+                for (int k = 0; k < 3; k++) { float d = vol[i][k] - state.camPos[k]; D[i] += d * d; }
+            }
+            std::sort(ord, ord + nv, [&](int a, int b) { return D[a] < D[b]; });
+            float tmp[48][4];
+            for (auto* arr : {vol, volA, volB}) {
+                for (int i = 0; i < nv; i++) for (int k = 0; k < 4; k++) tmp[i][k] = arr[ord[i]][k];
+                std::memcpy(arr, tmp, sizeof(float) * 4 * nv);
+            }
+        }
         glUniform1i(glGetUniformLocation(progA, "g_volN"), nv);
         glUniform4fv(glGetUniformLocation(progA, "g_vol"), 48, &vol[0][0]);
         glUniform4fv(glGetUniformLocation(progA, "g_volA"), 48, &volA[0][0]);

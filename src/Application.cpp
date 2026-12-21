@@ -1,4 +1,6 @@
 #include "Application.h"
+#include <thread>
+#include <chrono>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <iostream>
@@ -290,6 +292,7 @@ bool Application::ParseArgs(int argc, char** argv) {
         else if (!std::strcmp(a, "--warm") && n) { seqWarm = std::atoi(n); i++; }
         else if (!std::strcmp(a, "--gallery") && n) { galleryDir = n; i++; }
         else if (!std::strcmp(a, "--views") && n) { if (!LoadViews(n)) std::cerr << "bad views " << n << "\n"; i++; }
+        else if (!std::strcmp(a, "--quiet") && n) { quietMs = std::atoi(n); i++; }
         else if (!std::strcmp(a, "--hold") && n) { viewHold = std::atoi(n); i++; }
         else if (!std::strcmp(a, "--gn") && n) { galleryN = std::atoi(n); i++; }
         else if (!std::strcmp(a, "--gseed") && n) { gallerySeed = std::atoi(n); i++; }
@@ -1097,6 +1100,7 @@ void Application::Run() {
         if (state.captureImGui) renderer.CheckAndRecordVideo(state, dt);
         
         glfwSwapBuffers(window);
+        if (quietMs > 0) { glFinish(); std::this_thread::sleep_for(std::chrono::milliseconds(quietMs)); }
         frame++;
     }
 }
