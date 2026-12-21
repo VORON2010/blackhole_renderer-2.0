@@ -11,11 +11,11 @@
 <table>
 <tr>
 <td><img width="420" src="media/disk.gif" alt="Вращение диска"></td>
-<td><img width="420" src="media/pillars.png" alt="Столпы Творения"></td>
+<td><img width="420" src="media/helix.png" alt="Туманность Улитка"></td>
 </tr>
 <tr>
 <td align="center">Диск крутится по Кеплеру, доплер и красное смещение</td>
-<td align="center">Столпы Творения, объёмные</td>
+<td align="center">Туманность Улитка, объёмная</td>
 </tr>
 <tr>
 <td><img width="420" src="media/static_eat.gif" alt="Звезда отдаёт газ дыре"></td>
