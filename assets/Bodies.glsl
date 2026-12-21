@@ -104,6 +104,17 @@ vec3 FilterRamp(float x) {
     return c * (0.35 + 0.65 * min(x, 1.6));
 }
 
+// Палитра фильтра снята с Солнца. У других звёзд сдвигаем её к их температуре: красный
+// карлик - багровый, голубой гигант - голубой, яркие места уходят в белый.
+vec3 StarHue(int i, vec3 c) {
+    float T = g_bodyM[i].z, w = clamp(abs(log(T / 5778.0)) * 3.5, 0.0, 1.0);
+    if (w < 0.02) return c;
+    vec3 kc = KelvinToRgb(clamp(T, 1500.0, 40000.0));
+    kc *= kc * kc;
+    float L = dot(c, vec3(0.5, 0.4, 0.1));
+    return mix(c, mix(kc / max(kc.r, kc.b), vec3(1.0), 0.75 * smoothstep(0.25, 1.1, L)) * L * 1.6, w);
+}
+
 // ---------- Солнце по снимкам SDO ----------
 // g_sunMap - карта всей сферы, собранная из четырёх снимков SDO (май 2024, NASA):
 // R - хромосфера в 304 А (корень из I/4, где 1 - средний уровень), G - фотосфера HMI
@@ -279,7 +290,7 @@ vec3 StarSurface(int i, vec3 n, float mu, float g, float fp) {
     vec3 col;
     if (filt) {
         col = FilterRamp(pow(max(I, 0.0), 1.25) * 0.52);
-        col *= mix(vec3(1.0), normalize(KelvinToRgb(clamp(T, 2000.0, 40000.0)) + 0.4) * 1.6, 0.25);
+        col = StarHue(i, col);
     } else {
         // потемнение к краю: у Солнца u ~ 0.6 в видимом свете; цвет по температуре
         float limb = 1.0 - (wd ? 0.35 : 0.6) * (1.0 - sqrt(max(mu, 0.0)));
@@ -541,7 +552,7 @@ vec4 StarLoops(int i, vec4 Result, vec3 A, vec3 Dn, float segEnd) {
         }
     }
     vec3 em;
-    if (filt) em = PlasmaRamp(Ip * 1.1) + PlasmaRamp(Ih * 0.6) * vec3(1.0, 1.05, 1.15) + PlasmaRamp(Ig * 0.5) * 0.6;
+    if (filt) em = StarHue(i, PlasmaRamp(Ip * 1.1) + PlasmaRamp(Ih * 0.6) * vec3(1.0, 1.05, 1.15) + PlasmaRamp(Ig * 0.5) * 0.6);
     else em = (vec3(1.0, 0.36, 0.45) * Ip * 0.3 + vec3(1.0, 0.6, 0.65) * Ih * 0.12 + vec3(1.0, 0.8, 0.7) * Ig * 0.04);
     Result.rgb += (1.0 - Result.a) * em * act * scale;
     Result.a += (1.0 - Result.a) * (1.0 - exp(-tauAll));
@@ -578,7 +589,7 @@ vec3 StarLimb(int i, vec3 A, vec3 Dn, float segEnd) {
     float puff = GFbmL(vec3(nd * 7.0) + nd * (log(1.0 + 9.0 * x) * 2.2 - STAR_T * 0.05), 3, 0.0);
     corona *= max(0.25, 1.0 + 1.1 * puff);
     vec3 c;
-    if (StarFiltered(i)) c = vec3(1.0, 0.32, 0.06) * chrom * 0.9 + vec3(1.0, 0.45, 0.15) * corona;
+    if (StarFiltered(i)) c = StarHue(i, vec3(1.0, 0.32, 0.06) * chrom * 0.9 + vec3(1.0, 0.45, 0.15) * corona);
     else {
         vec3 kc = KelvinToRgb(clamp(g_bodyM[i].z, 1500.0, 40000.0));
         // глазом хромосфера видна только розовой каймой

@@ -1058,7 +1058,9 @@ inline void RingGiant(SimulationState& s) {
     s.bodies.push_back(st);
     double a = 3.9 * kAU, ang = 0.6;
     double p[3] = {a * std::cos(ang), 0.0, a * std::sin(ang)};
-    Body b = MakeByMass(20.0 * 317.8, 14071u, Teq(s, p, -1));
+    // по массе это уже коричневый карлик, но рисуем планетой: иначе не будет ни колец, ни облаков
+    Body b = MakeByMass(10.0 * 317.8, 14071u, Teq(s, p, -1));
+    b.mass *= 2.0f;
     b.look = PGas; b.seed = 1407;
     b.radius = (float)(1.1 * kRjup);
     b.teqBake = b.teq;
