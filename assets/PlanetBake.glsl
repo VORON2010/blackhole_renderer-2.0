@@ -117,6 +117,7 @@ float SU(float k) { return H3(vec3(u_seed, k, 91.0)).x; }
 // Доли площади ниже высоты (процентили по площади, шаг 1/16) - для уровня моря.
 const float MARS_P[17] = float[17](0.000, 0.141, 0.176, 0.200, 0.243, 0.294, 0.349, 0.408, 0.471, 0.522, 0.549, 0.576, 0.596, 0.620, 0.651, 0.722, 1.000);
 const float MOON_P[17] = float[17](0.000, 0.216, 0.275, 0.306, 0.329, 0.353, 0.376, 0.400, 0.424, 0.451, 0.482, 0.522, 0.565, 0.620, 0.690, 0.780, 1.000);
+const float EARTH_P[17] = float[17](0.000, 0.101, 0.112, 0.123, 0.134, 0.145, 0.157, 0.171, 0.189, 0.221, 0.324, 0.465, 0.553, 0.589, 0.624, 0.685, 0.954);
 mat3 RT;        // поворот исходной карты
 mat3 RT2;       // поворот второй карты (каменные: смесь двух снимков)
 float SRC;      // рельеф: 0 - Луна, 1 - Марс
@@ -126,10 +127,34 @@ float Pct(float p) {
     float x = clamp(p, 0.0, 1.0) * 16.0;
     int i = min(int(x), 15);
     float f = x - float(i);
+    if (SRC > 7.5) return mix(EARTH_P[i], EARTH_P[i + 1], f);
     return SRC > 0.5 ? mix(MARS_P[i], MARS_P[i + 1], f) : mix(MOON_P[i], MOON_P[i + 1], f);
 }
 float DemH(vec3 d, float lod) { return textureLod(u_rel, vec3(UVof(RT * d), SRC), lod).b; }
 vec2 DemS(vec3 d, float lod) { return textureLod(u_rel, vec3(UVof(RT * d), SRC), lod).rg - 0.5; }
+// Спутниковый снимок Земли как образец поверхности: k - какая местность. Кусок снимка
+// кладётся с трёх сторон и зеркально повторяется, поэтому швов нет, а леса, дюны и русла -
+// настоящие.
+vec3 Donor(vec3 q, int k) {
+    // центр (долгота, широта) и полуразмер в градусах
+    vec4 r = k == 0 ? vec4(13.0, 23.5, 13.0, 5.0)        // Сахара
+           : k == 1 ? vec4(133.0, -25.5, 11.0, 4.5)      // Австралия
+           : k == 2 ? vec4(-62.0, -4.5, 7.0, 4.5)        // Амазония
+           : k == 3 ? vec4(16.0, 11.0, 15.0, 2.6)        // Сахель, саванна
+           : k == 4 ? vec4(45.0, 55.0, 14.0, 4.0)        // Русская равнина
+           : k == 5 ? vec4(108.0, 66.5, 18.0, 3.5)       // Сибирь, тундра
+           : vec4(-41.0, 73.0, 6.0, 4.5);                // Гренландия
+    vec3 w = pow(abs(q), vec3(6.0)); w /= w.x + w.y + w.z;
+    vec3 p = q * 2.7 + SO;                               // размер местности на планете близок к настоящему
+    vec3 c = vec3(0.0);
+    for (int a = 0; a < 3; a++) {
+        vec2 u = a == 0 ? p.yz : (a == 1 ? p.zx : p.xy);
+        vec2 s = abs(fract(u * 0.5) * 2.0 - 1.0) * 2.0 - 1.0;
+        vec2 g = r.xy + s * r.zw;
+        c += textureLod(u_earth, vec3(g.x / 360.0 + 0.5, 0.5 - g.y / 180.0, 0.0), 0.0).rgb * (a == 0 ? w.x : (a == 1 ? w.y : w.z));
+    }
+    return c;
+}
 // яркость исходного альбедо относительно среднего по карте
 float MapL(vec3 d, float layer, float lod) {
     vec3 c = textureLod(u_maps, vec3(UVof(RT * d), layer), lod).rgb;
@@ -151,7 +176,8 @@ float RockL(vec3 q) {
 mat3 RotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 mat3 RotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 // лёгкое искажение, чтобы материки не повторяли исходник один в один
-vec3 SrcWarp(vec3 q) { return normalize(q + 0.03 * vec3(Noise(q * 3.0 + SO), Noise(q * 3.0 + SO + 7.1), Noise(q * 3.0 + SO + 3.3))); }
+// (рельеф Земли гнём сильнее: свои материки узнаются сразу)
+vec3 SrcWarp(vec3 q) { return normalize(q + (SRC > 7.5 ? 0.16 : 0.03) * vec3(Noise(q * 3.0 + SO), Noise(q * 3.0 + SO + 7.1), Noise(q * 3.0 + SO + 3.3))); }
 
 // ---------- кратеры ----------
 // Профиль как у настоящих: чаша, вал, пологий выброс; у крупных плоское дно и горка.
@@ -529,8 +555,10 @@ float Clouds(vec3 q, float cover, float sub) {
         // нужная доля неба под облаками -> порог по распределению снимка
         float fc = mix(0.18, 0.78, clamp(cover, 0.0, 1.0));
         float t = CloudT(fc);
-        float a = clamp((c - t) / max(1.0 - t, 0.05) * 1.25, 0.0, 1.0);
-        return pow(a, 0.8);
+        // от кисеи до плотных масс - плавно, как на снимке, а не по резкой границе
+        t *= 0.55;
+        float a = clamp((c - t) / max(1.0 - t, 0.05) * 1.1, 0.0, 1.0);
+        return pow(a, 1.45) * 0.96;
     }
     vec3 qc = q;
     // циклоны: закручиваем точку вокруг центра, сильнее у середины - получаются
@@ -659,13 +687,17 @@ vec4 ColorTerra(vec3 q, vec4 H, float slope, out float water) {
         // минералы: охра, ржавчина, светлый песок, серый базальт - у каждой планеты свои
         vec3 sandA = mix(mix(vec3(0.5, 0.4, 0.27), vec3(0.47, 0.3, 0.19), SU(8.0)), vec3(0.42, 0.38, 0.34), step(0.85, SU(8.5)));
         vec3 sandB = mix(vec3(0.62, 0.55, 0.43), vec3(0.45, 0.33, 0.25), SU(9.0));
-        vec3 desert = mix(sandA, sandB, smoothstep(-0.3, 0.3, Fbm(Warp(q * 3.0 + SO, 0.6), 7)));
+        vec3 desert = 0.72 * mix(Donor(q, 0), Donor(q, 1), smoothstep(-0.15, 0.15, Fbm(Warp(q * 1.6 + SO, 0.6), 7) + SU(8.0) - 0.5)) * mix(vec3(1.0), sandA / dot(sandA, vec3(0.333)), 0.25);
         vec3 rock = mix(vec3(0.2, 0.18, 0.16), vec3(0.24, 0.2, 0.17), SU(12.0)) * (0.8 + 0.4 * Fbm(q * 40.0 + SO, 4));
-        vec3 tundra = vec3(0.17, 0.16, 0.12), snow = vec3(0.85, 0.87, 0.9);
-        vec3 savanna = mix(vec3(0.27, 0.23, 0.12), desert, 0.3);
+        vec3 tundra = Donor(q, 5), snow = vec3(0.84, 0.87, 0.91) * (0.75 + 0.25 * dot(Donor(q, 6), vec3(0.4)));
+        vec3 savanna = Donor(q, 3);
+        // цвет растений: у земных - сам снимок, у чужих - тот же снимок в другом тоне
+        bool green = u_gen1.x <= 0.62;
+        vec3 fA = Donor(q, 2), fB = Donor(q, 4);
+        if (!green) { fA = Plant(0.0) * dot(fA, vec3(0.333)) / 0.045; fB = Plant(1.0) * dot(fB, vec3(0.333)) / 0.09; }
         alb = mix(desert, savanna, smoothstep(0.15, 0.5, moist) * life);
-        alb = mix(alb, Plant(1.0), smoothstep(0.35, 0.65, moist) * life * smoothstep(255.0, 268.0, T) * 0.9);
-        alb = mix(alb, Plant(0.0), smoothstep(0.55, 0.85, moist) * life * smoothstep(265.0, 285.0, T));
+        alb = mix(alb, fB, smoothstep(0.35, 0.65, moist) * life * smoothstep(255.0, 268.0, T) * 0.9);
+        alb = mix(alb, fA, smoothstep(0.55, 0.85, moist) * life * smoothstep(265.0, 285.0, T));
         // без жизни - камень и реголит вместо травы
         alb = mix(alb, mix(desert, rock, 0.5), (1.0 - life) * smoothstep(0.4, 0.7, moist) * 0.6);
         alb = mix(alb, tundra, smoothstep(274.0, 260.0, T) * (0.4 + 0.6 * life));
@@ -674,12 +706,10 @@ vec4 ColorTerra(vec3 q, vec4 H, float slope, out float water) {
         float snowK = smoothstep(262.0, 250.0, T) * (1.0 - 0.6 * smoothstep(0.6, 1.2, slope));
         alb = mix(alb, snow, snowK);
         // русла и поймы тёмные, промоины - текстура
-        alb *= 0.9 + 0.2 * Fbm(Warp(q * 30.0 + SO, 0.5), 6);
         alb *= H.w;
         // пятна пород и почв из настоящего альбедо (те же координаты, что у рельефа);
         // под растительностью слабее
-        float mL = MapL(SrcWarp(q), SRC > 0.5 ? 1.0 : 0.0, 0.0);
-        alb *= mix(1.0, clamp(mL, 0.45, 1.7), (0.55 - 0.3 * life) * (1.0 - snowK));
+        if (SRC < 7.5) alb *= mix(1.0, clamp(MapL(SrcWarp(q), SRC > 0.5 ? 1.0 : 0.0, 0.0), 0.45, 1.7), (0.55 - 0.3 * life) * (1.0 - snowK));
         // у самого берега в тепле - светлая полоса песка; со льдом и снегом - ничего
         float beach = (1.0 - smoothstep(0.0, 0.012, hr)) * (1.0 - snowK) * smoothstep(268.0, 280.0, T);
         alb = mix(alb, mix(alb, vec3(0.55, 0.5, 0.4), 0.5), beach * 0.6);
@@ -898,8 +928,10 @@ void main() {
     if (u_look == L_DESERT) SRC = 1.0;
     else if (u_look == L_ROCK || u_look == L_ICE || u_look == L_LAVA) SRC = 0.0;
     // земным - только Марс: затопленная Луна даёт «сыр» из круглых озёр-кратеров
-    else SRC = 1.0;
-    if (SRC > 0.5) RT = RotX((SU(203.0) - 0.5) * 0.5) * RotY(SU(201.0) * 2.0 * PI) * F;
+    // земным - рельеф самой Земли: берега, шельфы и хребты, вырезанные водой
+    else SRC = 8.0;
+    if (SRC > 7.5) RT = RotX(SU(203.0) * 2.0 * PI) * RotY(SU(201.0) * 2.0 * PI) * F;
+    else if (SRC > 0.5) RT = RotX((SU(203.0) - 0.5) * 0.5) * RotY(SU(201.0) * 2.0 * PI) * F;
     // Луну ещё и отражаем: видимую сторону иначе узнать слишком легко
     else RT = RotX(SU(203.0) * PI) * RotY(SU(201.0) * 2.0 * PI) * F;
     RT2 = RotX(SU(213.0) * PI) * RotY(SU(214.0) * 2.0 * PI);

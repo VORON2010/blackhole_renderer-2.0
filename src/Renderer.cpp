@@ -167,7 +167,7 @@ void Renderer::Init() {
                                "moons/enceladus.jpg", "moons/triton.jpg", "moons/charon.jpg", "moons/rhea.jpg", "moons/dione.jpg",
                                "moons/tethys.jpg", "moons/mimas.jpg", "moons/iapetus.jpg", "moons/pluto.jpg", "moons/ceres.jpg",
                                "moons/vesta.jpg", "moon_relief.jpg", "mars_relief.jpg", "mercury_relief.jpg", "earth_relief.jpg",
-                               "ceres_relief.jpg", "vesta_relief.jpg", "charon_relief.jpg", "pluto_relief.jpg", "sun_map.jpg"})
+                               "ceres_relief.jpg", "vesta_relief.jpg", "charon_relief.jpg", "pluto_relief.jpg", "earth_dem.jpg", "sun_map.jpg"})
             pre.push_back({n3, 3, nullptr, 0, 0, false});
         std::mutex preM; std::condition_variable preCv;
         size_t preNext = 0, preUsed = 0;
@@ -325,8 +325,8 @@ void Renderer::Init() {
         // рельеф: ровно (наклон 0) там, где карты нет
         for (size_t k = 0; k < buf.size(); k += 4) { buf[k] = 128; buf[k + 1] = 128; buf[k + 2] = 128; buf[k + 3] = 255; }
         const char* rel[] = {"moon_relief.jpg", "mars_relief.jpg", "mercury_relief.jpg", "earth_relief.jpg",
-                             "ceres_relief.jpg", "vesta_relief.jpg", "charon_relief.jpg", "pluto_relief.jpg"};
-        for (int l = 0; l < 8; l++) {
+                             "ceres_relief.jpg", "vesta_relief.jpg", "charon_relief.jpg", "pluto_relief.jpg", "earth_dem.jpg"};
+        for (int l = 0; l < 9; l++) {
             if (!rel[l]) continue;
             int w, h;
             unsigned char* px = load(rel[l], 3, w, h);
@@ -393,7 +393,7 @@ void Renderer::Init() {
         }
         {
             // гиганты: карты Хаббла по годам (tools/make_giant_maps.py)
-            const char* gn[8] = {"jupiter_a", "jupiter_b", "jupiter_c", "jupiter_d", "saturn_a", "neptune_a", "neptune_b", "uranus_a"};
+            const char* gn[8] = {"jupiter_a", "jupiter_b", "jupiter_c", "jupiter_d", "saturn_a", "neptune_voyager", "neptune_b", "uranus_a"};
             glGenTextures(1, &giantArr);
             glBindTexture(GL_TEXTURE_2D_ARRAY, giantArr);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

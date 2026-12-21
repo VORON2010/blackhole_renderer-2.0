@@ -39,7 +39,7 @@ enum Look {
 inline bool Baked(int l) { return (l >= PRock && l <= PIceGiant) || (l >= POcean && l < kLooks); }
 inline bool Gaseous(int l) { return l == PGas || l == PIceGiant || l == PSubNeptune; }
 // Камень, пустыня, лёд и лава берут поверхность снятых тел прямо с карт 4096 - печь нечего.
-inline bool NeedsBake(int l) { return Baked(l) && l != PRock && l != PDesert && l != PIce && l != PLava && l != PHazy && !Gaseous(l); }
+inline bool NeedsBake(int l) { return Baked(l) && l != PRock && l != PDesert && l != PIce && l != PLava && l != PHazy && l != PSnowball && !Gaseous(l); }
 // радиус в км (в реальном масштабе 1 единица = 1000 км; в условном - тоже так считаем)
 inline float BakeRkm(const Body& b) { return b.radius * 1000.0f; }
 // перепад высот гор в радиусах (как Relief() в PlanetBake.glsl)
@@ -1273,12 +1273,12 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         if (Emits(b)) target = 1.0 / std::fmax(StarRadiance(b), 0.05);
         else if (b.type == Planet) {
             double E; int li = MainLight(s, b.pos, subj, E);
-            target = E > 0.0 ? 1.4 / E : 1.0;
+            target = E > 0.0 ? 1.05 / E : 1.0;
             // глаз подстраивается и под то, насколько тело светлое: тёмный Титан под
             // дымкой (альбедо 0.22) и Фобос не должны выглядеть провалом
             double dim = b.look == LTitan ? 2.2 : (b.look == LCallisto ? 1.4 : 1.0);
             // ледяные и укрытые облаками - светлее средней планеты, глаз прикрывается
-            if (b.look == PIce || b.look == PSnowball || b.look == LEuropa || b.look == LEnceladus) dim *= 0.6;
+            if (b.look == PIce || b.look == PSnowball || b.look == LEuropa || b.look == LEnceladus) dim *= 0.62;
             else if (b.look == PHazy) dim *= 0.75;
             target *= dim / std::fmin(std::fmax((double)b.albedo, 0.4), 1.5);
             if (li >= 0) {

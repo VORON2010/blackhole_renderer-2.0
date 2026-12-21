@@ -891,7 +891,8 @@ Atm PlanetAtmo(int i) {
     // поглощения метаном, а не от рассеяния). Полная рэлеевская толщина поверх него
     // съедала синий: Уран выходил жёлто-зелёным, белые облака Нептуна - рыжими.
     // Оставляем рассеяние для каймы у края, а пропускание почти серое.
-    if (l == 3 || l == 4 || l == 5 || l == 6 || l == 15 || l == 16) tR *= 0.3;
+    if (l == 3 || l == 4 || l == 5 || l == 6 || l == 15 || l == 16 || l == 30) tR *= 0.3;
+    if (l == 30) tM *= 0.2;
     // Честная атмосфера Земли - 0.1% радиуса, из космоса это волосок. Растягиваем её по
     // высоте (толщина по вертикали та же, поэтому цвет диска и закатов не меняется).
     {
@@ -1070,7 +1071,7 @@ vec3 TiltNormal(vec3 n, vec3 S, vec2 s) {
 // Какая настоящая карта у тела. Спутники - свои; у случайных миров - поверхность одного из
 // снятых тел: по долготе повёрнута, отражена, со своим оттенком. Полюса карты не трогаем,
 // иначе кратеры у них растянет.
-struct RMap { float lay; float rel; float k; float hr; vec2 flip; float off; vec3 tint; float con; };
+struct RMap { float lay; float rel; float k; float hr; vec2 flip; float off; vec3 tint; float con; float sat; };
 // lay: < 100 - слой g_moons, >= 100 - слой g_planets; rel - слой g_relief (-1 нет);
 // k - усиление рельефа, hr - перепад высот карты в радиусах тела
 void RMapBody(inout RMap m, int b) {
@@ -1088,7 +1089,7 @@ void RMapBody(inout RMap m, int b) {
     if (m.hr > 0.0) m.k = min(m.k, 0.11 / m.hr);
 }
 bool RealMap(int look, float sd, float teq, out RMap m) {
-    m.lay = -1.0; m.rel = -1.0; m.k = 1.0; m.hr = 0.0; m.flip = vec2(1.0); m.off = 0.0; m.tint = vec3(1.0); m.con = 1.0;
+    m.lay = -1.0; m.rel = -1.0; m.k = 1.0; m.hr = 0.0; m.flip = vec2(1.0); m.off = 0.0; m.tint = vec3(1.0); m.con = 1.0; m.sat = 1.0;
     if (look == 0) RMapBody(m, 0);
     else if (look == 1) RMapBody(m, 5);
     else if (look == 8) RMapBody(m, 1);
@@ -1102,19 +1103,21 @@ bool RealMap(int look, float sd, float teq, out RMap m) {
         float u = SeedU(sd, 50.0), v = SeedU(sd, 51.0), hot = smoothstep(500.0, 1300.0, teq);
         // у Хаббла экватор Сатурна в узких фильтрах жёлтый - берём снимок «Кассини»
         if (look == 15 && u > 0.8) m.lay = 105.0;
-        else m.lay = 200.0 + (look == 15 ? floor(u * 4.99) : (u < 0.42 ? 5.0 : (u < 0.84 ? 6.0 : 7.0)));
+        else m.lay = 200.0 + (look == 15 ? floor(u * 4.99) : (u < 0.22 ? 5.0 : (u < 0.30 ? 7.0 : floor((u - 0.30) / 0.70 * 3.99))));
+        // холодные гиганты: рисунок облаков - настоящий, с карт Юпитера, а цвет даёт метан
+        if (look != 15) m.sat = m.lay < 203.5 ? 0.10 : 0.55;
         m.flip = vec2(1.0, SeedU(sd, 53.0) < 0.5 ? -1.0 : 1.0);
         m.off = SeedU(sd, 54.0);
         // оттенок по температуре: холодные бледнее, горячие - тёмные, рыжие
         if (look == 15) m.tint = mix(mix(vec3(1.05, 0.98, 0.88), vec3(0.92, 0.96, 1.02), v), vec3(0.62, 0.42, 0.34), hot * 0.8);
-        else m.tint = mix(mix(vec3(0.95, 1.0, 1.0), vec3(1.12, 0.98, 0.86), v * v), vec3(0.85, 0.75, 0.72), hot);
+        else m.tint = mix(mix(vec3(0.34, 0.62, 1.10), vec3(0.45, 0.88, 1.0), v), vec3(0.85, 0.75, 0.72), hot);
         if (look == 30) {
             // у мини-нептунов дымка своего цвета: голубая, бирюзовая, лиловая, персиковая
-            vec3 hz = v < 0.35 ? vec3(0.82, 1.02, 1.28) : (v < 0.6 ? vec3(0.78, 1.12, 1.02) : (v < 0.8 ? vec3(1.12, 0.98, 1.22) : vec3(1.75, 1.08, 0.72)));
-            m.tint = mix(hz, hz * vec3(1.15, 0.92, 0.75), hot * 0.6) * 1.1;
+            vec3 hz = v < 0.35 ? vec3(0.50, 0.78, 1.12) : (v < 0.6 ? vec3(0.45, 0.92, 0.90) : (v < 0.8 ? vec3(0.78, 0.72, 1.05) : vec3(1.10, 0.80, 0.56)));
+            m.tint = mix(hz, hz * vec3(1.15, 0.92, 0.75), hot * 0.6);
         }
-        m.con = 0.9 + 0.35 * SeedU(sd, 56.0) + (look == 30 ? 0.5 : 0.0);
-        if (look == 30 && v >= 0.8) m.con = 0.25;
+        m.con = 0.9 + 0.35 * SeedU(sd, 56.0) ;
+        if (look != 15) m.con = m.lay < 203.5 ? 0.62 : 1.3;
     }
     else if (look == 29) {
         // сплошные облака: снимок облаков Венеры, у каждой планеты свой оттенок дымки
@@ -1123,24 +1126,30 @@ bool RealMap(int look, float sd, float teq, out RMap m) {
         m.flip = vec2(SeedU(sd, 52.0) < 0.5 ? -1.0 : 1.0, v < 0.5 ? -1.0 : 1.0);
         m.off = SeedU(sd, 54.0);
         m.tint = (u < 0.4 ? vec3(0.95, 0.90, 0.80) : (u < 0.7 ? vec3(0.95, 0.72, 0.46) : (u < 0.85 ? vec3(0.80, 0.86, 0.92) : vec3(0.86, 0.80, 0.58)))) * 0.75;
-        m.con = 1.1;
+        // Венера глазом почти бесцветная: рыжий - только у миров с органикой
+        m.tint = u < 0.3 ? vec3(0.80, 0.75, 0.66) : (u < 0.5 ? vec3(0.84, 0.62, 0.40) : (u < 0.7 ? vec3(0.60, 0.70, 0.80) : (u < 0.85 ? vec3(0.72, 0.72, 0.60) : vec3(0.74, 0.62, 0.66))));
+        m.con = 1.15; m.sat = 0.12 + 0.3 * SeedU(sd, 57.0);
     }
-    else if (look == 10 || look == 11 || look == 13 || look == 14) {
+    else if (look == 10 || look == 11 || look == 13 || look == 14 || look == 28) {
         float u = SeedU(sd, 50.0), v = SeedU(sd, 51.0);
         // только тела с измеренным рельефом: Луна, Меркурий, Церера, Веста, Харон
-        if (look == 10) RMapBody(m, u < 0.30 ? 0 : (u < 0.62 ? 1 : (u < 0.80 ? 3 : (u < 0.90 ? 4 : 6))));
+        if (look == 10) RMapBody(m, u < 0.10 ? 0 : (u < 0.55 ? 1 : (u < 0.80 ? 3 : (u < 0.90 ? 4 : 1))));
         else if (look == 11) RMapBody(m, u < 0.75 ? 5 : 14);
-        else if (look == 14) RMapBody(m, 10);
+        else if (look == 14) RMapBody(m, u < 0.5 ? 0 : 1);           // остывшая корка с рельефом Луны или Меркурия
+        else if (look == 28) RMapBody(m, u < 0.45 ? 11 : (u < 0.8 ? 15 : 7));   // замёрзший океан: Европа, Энцелад, Плутон
         else {
             int c = int(u * 10.99);
-            RMapBody(m, c < 3 ? 7 : (c < 5 ? 6 : (c == 5 ? 11 : (c == 6 ? 15 : (c == 7 ? 16 : (c == 8 ? 3 : 1))))));
+            RMapBody(m, c < 1 ? 7 : (c < 3 ? 12 : (c < 5 ? 18 : (c == 5 ? 11 : (c == 6 ? 15 : (c == 7 ? 19 : (c == 8 ? 20 : 1)))))));
         }
         m.flip = vec2(SeedU(sd, 52.0) < 0.5 ? -1.0 : 1.0, SeedU(sd, 53.0) < 0.5 ? -1.0 : 1.0);
         m.off = SeedU(sd, 54.0);
         vec3 warm = vec3(1.12, 0.97, 0.80), cool = vec3(0.90, 0.98, 1.10);
         m.tint = mix(cool, warm, v) * (0.8 + 0.4 * SeedU(sd, 55.0));
+        if (look == 10 && (m.lay == 14.0 || m.lay == 15.0)) m.tint *= 1.7;   // угольно-чёрные Церера и Веста
         if (look == 11) m.tint = mix(vec3(1.0), mix(vec3(1.15, 0.86, 0.62), vec3(0.95, 0.93, 0.88), v), 0.8);
-        m.con = 0.85 + 0.5 * SeedU(sd, 56.0);
+        m.con = 0.85 + 0.25 * SeedU(sd, 56.0);
+        if (look == 28) { m.tint = mix(vec3(0.92, 0.98, 1.06), vec3(1.0), v); m.con = 0.8; }
+        if (look == 14) m.tint = vec3(1.0);
     } else return false;
     return true;
 }
@@ -1148,8 +1157,7 @@ vec2 RMapUV(RMap m, vec2 uv) { return vec2(uv.x * m.flip.x + m.off, m.flip.y < 0
 vec3 RMapAlb(RMap m, vec2 uv, float lod) {
     if (m.lay >= 199.5) {
         vec3 c = textureLod(g_giants, vec3(uv, m.lay - 200.0), lod).rgb;
-        // Нептун и Уран глазом бледные: ярко-синими их сделала обработка снимков «Вояджера»
-        return m.lay > 204.5 ? mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.62) : c;
+        return m.lay > 205.5 ? mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.62) : c;
     }
     return m.lay >= 99.5 ? textureLod(g_planets, vec3(uv, m.lay - 100.0), lod).rgb : textureLod(g_moons, vec3(uv, m.lay), lod).rgb;
 }
@@ -1329,7 +1337,12 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         if (look == 9) alb *= vec3(0.62, 0.64, 0.68);
         if (rm.lay == 101.0) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.5) * vec3(1.0, 0.95, 0.9);
         float ml = dot(RMapAlb(rm, mu_, 9.0), vec3(0.3333));
-        alb = max(mix(vec3(ml), alb, rm.con), 0.004) * rm.tint;
+        if (rm.sat < 0.999) {
+            // тон зависит от глубины: тёмные разрывы гуще, высокие облака почти белые
+            float La = dot(alb, vec3(0.3, 0.55, 0.15));
+            alb = mix(vec3(La), alb, rm.sat);
+            alb = max(mix(vec3(ml), alb, rm.con), 0.004) * pow(rm.tint, vec3(clamp(1.9 - La / max(ml, 0.01), 0.35, 1.5)));
+        } else alb = max(mix(vec3(ml), alb, rm.con), 0.004) * rm.tint;
         // случайные пустыни: охра и песок, а не алый (оттенок карты и свой складывались)
         if (look == 11) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))) * vec3(1.05, 1.0, 0.9), alb, 0.55);
         // Подлетели ближе, чем снимал аппарат: добавляем мелочь с самой же Луны - тот же
@@ -1353,13 +1366,31 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         }
         nN = TiltNormal(n, S, sl);
         if (look == 14) {
-            // мир лавы: светятся тёмные кальдеры и потоки Ио
-            float dk = smoothstep(0.16, 0.03, dot(alb, vec3(0.3333)) / max(rm.con, 0.1));
-            float heat = clamp((teq - 300.0) / 900.0, 0.0, 1.0);
-            alb *= mix(vec3(0.75, 0.62, 0.5), vec3(0.16, 0.13, 0.12), heat);
-            dk = max(dk, heat * 0.4 * smoothstep(0.18, 0.06, dot(RMapAlb(rm, mu_, lod + 1.0), vec3(0.3333))));
-            float Tl = 1000.0 + 240.0 * dk;
-            em = KelvinToRgb(Tl) * pow(Tl / 5800.0, 4.0) * 0.9 * dk;
+            // мир лавы: расплав залил низины - дно кратеров и бассейны по настоящей карте
+            // высот; чем горячее планета, тем выше уровень. На озёрах - остывающая корка:
+            // её рисунок взят со снимка бурлящей поверхности Солнца
+            float heat = clamp((teq - 300.0) / 1200.0, 0.0, 1.0);
+            float lv = rm.rel < 0.5 ? mix(0.24, 0.35, heat) : mix(0.42, 0.54, heat);
+            float hh = RMapH(rm, mu_, lod) + 0.012 * GFbmL(q * 60.0 + SeedOff(sd), 4, fp * 60.0);
+            float lk = smoothstep(lv + 0.006, lv - 0.006, hh);
+            float shore = exp(-pow((hh - lv) / 0.018, 2.0));
+            alb = vec3(dot(alb, vec3(0.3333))) * mix(vec3(0.55, 0.47, 0.42), vec3(0.30, 0.25, 0.23), heat);
+            // по широте снимок повторяется зеркально, поэтому стыков нет
+            vec2 s1 = vec2(uv.x * 4.0 + 0.13, 0.12 + 0.76 * abs(fract(uv.y) * 2.0 - 1.0));
+            vec2 s2 = vec2(uv.x * 9.0 + 0.41, 0.12 + 0.76 * abs(fract(uv.y * 2.5) * 2.0 - 1.0));
+            float c1 = textureLod(g_sunMap, s1, max(lod + 1.5, 0.0)).r;
+            float c2 = textureLod(g_sunMap, s2, max(lod + 2.7, 0.0)).r;
+            float cr = smoothstep(0.12, 0.75, 0.6 * c1 + 0.4 * c2);
+            // корка почти чёрная, в разломах и у берега - красное, в самых горячих местах жёлтое.
+            // Яркость - относительно света звезды: глаз подстроен под дневную сторону
+            float ht = clamp(0.10 + 0.75 * cr * cr + 0.45 * shore, 0.0, 1.0);
+            vec3 hot = mix(vec3(0.045, 0.006, 0.002), vec3(0.62, 0.085, 0.012), smoothstep(0.05, 0.55, ht));
+            hot = mix(hot, vec3(1.15, 0.42, 0.08), smoothstep(0.5, 1.0, ht));
+            em = hot * dot(E, vec3(0.3333)) * lk;
+            // зарево на склонах вокруг озёр
+            em += vec3(0.10, 0.014, 0.003) * dot(E, vec3(0.3333)) * smoothstep(0.07, 0.0, hh - lv) * (1.0 - lk);
+            alb *= 1.0 - 0.75 * lk;
+            nN = normalize(mix(nN, n, lk));
         }
         // тени валов и гор: идём к звезде по карте высот
         if (rm.rel > -0.5 && mu0 < 0.6 && mu0 > -0.08) {
@@ -1425,6 +1456,11 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     } else diff = musN;
     // рассеянный свет неба на дневной стороне
     vec3 sky = A.on > 0.5 ? (1.0 - exp(-(A.bR * A.hR + A.bMs * A.hM))) * 0.35 * smoothstep(-0.15, 0.3, mu0) : vec3(0.0);
+    if (baked) {
+        // свет, рассеянный по дороге, приходит на землю синевой неба: снег у полюсов белый
+        Tsun = mix(Tsun, vec3(dot(Tsun, vec3(0.3333))), 0.65);
+        Tv = mix(Tv, vec3(dot(Tv, vec3(0.3333))), 0.5);
+    }
     vec3 Ls = E * Tsun;
     vec3 ground = alb * (Ls * diff + E * sky);
     if (water > 0.0) {
@@ -1590,7 +1626,7 @@ vec4 RingProc(int i, float x, float lod) {
     float mixk = SeedU(sd, 6.0);
     vec3 col = mix(ice, dust, clamp(mixk + 0.35 * GNoise(vec3(u * 9.0, sd, 7.0)) + 0.3 * (u - 0.5), 0.0, 1.0));
     col *= 0.85 + 0.3 * GNoise(vec3(u * 40.0, sd, 9.0)) * smoothstep(1.0, 4.0, 1.0 / (40.0 * max(fu, 1e-7)));
-    return vec4(col, op);
+    return vec4(col * vec3(0.52, 0.55, 0.57), op);
 }
 
 // Кольцо: цвет и непрозрачность на расстоянии rho от центра планеты.
