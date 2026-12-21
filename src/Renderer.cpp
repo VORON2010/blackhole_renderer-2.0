@@ -379,23 +379,24 @@ void Renderer::Init() {
         for (Pre& p : pre) if (p.px) stbi_image_free(p.px);
         {
             // объёмы туманностей (tools/make_nebula_volumes.py): 224 слоя мозаикой 15 x 15
-            const int VN = 224, VC = 15, VK = 15;
-            const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a"};
+            const int VN = 224, VC = 15, VK = 21;
+            const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a",
+                                    "butterfly", "dumbbell", "rosette", "crescent", "jelly", "trunk"};
             std::vector<unsigned char> vb((size_t)VN * VN * VN * VK * 4, 0);
-            const int VS = 9;                       // у стольких есть карта поверхностей
+            const int VS = 15;                      // у стольких есть карта поверхностей
             std::vector<unsigned char> vs((size_t)VN * VN * VN * VS * 4, 255);
             std::vector<std::thread> th;
             for (int k = 0; k < 4; k++) th.emplace_back([&, k] {
                 for (int l = k; l < VK; l += 4) {
                     // цвет - свечение газа, альфа - пыль (второй файл)
-                    for (int part = 0; part < (l < VS ? 3 : 2); part++) {
+                    for (int part = 0; part < (l < 9 || l > 14 ? 3 : 2); part++) {
                         std::string a = std::string("assets/sky/volumes/") + vn[l] + (part == 2 ? "_s.jpg" : part ? "_d.jpg" : ".jpg"), b = "../" + a;
                         int w = 0, h = 0, n = 0, ch = part == 1 ? 1 : 3;
                         unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, ch);
                         if (!px) px = stbi_load(b.c_str(), &w, &h, &n, ch);
                         if (px && w == VN * VC && h == VN * VC) {
                             for (int z = 0; z < VN; z++) for (int y = 0; y < VN; y++) {
-                                unsigned char* o = &(part == 2 ? vs : vb)[(((size_t)l * VN + z) * VN + y) * VN * 4];
+                                unsigned char* o = &(part == 2 ? vs : vb)[(((size_t)(part == 2 && l > 14 ? l - 6 : l) * VN + z) * VN + y) * VN * 4];
                                 const unsigned char* q = px + (((size_t)(z / VC) * VN + y) * w + (size_t)(z % VC) * VN) * ch;
                                 for (int x = 0; x < VN; x++) {
                                     if (part == 1) o[x * 4 + 3] = q[x];
@@ -1135,7 +1136,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glUniform1f(glGetUniformLocation(progA, "g_dsVolD"), (float)dsVolD);
     {
         // объёмные галактики и туманности
-        constexpr int VMAX = 192;
+        constexpr int VMAX = 256;
         float vol[VMAX][4] = {}, volA[VMAX][4] = {}, volB[VMAX][4] = {};
         int nv = 0;
         for (int i = 0; i < skyobj::kVolN && nv < 32 && state.skyVolumes; i++, nv++) {
@@ -1154,6 +1155,18 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
                 volB[nv][0] = rn.seed; volB[nv][1] = rn.p1; volB[nv][2] = rn.p2; volB[nv][3] = rn.bright;
             }
         }
+        if (state.skyVolumes) {
+            // к скоплению подлетели - вместо снимка на небе его галактики
+            const skyobj::ClusterPlace cl = skyobj::Cluster(state.skySeed);
+            float dx = cl.c.x - state.camPos[0], dy = cl.c.y - state.camPos[1], dz = cl.c.z - state.camPos[2];
+            if (dx * dx + dy * dy + dz * dz < 64.0f * cl.R * cl.R)
+                for (int q = 0; q < skyobj::kClusterN && nv < VMAX; q++, nv++) {
+                    const skyobj::RandNeb rn = skyobj::ClusterObj(q, state.skySeed);
+                    vol[nv][0] = rn.c.x; vol[nv][1] = rn.c.y; vol[nv][2] = rn.c.z; vol[nv][3] = rn.R;
+                    volA[nv][0] = rn.axis.x; volA[nv][1] = rn.axis.y; volA[nv][2] = rn.axis.z; volA[nv][3] = (float)rn.type;
+                    volB[nv][0] = rn.seed; volB[nv][1] = rn.p1; volB[nv][2] = rn.p2; volB[nv][3] = rn.bright;
+                }
+        }
         // Рядом с большой туманностью чужие мелкие туманности гасим: пятнышки у её края
         // читаются как мусор в кадре. Гаснут плавно по мере подлёта.
         {
@@ -1162,9 +1175,11 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
             for (int i = 0; i < nv; i++)
                 if ((int)volA[i][3] == skyobj::VT_PHOTO) keep = std::fmin(keep, std::fmax(0.0f, (dist(i) / vol[i][3] - 5.0f) / 5.0f));
             nebFar = keep;
+            int near_ = 0;
+            for (int i = 1; i < nv; i++) if ((int)volA[i][3] == skyobj::VT_PHOTO && ((int)volA[near_][3] != skyobj::VT_PHOTO || dist(i) / vol[i][3] < dist(near_) / vol[near_][3])) near_ = i;
             int m = 0;
             for (int i = 0; i < nv && keep < 1.0f; i++) {
-                bool dim = (int)volA[i][3] != skyobj::VT_SPIRAL && (int)volA[i][3] != skyobj::VT_ELLIPT && dist(i) > 12.0f * vol[i][3];
+                bool dim = (int)volA[i][3] != skyobj::VT_SPIRAL && (int)volA[i][3] != skyobj::VT_ELLIPT && i != near_ && dist(i) > 1.5f * vol[i][3];
                 if (dim && keep <= 0.0f) continue;
                 if (m != i) for (int k = 0; k < 4; k++) { vol[m][k] = vol[i][k]; volA[m][k] = volA[i][k]; volB[m][k] = volB[i][k]; }
                 if (dim) volB[m][3] *= keep;

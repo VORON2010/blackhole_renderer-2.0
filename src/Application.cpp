@@ -685,14 +685,19 @@ void Application::Run() {
             if (cat >= 0) state.skyVolumes = true;
             skyobj::V3 d = cat >= 0 ? skyobj::Norm(skyobj::CatalogObj(cat, state.skySeed).c) : skyobj::Dir(state.teleportRequest, state.skySeed, R);
             int vi = cat >= 0 ? 0 : (state.skyVolumes ? skyobj::VolOf(state.teleportRequest) : -1);
+            const bool clus = cat < 0 && state.teleportRequest == 1 && state.skyVolumes;   // скопление галактик
+            if (clus) vi = 0;
             if (vi >= 0) {
                 // объект стоит в пространстве: подлетаем к нему со стороны дыры
                 skyobj::VolPlace vp = skyobj::Place(skyobj::kVols[vi], state.skySeed);
                 if (cat >= 0) { skyobj::RandNeb rn = skyobj::CatalogObj(cat, state.skySeed); vp = {rn.c, rn.R, rn.axis}; }
+                if (clus) { const skyobj::ClusterPlace cl = skyobj::Cluster(state.skySeed); vp = {cl.c, cl.R, d}; }
                 // галактику видно целиком, туманность - крупно
-                int ty = cat >= 0 ? skyobj::CatalogObj(cat, state.skySeed).type : skyobj::kVols[vi].type;
+                int ty = cat >= 0 ? skyobj::CatalogObj(cat, state.skySeed).type : clus ? (int)skyobj::VT_PHOTO : skyobj::kVols[vi].type;
                 float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
                 if (ty == skyobj::VT_PHOTO) k = 2.1f;    // облако целиком в кадре
+                if (ty == skyobj::VT_ELLIPT) k = 1.35f;
+                if (clus) k = 1.7f;
                 k *= state.teleportNear;
                 // orbit: обойти объект на угол вокруг вертикали (для снимков сбоку)
                 skyobj::V3 o = d * (-vp.R * k);

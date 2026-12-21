@@ -107,7 +107,7 @@ inline const VolDesc kVols[] = {
     {2, VT_SPIRAL, 900000.0f, 1.0f, 9, 0, 1.0f, 52.0f, 0.0f},      // Треугольник M33
     {3, VT_PHOTO, 900000.0f, 1.4f, 27, 0, 0.8f, 0.0f, 0.0f},       // Центавр A
     {4, VT_PHOTO, 270000.0f, 1.3f, 28, 0, 0.8f, 0.0f, 0.0f},       // Крабовидная
-    {5, VT_PHOTO, 270000.0f, 1.3f, 29, 0, 0.8f, 0.0f, 0.0f},       // Конская Голова
+    {5, VT_PHOTO, 345000.0f, 1.3f, 29, 0, 0.8f, 0.0f, 0.0f},       // Конская Голова
     {6, VT_PHOTO, 270000.0f, 1.4f, 30, 0, 0.8f, 0.0f, 0.0f},       // Карина
     {7, VT_PHOTO, 270000.0f, 1.6f, 31, 0, 0.8f, 0.0f, 0.0f},       // Столпы Творения
     {8, VT_PHOTO, 270000.0f, 1.4f, 32, 0, 0.8f, 0.0f, 0.0f},       // Орион
@@ -142,7 +142,7 @@ inline int PhotoSlot(int obj) {
 // диск: наклон плоскости (глубина = a*x + b*y) и толщина; объём: номер слота
 // Масштаб яркости объёмов (печатает tools/make_nebula_volumes.py, порядок слотов тот же).
 
-inline const float kVolGain[15] = {45.0000f, 2.6062f, 45.0000f, 1.1553f, 6.7149f, 8.3112f, 7.1613f, 6.4650f, 17.3425f, 45.0000f, 10.3423f, 45.0000f, 34.7140f, 8.3755f, 9.0962f};
+inline const float kVolGain[21] = {45.0000f, 3.0178f, 45.0000f, 1.7717f, 6.7149f, 8.3112f, 7.1613f, 6.4650f, 17.3425f, 45.0000f, 4.8652f, 45.0000f, 33.7205f, 8.3755f, 9.0962f, 2.3312f, 2.5253f, 36.7596f, 2.3068f, 36.1073f, 2.7387f};
 inline void PhotoShape(const VolDesc& v, float out[3]) {
     out[0] = (float)PhotoSlot(v.obj); out[1] = 0.0f; out[2] = 0.0f;
 }
@@ -174,12 +174,13 @@ inline RandNeb CatalogObj(int i, int skySeed) {
     V3 gN = Norm({0.55f, 0.8f, 0.2f});
     gN = Norm(gN - gC * Dot(gN, gC));
     V3 gE = Cross(gN, gC);
-    // слот объёма, слой снимка, угловой размер (от, до), доля, на кого похожа (номер объекта)
-    struct Kind { int slot, layer; float a0, a1, w; int like; };
+    // слот объёма, слой снимка, угловой размер (от, до), на кого похожа (100+ - своё имя)
+    struct Kind { int slot, layer; float a0, a1; int like; };
     static const Kind K[] = {
-        {2, 30, 0.004f, 0.014f, 0.16f, 6}, {4, 32, 0.004f, 0.013f, 0.16f, 8}, {3, 31, 0.003f, 0.009f, 0.10f, 7},
-        {1, 29, 0.003f, 0.009f, 0.10f, 5}, {5, 33, 0.002f, 0.005f, 0.10f, 9}, {6, 34, 0.002f, 0.004f, 0.10f, 10},
-        {7, 35, 0.002f, 0.004f, 0.08f, 11}, {0, 28, 0.003f, 0.007f, 0.10f, 4}, {8, 36, 0.004f, 0.012f, 0.10f, 12},
+        {2, 30, 0.005f, 0.014f, 6}, {15, 33, 0.002f, 0.005f, 100}, {8, 36, 0.004f, 0.012f, 12}, {17, 30, 0.004f, 0.012f, 102},
+        {5, 33, 0.002f, 0.005f, 9}, {20, 29, 0.003f, 0.009f, 105}, {18, 35, 0.003f, 0.007f, 103}, {4, 32, 0.004f, 0.013f, 8},
+        {7, 35, 0.002f, 0.004f, 11}, {19, 36, 0.004f, 0.010f, 104}, {3, 31, 0.004f, 0.009f, 7}, {16, 34, 0.002f, 0.005f, 101},
+        {0, 28, 0.003f, 0.007f, 4}, {1, 29, 0.003f, 0.009f, 5}, {6, 34, 0.002f, 0.004f, 10},
     };
     static const int likeSpiral[] = {16, 17, 18, 19, 20, 21, 22, -1, -1, 2, 0};
     V3 h = Hash33({(float)i * 7.13f + 1.0f, (float)skySeed * 3.7f + 11.0f, 5.3f});
@@ -194,17 +195,18 @@ inline RandNeb CatalogObj(int i, int skySeed) {
         float dist = 700000.0f + 350000.0f * h2.z;
         r.c = d * dist; r.R = (0.0022f + 0.0075f * h2.x * h2.x) * dist;
         r.axis = Norm(h3 - V3{0.5f, 0.5f, 0.5f});
-        r.bright = 1.0f; r.seed = 6.2831853f * Fract(h.z * 17.3f);
+        r.bright = 1.0f; r.seed = 125.66371f + 6.2831853f * Fract(h.z * 17.3f) + 6.2831853f * i;
         if (h.z < 0.14f) {                                              // эллиптические
             r.type = VT_ELLIPT; r.p1 = h3.x > 0.5f ? 1.0f : 0.0f; r.p2 = 0.55f + 0.4f * h3.y;
             r.like = r.p1 > 0.5f ? 26 : 25;
         } else if (h.z < 0.30f) {                                       // неправильные
             int k = h3.x > 0.5f ? 1 : 0;
             r.type = VT_PHOTO; r.axis = {13.0f + k, h2.y * 6.2831853f, h3.y > 0.5f ? 1.0f : 0.0f};
+            r.seed = 520.0f + 3.7f * i;
             r.p1 = 37.0f + k; r.p2 = kVolGain[13 + k]; r.bright = 0.7f; r.like = 23 + k;
         } else {
-            static const int kinds[] = {0, 1, 2, 3, 4, 5, 9, 10, 0, 1, 2, 5};
-            int k = Fract(h.z * 31.7f) < 0.03f ? 6 : kinds[(int)(Fract(h3.z * 13.9f) * 11.99f)];
+            static const int kinds[] = {0, 1, 2, 3, 4, 5, 9, 10, 0, 1, 2, 3};
+            int k = Fract(h.z * 31.7f) < 0.03f ? 6 : kinds[(i * 5 + skySeed) % 12];
             r.type = VT_SPIRAL; r.p1 = (float)k; r.p2 = h3.y > 0.5f ? 1.0f : 0.0f;
             r.like = likeSpiral[k];
         }
@@ -212,18 +214,50 @@ inline RandNeb CatalogObj(int i, int skySeed) {
     }
     float b = (h.y < 0.5f ? -1.0f : 1.0f) * std::fmin(-0.10f * std::log(std::fmax(1e-3f, h2.y)), 1.0f);
     V3 d = Norm((gC * std::cos(l) + gE * std::sin(l)) * std::cos(b) + gN * std::sin(b));
-    float acc = 0.0f;
-    int k = 0;
-    for (int j = 0; j < 9; j++) { acc += K[j].w; k = j; if (h.z < acc) break; }
+    // виды чередуются, долгота идёт золотым углом: соседние номера не похожи и не налезают
+    int n = i - kRandGalN, k = (n * 4 + n / 15 + skySeed) % 15;
+    float ang = (K[k].a0 + (K[k].a1 - K[k].a0) * h2.x * h2.x) * 1.5f;
+    l = 2.3999632f * n + 0.05f * h.x + 0.7f * skySeed;
+    d = Norm((gC * std::cos(l) + gE * std::sin(l)) * std::cos(b) + gN * std::sin(b));
+    for (int j = 0; j < kFamousN; j++) {
+        float fr = 0.0f; V3 fd = Dir(j + 2, skySeed, fr);
+        if (Dot(fd, d) > std::cos(1.6f * fr + 1.6f * ang + 0.02f)) d = Norm(d + gN * (b < 0 ? -0.22f : 0.22f));
+    }
     float dist = 150000.0f + 400000.0f * h2.z;
     r.c = d * dist;
-    r.R = (K[k].a0 + (K[k].a1 - K[k].a0) * h2.x * h2.x) * 1.4f * dist;
-    r.axis = {(float)K[k].slot, h3.y * 6.2831853f, h3.x < 0.5f ? 1.0f : 0.0f};
+    r.R = ang * dist;
+    // столпы, Голова и хобот стоят почти прямо: вверх ногами они не читаются
+    bool solid = K[k].slot == 1 || K[k].slot == 3 || K[k].slot == 20;
+    r.axis = {(float)K[k].slot, solid ? (h3.y - 0.5f) * 0.7f : h3.y * 6.2831853f, h3.x < 0.5f ? 1.0f : 0.0f};
     r.type = VT_PHOTO;
     r.p1 = (float)K[k].layer; r.p2 = kVolGain[K[k].slot];
     r.bright = 0.6f + 0.25f * h3.z;
-    r.seed = (float)(i * 13 % 29) + 0.37f * (float)skySeed + 3.0f;
+    r.seed = 600.0f + (float)(i * 37 % 131) * 1.37f + 0.37f * (float)skySeed;
     r.like = K[k].like;
+    return r;
+}
+// Скопление Abell 2744: гигантская эллиптическая в середине, вокруг рой старых жёлтых
+// галактик, спирали - по окраинам. Стоит в пространстве, снимок на небе - вид издалека.
+constexpr int kClusterN = 44;
+struct ClusterPlace { V3 c; float R; };
+inline ClusterPlace Cluster(int skySeed) { float a = 0.015f; V3 d = Dir(1, skySeed, a); return {d * 1080000.0f, 1.5f * a * 1080000.0f}; }
+inline RandNeb ClusterObj(int i, int skySeed) {
+    ClusterPlace cl = Cluster(skySeed);
+    V3 h = Hash33({(float)i * 5.3f + 2.0f, 71.0f, (float)skySeed + 3.0f}), g = Hash33({31.0f, (float)i * 2.9f + 1.0f, (float)skySeed + 8.0f});
+    RandNeb r;
+    float z = 2.0f * h.x - 1.0f, f = 6.2831853f * h.y, q = std::sqrt(std::fmax(0.0f, 1.0f - z * z));
+    float rad = i == 0 ? 0.0f : 0.10f + 0.85f * h.z * h.z;
+    // два ядра: скопление - след столкновения
+    V3 core = (i % 3 == 1) ? V3{0.34f, -0.10f, 0.12f} : V3{0.0f, 0.0f, 0.0f};
+    r.c = cl.c + (V3{q * std::cos(f), z * 0.75f, q * std::sin(f)} * rad + core) * cl.R;
+    bool sp = i > 6 && rad > 0.30f && g.z < 0.45f;
+    r.R = cl.R * (i == 0 ? 0.40f : (i == 1 ? 0.27f : (sp ? 0.055f + 0.07f * g.x : 0.055f + 0.15f * g.x * g.x)));
+    r.axis = Norm(g - V3{0.5f, 0.5f, 0.5f});
+    r.like = -1; r.bright = 1.0f;
+    r.seed = 125.66371f + 6.2831853f * (7.0f * i + g.y);
+    static const int kinds[] = {0, 1, 2, 3, 4, 5, 10};
+    if (sp) { r.type = VT_SPIRAL; r.p1 = (float)kinds[i % 7]; r.p2 = (float)(i & 1); r.bright = 0.85f; }
+    else { r.type = VT_ELLIPT; r.p1 = i == 0 ? 1.0f : (float)(i & 1); r.p2 = 0.55f + 0.4f * g.y; r.bright = i == 0 ? 1.2f : 1.0f; }
     return r;
 }
 constexpr int kAll = kCount + kRandNebN;
@@ -231,10 +265,11 @@ constexpr int kAll = kCount + kRandNebN;
 inline const char* NameAll(int i, int skySeed) {
     if (i < kCount) return Name(i);
     static char buf[160];
+    static const char* kOwn[] = {u8"бабочка", u8"гантель", u8"розетка", u8"пузырь горячей звезды", u8"медуза (остаток взрыва)", u8"хобот слона"};
     int k = i - kCount;
     RandNeb r = CatalogObj(k, skySeed);
     const char* t = k >= kRandGalN ? u8"Туманность" : (r.type == VT_SPIRAL ? u8"Спиральная галактика" : (r.type == VT_ELLIPT ? u8"Эллиптическая галактика" : u8"Неправильная галактика"));
-    std::snprintf(buf, sizeof buf, u8"%s %03d, вид: %s", t, k + 1, r.like >= 0 ? Name(r.like) : "");
+    std::snprintf(buf, sizeof buf, u8"%s %03d, вид: %s", t, k + 1, r.like >= 100 ? kOwn[r.like - 100] : (r.like >= 0 ? Name(r.like) : u8"своя"));
     return buf;
 }
 

@@ -1225,8 +1225,11 @@ vec3 ProceduralSky(vec3 d, float variant) {
 
     // туманности: случайное поле, у плоскости Галактики их больше
     // туманности в пространстве (DeepSky.glsl) заменяют нарисованные на небе
+    // (OLD_SKY - прежнее плоское небо; вместе с объёмами не влезает в предел инструкций)
+#ifdef OLD_SKY
     if (g_volN == 0) col += SkyNebulaField(d, gN, sk, pix);
     col += SkyFamous(d, gC, gN, gE, sk, pix, ext);
+#endif
 
     // Звёзды: у полосы их больше, далёкие слои гаснут за пылью.
     float dens = clamp(0.25 + 1.6 * light, 0.25, 2.2);

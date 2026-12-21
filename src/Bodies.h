@@ -1258,7 +1258,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         double th = std::acos(std::fmax(-1.0, std::fmin(1.0, (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / D)));
         if (th > a + 1.2 * half) continue;
         double area = 3.14159 * a * a * (HasRings(b) && b.look != LUranus && b.look != LNeptune ? 2.5 : 1.0) / frameSr;
-        if (Emits(b)) { if (s.realUnits && b.type == Star) lit += 6.0 * std::fmin(area, 1.0); continue; }
+        if (Emits(b)) { if ((s.realUnits || !s.bhOn) && (b.type == Star || b.type == WhiteDwarf)) lit += 6.0 * std::fmin(area, 1.0); continue; }
         if (b.type != Planet) continue;
         double E; int li = MainLight(s, b.pos, i, E);
         if (li < 0) continue;
@@ -1282,6 +1282,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
             // ледяные и укрытые облаками - светлее средней планеты, глаз прикрывается
             if (b.look == PIce || b.look == PSnowball || b.look == LEuropa || b.look == LEnceladus) dim *= 0.62;
             else if (b.look == PHazy) dim *= 0.75;
+            else if (b.look == LTriton || b.look == LPluto) dim *= 0.55;   // азотный иней отражает почти всё
             target *= dim / std::fmin(std::fmax((double)b.albedo, 0.4), 1.5);
             if (li >= 0) {
                 // видна в основном ночная сторона - глаз раскрывается шире

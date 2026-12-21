@@ -533,10 +533,13 @@ float Clouds(vec3 q, float cover, float sub) {
     if (sub > -1.5) {
         // глаз (приливный захват): тот же снимок, но облака сгущаются к подсолнечной
         // точке - там поднимается влажный воздух, у терминатора ясно
-        vec3 qe = normalize(RotY(SU(223.0) * 2.0 * PI) * q + 0.03 * vec3(Noise(q * 4.0 + SO), Noise(q * 4.0 + SO + 3.0), Noise(q * 4.0 + SO + 6.0)));
+        // и закручиваются в один огромный вихрь
+        float tw = 2.6 * exp(-(1.0 - sub) * 3.0) * (SU(224.0) < 0.5 ? -1.0 : 1.0);
+        vec3 qv = RotX(tw) * q;
+        vec3 qe = RotX(0.9 + 4.0 * SU(225.0)) * (RotY(SU(223.0) * 2.0 * PI) * qv);
+        qe = normalize(qe + 0.05 * vec3(Noise(q * 4.0 + SO), Noise(q * 4.0 + SO + 3.0), Noise(q * 4.0 + SO + 6.0)));
         float c = textureLod(u_earth, vec3(UVof(qe), 0.0), 0.5).a;
-        c = max(c, textureLod(u_earth, vec3(UVof(RotY(2.1) * qe.zyx), 0.0), 0.5).a * smoothstep(0.4, 0.9, sub));
-        float fc = clamp(mix(0.08, 0.92, smoothstep(-0.25, 0.85, sub)) + (cover - 0.5) * 0.3, 0.14, 0.75);
+        float fc = clamp(mix(0.06, 0.58, smoothstep(0.25, 0.95, sub)) + (cover - 0.5) * 0.25, 0.12, 0.62);
         float t = CloudT(fc);
         return pow(clamp((c - t) / max(1.0 - t, 0.05) * 1.25, 0.0, 1.0), 0.8);
     }
@@ -639,11 +642,12 @@ vec4 ColorTerra(vec3 q, vec4 H, float slope, out float water) {
         // приливный захват: тепло только с дневной стороны, подсолнечная точка на +x
         float mu = q.x;
         sub = mu;
-        T = u_teq * 1.3 * pow(max(mu, 0.0) + 0.02, 0.25) + 40.0 * (1.0 - max(mu, 0.0));
+        // незамёрзшее пятно под звездой, вокруг - кольцо льдин, ночная сторона подо льдом
+        T = 183.0 + 112.0 * pow(max(mu, 0.0), 0.50) + 0.30 * (u_teq - 270.0);
     } else T = u_teq + u_gen1.w * 100.0 + 14.0 - 78.0 * y * y;
     T -= 6.5 * max(h, 0.0) * u_rkm;
     // погода и течения: холодные и тёплые языки на тысячи км
-    T += (eye ? 40.0 : 18.0) * Fbm(Warp(q * 2.6 + SO + 23.0, 0.6), 6) + 3.0 * Fbm(q * 8.0 + SO, 3);
+    T += (eye ? 13.0 : 18.0) * Fbm(Warp(q * 2.6 + SO + 23.0, 0.6), 6) + 3.0 * Fbm(q * 8.0 + SO, 3);
     // влажность: экватор мокрый, у 25-30° - пояс пустынь, вглубь материков суше
     float moist = 0.5 + 0.5 * Fbm(Warp(q * 2.2 + SO + 11.0, 0.5), 6)
                 + 0.3 * exp(-pow(lat / 0.2, 2.0)) - 0.35 * exp(-pow((abs(lat) - 0.47) / 0.12, 2.0))
