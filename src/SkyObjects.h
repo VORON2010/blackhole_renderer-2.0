@@ -142,7 +142,7 @@ inline int PhotoSlot(int obj) {
 // диск: наклон плоскости (глубина = a*x + b*y) и толщина; объём: номер слота
 // Масштаб яркости объёмов (печатает tools/make_nebula_volumes.py, порядок слотов тот же).
 
-inline const float kVolGain[15] = {21.9109f, 2.4763f, 45.0000f, 9.3357f, 22.2196f, 13.4375f, 13.3761f, 7.3909f, 30.1997f, 45.0000f, 10.3423f, 45.0000f, 34.7140f, 8.3755f, 9.0962f};
+inline const float kVolGain[15] = {45.0000f, 2.6062f, 45.0000f, 1.1553f, 6.7149f, 8.3112f, 7.1613f, 6.4650f, 17.3425f, 45.0000f, 10.3423f, 45.0000f, 34.7140f, 8.3755f, 9.0962f};
 inline void PhotoShape(const VolDesc& v, float out[3]) {
     out[0] = (float)PhotoSlot(v.obj); out[1] = 0.0f; out[2] = 0.0f;
 }

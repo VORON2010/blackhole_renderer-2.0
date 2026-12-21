@@ -65,7 +65,8 @@ private:
     GLuint earthArr = 0;      // Земля 4k: день с облаками и ночь
     GLuint sunMap = 0;        // карта Солнца по снимкам SDO
     GLuint galArr = 0;        // снимки галактик (Хаббл и др.) - для процедурного неба
-    GLuint dsVol = 0;         // объёмы туманностей по снимкам (tools/make_deepsky_volumes.py)
+    GLuint dsVol = 0;         // объёмы туманностей (tools/make_nebula_volumes.py)
+    GLuint dsSurf = 0;        // расстояния до их тонких поверхностей, первые 9 туманностей
     float nebFar = 1.0f;          // 0 - камера у туманности, 1 - далеко от всех
     int dsVolN = 0, dsVolD = 1;
     int galLayers = 0;

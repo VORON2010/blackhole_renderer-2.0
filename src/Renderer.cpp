@@ -382,21 +382,23 @@ void Renderer::Init() {
             const int VN = 224, VC = 15, VK = 15;
             const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a"};
             std::vector<unsigned char> vb((size_t)VN * VN * VN * VK * 4, 0);
+            const int VS = 9;                       // у стольких есть карта поверхностей
+            std::vector<unsigned char> vs((size_t)VN * VN * VN * VS * 4, 255);
             std::vector<std::thread> th;
-            for (int k = 0; k < 3; k++) th.emplace_back([&, k] {
-                for (int l = k; l < VK; l += 3) {
+            for (int k = 0; k < 4; k++) th.emplace_back([&, k] {
+                for (int l = k; l < VK; l += 4) {
                     // цвет - свечение газа, альфа - пыль (второй файл)
-                    for (int part = 0; part < 2; part++) {
-                        std::string a = std::string("assets/sky/volumes/") + vn[l] + (part ? "_d.jpg" : ".jpg"), b = "../" + a;
-                        int w = 0, h = 0, n = 0, ch = part ? 1 : 3;
+                    for (int part = 0; part < (l < VS ? 3 : 2); part++) {
+                        std::string a = std::string("assets/sky/volumes/") + vn[l] + (part == 2 ? "_s.jpg" : part ? "_d.jpg" : ".jpg"), b = "../" + a;
+                        int w = 0, h = 0, n = 0, ch = part == 1 ? 1 : 3;
                         unsigned char* px = stbi_load(a.c_str(), &w, &h, &n, ch);
                         if (!px) px = stbi_load(b.c_str(), &w, &h, &n, ch);
                         if (px && w == VN * VC && h == VN * VC) {
                             for (int z = 0; z < VN; z++) for (int y = 0; y < VN; y++) {
-                                unsigned char* o = &vb[(((size_t)l * VN + z) * VN + y) * VN * 4];
+                                unsigned char* o = &(part == 2 ? vs : vb)[(((size_t)l * VN + z) * VN + y) * VN * 4];
                                 const unsigned char* q = px + (((size_t)(z / VC) * VN + y) * w + (size_t)(z % VC) * VN) * ch;
                                 for (int x = 0; x < VN; x++) {
-                                    if (part) o[x * 4 + 3] = q[x];
+                                    if (part == 1) o[x * 4 + 3] = q[x];
                                     else { o[x * 4] = q[x * 3]; o[x * 4 + 1] = q[x * 3 + 1]; o[x * 4 + 2] = q[x * 3 + 2]; }
                                 }
                             }
@@ -411,6 +413,14 @@ void Renderer::Init() {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, VN, VN, VN * VK, 0, GL_RGBA, GL_UNSIGNED_BYTE, vb.data());
             dsVolN = VK; dsVolD = VN;
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+            glGenTextures(1, &dsSurf);
+            glBindTexture(GL_TEXTURE_3D, dsSurf);
+            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, VN, VN, VN * VS, 0, GL_RGBA, GL_UNSIGNED_BYTE, vs.data());
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -1116,6 +1126,9 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glActiveTexture(GL_TEXTURE0 + 15);
     glBindTexture(GL_TEXTURE_3D, dsVol);
     glUniform1i(glGetUniformLocation(progA, "g_dsVol"), 15);
+    glActiveTexture(GL_TEXTURE0 + 21);
+    glBindTexture(GL_TEXTURE_3D, dsSurf);
+    glUniform1i(glGetUniformLocation(progA, "g_dsSurf"), 21);
     glUniform1i(glGetUniformLocation(progA, "g_dsVolN"), dsVolN);
     glUniform1i(glGetUniformLocation(progA, "g_turbo"), state.turbo ? 1 : 0);
     glUniform1f(glGetUniformLocation(progA, "g_reliefK"), state.reliefK);

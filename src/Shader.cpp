@@ -234,6 +234,7 @@ GLuint createProgram(const std::string& fragSource) {
         "uniform sampler2DArray g_diskTex;\n"
         "uniform sampler2DArray g_giants;\n"
         "uniform sampler3D g_dsVol;\n"
+        "uniform sampler3D g_dsSurf;\n"
         "uniform int g_dsVolN;\n"
         "uniform float g_dsVolD;\n"
         "uniform int g_galN;\n"

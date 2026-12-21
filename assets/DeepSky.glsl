@@ -191,35 +191,42 @@ void VolSample(int type, vec3 p, vec4 B, int oct, inout vec3 em, inout vec3 ext)
 
 // ---------------------------------------------------------------- туманности
 // Полностью трёхмерные, без снимков: tools/make_nebula_volumes.py считает плотность газа и
-// пыли, тени от звезды и свечение (224^3). Здесь - только луч сквозь этот объём и волокна
+// пыли, тени от звезды и свечение (224^3), а для
+// тонкого - расстояния до поверхностей. Здесь - только луч сквозь этот объём и волокна
 // мельче его точек. Всё закреплено в пространстве, поэтому с любой стороны и с любого
 // расстояния это один и тот же объект.
 const float PH_S = 1.2;   // куб объёма занимает |x|,|y|,|z| < радиус / PH_S
 
-// rgb - свечение (доля от наибольшего), a - плотность пыли. Вблизи - кубический сплайн
-// (8 выборок): у линейной выборки видны грани точек объёма.
-vec4 VolLight(vec3 p, float slot, float px) {
-    vec3 u = p * PH_S * 0.5 + 0.5;
-    if (any(greaterThan(abs(u - 0.5), vec3(0.5)))) return vec4(0.0);
+// Выборка объёма. Вблизи - кубический сплайн (8 проб): у линейной видны грани точек.
+// v.rgb - свечение (доля от наибольшего), v.a - плотность пыли (у Краба - синий туман),
+// sf - расстояния до трёх поверхностей. Одним циклом: предел инструкций шейдера близко.
+void VolFetch(vec3 u, float slot, bool cubic, out vec4 v, out vec3 sf) {
     vec3 D = vec3(g_dsVolD), st = u * D;
-    float zn = float(g_dsVolN) * g_dsVolD, z0 = slot * g_dsVolD;
-    vec4 c;
-    if (px * PH_S * 0.5 * g_dsVolD > 0.7) {
-        st.z = clamp(st.z, 0.5, g_dsVolD - 0.5);
-        c = texture(g_dsVol, vec3(st.xy / D.xy, (z0 + st.z) / zn));
-    } else {
-        vec3 i = floor(st - 0.5), f = st - 0.5 - i, q = 1.0 - f;
-        vec3 w0 = q * q * q / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w3 = f * f * f / 6.0;
-        vec3 g0 = w0 + w1, g1 = 1.0 - g0;
-        vec3 a = (i - 0.5 + w1 / g0) / D, b = (i + 1.5 + w3 / g1) / D;
-        float za = (z0 + clamp(a.z * D.z, 0.5, D.z - 0.5)) / zn, zb = (z0 + clamp(b.z * D.z, 0.5, D.z - 0.5)) / zn;
-        vec4 ca = mix(mix(texture(g_dsVol, vec3(b.x, b.y, za)), texture(g_dsVol, vec3(a.x, b.y, za)), g0.x),
-                      mix(texture(g_dsVol, vec3(b.x, a.y, za)), texture(g_dsVol, vec3(a.x, a.y, za)), g0.x), g0.y);
-        vec4 cb = mix(mix(texture(g_dsVol, vec3(b.x, b.y, zb)), texture(g_dsVol, vec3(a.x, b.y, zb)), g0.x),
-                      mix(texture(g_dsVol, vec3(b.x, a.y, zb)), texture(g_dsVol, vec3(a.x, a.y, zb)), g0.x), g0.y);
-        c = mix(cb, ca, g0.z);
+    vec3 i = floor(st - 0.5), f = st - 0.5 - i, q = 1.0 - f;
+    vec3 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w3 = f * f * f / 6.0;
+    vec3 g0 = q * q * q / 6.0 + w1, g1 = 1.0 - g0;
+    vec3 a = i - 0.5 + w1 / g0, b = i + 1.5 + w3 / g1;
+    v = vec4(0.0); sf = vec3(0.0);
+    int n = cubic ? 8 : 1;
+    for (int k = 0; k < n; k++) {
+        vec3 h = vec3(k & 1, (k >> 1) & 1, k >> 2);
+        vec3 x = cubic ? mix(a, b, h) : st, wh = mix(g0, g1, h);
+        float w = cubic ? wh.x * wh.y * wh.z : 1.0;
+        x = vec3(x.xy / D.xy, slot + clamp(x.z, 0.5, D.z - 0.5) / D.z);
+        v += w * textureLod(g_dsVol, vec3(x.xy, x.z / float(g_dsVolN)), 0.0);
+        sf += w * textureLod(g_dsSurf, vec3(x.xy, x.z / 9.0), 0.0).rgb;
     }
-    return vec4(c.rgb * c.rgb * c.rgb, c.a * c.a * 60.0);
+    v = vec4(v.rgb * v.rgb * v.rgb, v.a * v.a * 60.0);
+    sf = (sf * 2.0 - 1.0) * 0.12;
+}
+
+// Средняя яркость листа толщиной w (профиль sech^2) на шаге, где расстояние до него меняется
+// от a до b. Интеграл точный, поэтому лист резкий и не рвётся при любом шаге.
+vec3 Sheet(vec3 a, vec3 b, vec3 w, float px) {
+    vec3 q = max(w, vec3(0.8 * px)), d = b - a;
+    d = mix(d, vec3(0.05) * q, lessThan(abs(d), 0.05 * q));       // почти вдоль листа: разность через малый отрезок
+    vec3 m = 0.5 * (a + b), x0 = clamp((m - 0.5 * d) / q, -12.0, 12.0), x1 = clamp((m + 0.5 * d) / q, -12.0, 12.0);
+    return 2.0 * w * (1.0 / (1.0 + exp(2.0 * x0)) - 1.0 / (1.0 + exp(2.0 * x1))) / d;
 }
 // Звёзды внутри туманности: молодые скопления, а в остатках - пульсар или белый карлик.
 int PhotoStars(int slot, float seed, int k, out vec3 sp, out vec3 sl) {
@@ -260,7 +267,12 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
     int N = int(mix(g_turbo == 1 ? 80.0 : 260.0, 24.0, far_) * clamp(span / 1.6, 0.35, 1.0));
     float dt = (t1 - t0) / float(N), dsl = dt / R;
     int slot = int(A.x + 0.5);
-    bool irrG = slot >= 13, smoothG = slot >= 9 && slot <= 12;
+    bool irrG = slot >= 13, smoothG = slot >= 9 && slot <= 12, solid = slot == 1 || slot == 3;
+    float bright = B.w / 0.8;
+    vec3 sPrev = vec3(0.0); bool have = false;        // расстояния в конце прошлого шага
+    vec3 wS = slot == 0 ? vec3(0.0035) : slot == 8 ? vec3(0.003, 0.003, 0.0025) : slot == 7 ? vec3(0.005) :
+              slot == 5 || slot == 6 ? vec3(0.007, 0.004, 0.006) : solid ? vec3(0.006, 0.006, 0.005) : vec3(0.0045, 0.0045, 0.004);
+    vec3 sunP = slot == 3 ? vec3(0.10, -0.80, -0.05) : vec3(0.15, -0.75, 0.10);
     int starI[14]; vec3 starL[14]; int ns = 0;
     for (int k = 0; k < 14; k++) {
         vec3 sp, sl;
@@ -289,38 +301,84 @@ void PhotoVol(vec3 lo, vec3 ld, float t0, float t1, float R, vec4 A, vec4 B, flo
         float t = t0 + (float(s) + jit) * dt;
         vec3 p = lo + ld * t;
         float px = pix * t / R;
-        vec4 v = VolLight(p, A.x, px);
-        vec3 e = v.rgb;
+        vec3 u = p * PH_S * 0.5 + 0.5;
+        bool cubic = px * PH_S * 0.5 * g_dsVolD < 0.7;
+        vec4 v; vec3 sf;
+        VolFetch(u, A.x, cubic, v, sf);
+        vec3 e = v.rgb, own = vec3(0.0);              // own - свет в экранных единицах, мимо gain
         float du = v.a;
-        float k1 = 1.0 - smoothstep(0.006, 0.02, px), k2 = 1.0 - smoothstep(0.0025, 0.009, px), k3 = 1.0 - smoothstep(0.0009, 0.0035, px);
-        if (k1 > 0.0 && !smoothG && max(e.r, max(e.g, e.b)) + du > 1e-5) {
-            // волокна мельче точек объёма: трёхмерные плёнки, всё тоньше по мере подлёта
-            // каждый слой повёрнут по-своему, чтобы решётки шума не складывались в узор
+        vec3 src = vec3(0.0);                         // чем светится сама пыль
+        if (smoothG || (!solid && max(e.r, max(e.g, e.b)) + du < 2e-5)) { have = false; if (!smoothG) { for (int k = 0; k < ns; k++) if (starI[k] == s) Es += To * starL[k]; continue; } }
+        else {
+            // мелочь тоньше точек объёма: каждый слой повёрнут по-своему, чтобы решётки не складывались
+            float k1 = 1.0 - smoothstep(0.006, 0.02, px), k2 = 1.0 - smoothstep(0.0025, 0.009, px), k3 = 1.0 - smoothstep(0.0009, 0.0035, px);
             const mat3 Q = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
-            float amp = 0.95;
             vec3 pn = p;
+            float amp = slot == 0 || slot == 8 ? 0.0 : (slot == 7 ? 0.35 : (solid ? 0.35 : 0.6));
             // у планетарных туманностей волокна - хвосты, вытянутые от оси кольца
-            if (slot == 5 || slot == 6) { float ct = slot == 5 ? 0.9553 : 0.9689, sn = slot == 5 ? 0.2955 : 0.2474;
+            if (slot == 5 || slot == 6) {
+                float ct = slot == 5 ? 0.9553 : 0.9689, sn = slot == 5 ? 0.2955 : 0.2474;
                 vec3 a = vec3(p.x, -p.y * ct - p.z * sn, -p.y * sn + p.z * ct);
-                float rl = length(a.xy); pn = vec3(a.xy / max(rl, 1e-3) * 0.42, a.z) + a * 0.18; amp = 0.8 * smoothstep(0.18, 0.36, rl); }
-            // у Краба туман гладкий, рвутся только нити
-            if (slot == 0) amp *= smoothstep(0.25, 0.6, e.r / max(e.r + e.b, 1e-6));
-            vec3 p1 = Q * pn, p2 = Q * p1, p3 = Q * p2;
-            vec3 w = vec3(GNoise(p * 9.0 + 3.0), GNoise(p * 9.0 + 17.0), GNoise(p * 9.0 + 31.0));
-            float n = 0.0;
-            if (irrG) {
-                n = k1 * 0.6 * GNoise(p1 * 35.0 + w) + k2 * 1.2 * GNoise(p2 * 80.0);
-                if (k3 > 0.0) n += k3 * 1.6 * GNoise(p3 * 190.0);
-            } else {
-                n = k1 * (0.36 - 1.9 * abs(GNoise(p1 * 27.0 + 2.6 * w)));
-                if (k2 > 0.0) n += k2 * (0.36 - 1.9 * abs(GNoise(p2 * 64.0 + 3.6 * w.yzx)));
-                if (k3 > 0.0 && g_turbo == 0) n += k3 * (0.32 - 1.7 * abs(GNoise(p3 * 160.0 + 4.5 * w.zxy)));
+                float rl = length(a.xy); pn = vec3(a.xy / max(rl, 1e-3) * 0.42, a.z) + a * 0.18; amp = 0.9 * smoothstep(0.18, 0.36, rl);
             }
-            e *= clamp(exp((irrG ? 1.0 : amp) * n), 0.08, 3.0);
-            du *= clamp(exp(-0.7 * amp * n), 0.3, 2.5);
+            vec3 p1 = Q * pn, p2 = Q * p1, p3 = Q * p2;
+            float n1 = 0.0, n2 = 0.0, n3 = 0.0;
+            if (k1 > 0.0) {
+                vec3 w = vec3(GNoise(p * 9.0 + 3.0), GNoise(p * 9.0 + 17.0), GNoise(p * 9.0 + 31.0));
+                n1 = k1 * GNoise((irrG ? p1 * 35.0 : p1 * 27.0) + 2.6 * w);
+                if (k2 > 0.0) n2 = k2 * GNoise((irrG ? p2 * 80.0 : p2 * 64.0) + 3.6 * w.yzx);
+                if (k3 > 0.0 && g_turbo == 0) n3 = k3 * GNoise((irrG ? p3 * 190.0 : p3 * 160.0) + 4.5 * w.zxy);
+            }
+            float rid = k1 * 0.36 - 1.9 * abs(n1) + k2 * 0.36 - 1.9 * abs(n2) + k3 * 0.32 - 1.7 * abs(n3);
+            if (irrG) e *= clamp(exp(0.6 * n1 + 1.2 * n2 + 1.6 * n3), 0.08, 3.0);
+            else {
+                if (amp > 0.0) e *= clamp(exp(amp * rid), 0.08, 3.0);
+                if (solid) sf.x += (slot == 3 ? 1.0 : 0.6) * (0.020 * abs(n1) + 0.009 * abs(n2) + 0.003 * abs(n3) - 0.005);       // камень, а не воск
+                else sf += 0.010 * n1 * vec3(1.0, -0.8, 0.9) + 0.0055 * n2 * vec3(-0.9, 1.0, 0.8) + 0.0026 * n3;
+                if (!have) sPrev = sf;
+                vec3 S = Sheet(sPrev, sf, wS, px);
+                if (slot == 0) {
+                    // нити - там, где пересекаются листы; три семейства сходятся в узлах, выходит сеть
+                    vec3 g = exp(-sf * sf / 1.69e-4);
+                    float F = dot(S, g.yzx);
+                    e *= F + 0.03 * (S.x + S.y);
+                    float fog = v.a / 60.0;
+                    own = mix(vec3(0.05, 0.16, 0.75), vec3(0.22, 0.52, 1.0), smoothstep(0.2, 0.9, fog)) * fog * 2.4;
+                    du = 20.0 * F;
+                } else if (slot == 8) {
+                    vec3 O = Sheet(sPrev - 0.009, sf - 0.009, wS, px);
+                    e = e.r * (S.x + 0.7 * S.y + 0.3 * S.z) * vec3(1.0, 0.20, 0.22) + e.g * (O.x + 0.7 * O.y + 0.3 * O.z) * vec3(0.12, 0.62, 0.85) + e.b * S.z * vec3(1.0, 0.62, 0.30);
+                    du = 0.0;
+                } else if (slot == 7) {
+                    e *= 0.15 + 7.0 * (S.x + S.y + S.z);
+                } else if (slot == 5 || slot == 6) {
+                    e *= 0.55 + 4.0 * S.x + 9.0 * S.y + 6.0 * S.z;
+                } else if (!solid) {
+                    float ins = smoothstep(0.012, -0.03, sf.y);
+                    e *= (0.35 + 8.0 * S.x + 4.0 * S.z) * (1.0 - 0.9 * ins);
+                    du += 40.0 * ins;
+                    src = vec3(0.016, 0.007, 0.006) * ins;
+                } else {
+                    // твёрдое тело: пыль, освещённая звездой сверху, с тонкой испаряющейся кромкой
+                    float d = smoothstep(0.004 + px, -0.004 - px, sf.x), out_ = max(sf.x, 0.0);
+                    float lit = clamp(sf.y / 0.24 + 0.5, 0.0, 1.0);
+                    if (d > 0.02 && To.g > 0.03) {
+                        // наклон поверхности к звезде даёт лепку
+                        vec3 ua = u + normalize(sunP - p) * 0.022 * PH_S * 0.5;
+                        float ahead = textureLod(g_dsSurf, vec3(ua.xy, (A.x + clamp(ua.z, 0.01, 0.99)) / 9.0), 0.0).r * 0.24 - 0.12;
+                        lit *= clamp(0.35 + 0.75 * (ahead - sf.x) / 0.022, 0.05, 1.1);
+                    }
+                    float grain = clamp(1.0 + 0.9 * n1 + 0.5 * n2 + 0.3 * n3, 0.45, 1.5);
+                    e *= (0.6 + 4.0 * S.z) * (1.0 - d);
+                    du = 90.0 * d + 2.5 * exp(-out_ / 0.035);
+                    src = (slot == 3 ? mix(vec3(0.050, 0.022, 0.020), vec3(0.66, 0.42, 0.20), lit) : mix(vec3(0.034, 0.016, 0.018), vec3(0.42, 0.25, 0.19), lit)) * grain * d;
+                    own = (slot == 3 ? vec3(9.0, 7.6, 3.6) : vec3(6.0, 2.6, 2.2)) * lit * S.x * (1.0 - d * 0.5);
+                }
+                sPrev = sf; have = true;
+            }
         }
         vec3 ab = exp(-vec3(0.85, 1.0, 1.2) * du * dsl);
-        Eo += To * e * dsl * gain * mix(vec3(1.0), ab, 0.5);
+        Eo += To * ((e * gain + own * bright) * dsl * mix(vec3(1.0), ab, 0.5) + src * bright * (1.0 - ab));
         To *= ab;
         for (int k = 0; k < ns; k++) if (starI[k] == s) Es += To * starL[k];
     }
