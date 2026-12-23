@@ -1,4 +1,4 @@
-//@tone
+//@include Tone.glsl
 vec3 saturate(vec3 x)
 {
     return clamp(x, vec3(0.0), vec3(1.0));
@@ -206,11 +206,11 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         // берём из уровней свечения, широких, чтобы у края не было каймы.
         vec3 ls = Grab(uv, 5.0, CalcOffset(4.0)) + Grab(uv, 6.0, CalcOffset(5.0)) + Grab(uv, 7.0, CalcOffset(6.0));
         float la = max(dot(ls, vec3(0.2126, 0.7152, 0.0722)) / 3.0, 0.0);
-        color *= clamp(pow((la + 0.03) / 0.20, -0.22), 0.66, 1.06);
+        color *= clamp(pow((la + 0.03) / 0.20, -0.12), 0.78, 1.04);
         // и местный контраст: волокно против своей ближней округи, иначе вблизи газ - мыло
         float ln_ = dot(Grab(uv, 3.0, CalcOffset(2.0)) + Grab(uv, 4.0, CalcOffset(3.0)), vec3(0.2126, 0.7152, 0.0722)) * 0.5;
         float lp = dot(max(color, 0.0), vec3(0.2126, 0.7152, 0.0722));
-        color *= clamp(pow((lp + 0.03) / (max(ln_, 0.0) + 0.03), 0.42), 0.50, 1.40);
+        color *= clamp(pow((lp + 0.03) / (max(ln_, 0.0) + 0.03), 0.17), 0.74, 1.18);
     }
     // компактные источники - после местной экспозиции: звезда не должна темнить газ вокруг
     color += layer.rgb;
@@ -241,7 +241,10 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         else if (lum > 0.5) color = vec3(1.0, 0.2, 0.0);
     }
 
-    
+    // шум в одну ступень вывода: без него слабый ореол обрывается ровным контуром. Чистый чёрный не трогаем
+    vec3 p3 = fract(vec3(fragCoord.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33);
+    vec3 q3 = fract(vec3(fragCoord.yxy + 71.7) * 0.0973); q3 += dot(q3, q3.zyx + 31.32);
+    color += (fract((p3.x + p3.y) * p3.z) - fract((q3.x + q3.y) * q3.z)) / 255.0 * smoothstep(0.0, 0.3 / 255.0, max(color.r, max(color.g, color.b)));
     fragColor = vec4(color, 1.0);
 
 }

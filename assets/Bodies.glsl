@@ -1,4 +1,4 @@
-// Тела сцены: звёзды, белые карлики, пульсары, магнетары, планеты (src/Bodies.h).
+// Тела сцены: звёзды, белые карлики, пульсары, магнетары, планеты (src/physics/Bodies.h).
 // Подставляется в BufferA на место //@bodies, перед TraceRay.
 //
 // g_bodyP[i] = центр (в осях главной дыры), радиус
@@ -22,17 +22,20 @@
 int BodyType(int i) { return int(g_bodyM[i].y + 0.5); }
 int BodyLook(int i) { return int(g_bodyF[i].w + 0.5); }
 
+// Предел цикла, которого компилятор не знает заранее: цикл не разворачивается в копии,
+// иначе шейдер не помещается в 65536 инструкций.
+#define DYN(n) min(n, g_bodyN * 1000 + 1)
 // Градиентный шум (гладкий, без «кирпичей» шума значений) - для поверхностей.
 // Посчитан заранее в текстуру (Renderer::Init): 4 точки на клетку, период 64 клетки.
 // Вставленный сюда формулой он не помещался в предел инструкций видеокарты.
 float GNoise(vec3 p) {
     vec3 q = p * 4.0, i = floor(q), f = q - i;
     f = mix(f, f * f * (3.0 - 2.0 * f), 0.5);
-    return textureLod(g_gnoise, (mod(i, 256.0) + f + 0.5) / 256.0, 0.0).r;
+    return textureLod(g_gnoise, (i + f + 0.5) / 256.0, 0.0).r;
 }
 float GFbm(vec3 p, int oct) {
     float a = 0.5, s = 0.0;
-    for (int k = 0; k < oct; k++) { s += a * GNoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
+    for (int k = 0; k < DYN(oct); k++) { s += a * GNoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
     return s;
 }
 vec3 GWarp(vec3 p, float k) {
@@ -42,8 +45,7 @@ vec3 GWarp(vec3 p, float k) {
 // считаем (рябь), последнюю гасим плавно.
 float GFbmL(vec3 p, int oct, float fpp) {
     float a = 0.5, s = 0.0, wl = 1.0;
-    for (int k = 0; k < 10; k++) {
-        if (k >= oct) break;
+    for (int k = 0; k < DYN(oct); k++) {
         float f = smoothstep(1.0, 3.0, wl / max(fpp, 1e-7));
         if (f <= 0.0) break;
         s += a * GNoise(p) * f;
@@ -175,7 +177,6 @@ const vec4 SUN_RA[21] = vec4[](
 #define STAR_NQ 6
 #define STAR_NR (SUN_NA + SUN_NF + STAR_NQ)
 
-#define DYN(n) min(n, g_bodyN * 1000 + 1)
 // Часы плазмы: на Солнце арка живёт часами, при честной скорости всё стоит.
 #define STAR_T (iTime * g_plasma)
 struct SReg { vec3 c; vec3 ax; vec3 pe; float sep; float rate; float life; float flare; float sd; int kind; float erupt; };
@@ -297,13 +298,17 @@ vec3 StarSurface(int i, vec3 n, float mu, float g, float fp) {
         float calm = (0.10 + 1.02 * pow(max(mu, 0.0), 0.85)) * (1.0 + 0.10 * GFbmL(GWarp(q * 5.0 + o + t * 0.3, 0.8), 5, fp * 5.0) + 0.05 * fl);
         // железная зона горячих звёзд бурлит под поверхностью: крупные вихри и мелкая зернь,
         // к краю контраст гаснет вместе со светом
-        vec3 qh = GWarp(q * 3.2 + o + vec3(0.0, t * 0.4, 0.0), 1.3);
+        float hu = SeedU(va.z, 96.0), hk = mix(0.6, 1.9, hu);
+        vec3 ow = SeedOff(va.z * 1.7 + 3.0);
+        vec3 qh = GWarp(q * 3.2 * hk + ow + vec3(0.0, t * 0.4, 0.0), mix(1.6, 0.5, hu));
         float hv = GFbmL(qh * 2.0, 6, fp * 7.0), hr = 1.0 - abs(GFbmL(qh * 3.5 + 7.0, 5, fp * 11.0));
-        float hg = GFbmL(GWarp(q * 38.0 + o, 0.9), 4, fp * 38.0);
-        vec2 wh = Worley3(GWarp(q * 24.0 + o + vec3(0.0, t * 0.8, 0.0), 0.9));
+        float hg = GFbmL(q * 38.0 + o, 4, fp * 38.0);
+        vec2 wh = Worley3(GWarp(q * mix(34.0, 13.0, SeedU(va.z, 97.0)) + o + vec3(0.0, t * 0.8, 0.0), 0.7));
         float cel = smoothstep(0.02, 0.32, wh.y - wh.x);
-        calm *= 1.0 + (0.42 * hv + 0.30 * (hr - 0.80) + 0.16 * hg + 0.09 * (cel - 0.7)) * (0.25 + 0.75 * mu);
-        calm *= 0.86;
+        calm *= 1.0 + (0.42 * hv + 0.30 * (hr - 0.80) + 0.20 * hg + 0.24 * (cel - 0.7)) * (0.25 + 0.75 * mu);
+        // магнитные звёзды Ap: пятна металлов в пол-диска
+        calm *= 1.0 - 0.30 * smoothstep(17000.0, 12000.0, T) * smoothstep(0.05, 0.42, GFbmL(GWarp(q * 1.9 + ow * 1.7, 0.9), 4, fp * 1.5));
+        calm *= 0.96;
         // быстрое вращение: у экватора тяжесть слабее, он темнее полюсов (фон Цейпель, Вега)
         calm *= 1.12 - 0.34 * (1.0 - lat * lat) * (0.4 + 0.6 * SeedU(va.z, 95.0));
         I = mix(calm, I, actS);
@@ -336,6 +341,12 @@ vec3 StarSurface(int i, vec3 n, float mu, float g, float fp) {
     if (filt) {
         col = FilterRamp(pow(max(I, 0.0), 1.25) * 0.52);
         col = StarHue(i, col);
+        if (actS < 1.0) {
+            // горячая: середина слепит белым, к краю густеет собственный цвет
+            vec3 kh = pow(KelvinToRgb(clamp(T, 1500.0, 40000.0)), vec3(1.25)); kh /= max(kh.r, max(kh.g, kh.b));
+            vec3 ch = mix(kh * kh * 0.55, kh, smoothstep(0.12, 0.62, I)); ch = mix(ch, vec3(1.0), 0.75 * smoothstep(0.84, 1.40, I));
+            col = mix(ch * (0.10 + 1.05 * pow(max(I, 0.0), 1.35)), col, actS);
+        }
     } else {
         // потемнение к краю: у Солнца u ~ 0.6 в видимом свете; цвет по температуре
         float limb = 1.0 - (wd ? 0.80 : 0.6) * (1.0 - sqrt(max(mu, 0.0)));
@@ -640,13 +651,14 @@ vec3 StarLimb(int i, vec3 A, vec3 Dn, float segEnd) {
     float lat = dot(nd, S);
     float str = 0.5 + 0.5 * GNoise(vec3(nd.xz * 2.5, lat * 1.5) + vec3(7.0, 7.0 + STAR_T * 0.012, 7.0));
     str = mix(str, 0.3 + 0.7 * pow(0.5 + 0.5 * GNoise(nd * 18.0), 3.0), smoothstep(0.6, 0.85, abs(lat)));
-    float corona = exp(-x / (0.12 + 0.3 * str)) * 0.05 * (0.5 + str);
+    float corona = exp(-x / (0.12 + 0.3 * str)) * 0.11 * (0.25 + 1.5 * str * str);
     // по лучам короны наружу бегут сгустки солнечного ветра
     float puff = GFbmL(vec3(nd * 7.0) + nd * (log(1.0 + 9.0 * x) * 2.2 - STAR_T * 0.05), 3, 0.0);
     corona *= max(0.25, 1.0 + 1.1 * puff) * mix(0.15, 1.0, StarActive(i));
     vec3 c;
     // горячая звезда вместо петель дует ветром: широкое ровное сияние
-    corona += (1.0 - StarActive(i)) * (0.025 * exp(-x / 0.05) + 0.045 * exp(-x / 0.22) + 0.02 * exp(-x / 0.8)) * 0.55;
+    corona += (1.0 - StarActive(i)) * (0.025 * exp(-x / 0.05) + 0.045 * exp(-x / 0.22) + 0.02 * exp(-x / 0.8)) * 1.5 * (0.45 + 0.85 * smoothstep(-0.5, 0.6, GNoise(nd * 5.0 + 3.0) + 0.6 * GNoise(nd * 14.0 + STAR_T * 0.02)));
+    corona *= smoothstep(3.0, 1.2, x);
     if (StarFiltered(i)) c = StarHue(i, vec3(1.0, 0.32, 0.06) * chrom * 0.9 + vec3(1.0, 0.45, 0.15) * corona);
     else {
         vec3 kc = KelvinToRgb(clamp(g_bodyM[i].z, 1500.0, 40000.0));
@@ -681,72 +693,57 @@ vec3 StarGlare(int i, vec3 A, vec3 Dn, float segEnd) {
 
 // ---------- пульсары ----------
 
-// Поверхность нейтронной звезды: плотная горячая плазма с медленными течениями, к краю
-// темнее (атмосфера звезды). На магнитных полюсах горячие шапки - сюда частицы из
-// магнитосферы бьют в кору. У магнетара кора разбита на плиты, по швам слабо светится
-// (звездотрясения). Всё вращается вместе со звездой.
+// Центр диполя сдвинут от центра звезды вбок (у PSR J0030+0451 это видно по рентгену):
+// полюса не напротив друг друга, петли поля с одной стороны теснее.
+vec3 PolePerp(int i) { vec3 M = g_bodyG[i].xyz, e = cross(M, g_bodyS[i].xyz) + 0.55 * g_bodyS[i].xyz + vec3(0.02, 0.0, 0.01); return normalize(e - M * dot(e, M)); }
+vec3 DipoleOff(int i) { return PolePerp(i) * g_bodyP[i].w * (BodyType(i) == BT_MAGNETAR ? 0.30 : 0.20); }
+
+// Поверхность нейтронной звезды: плазма, прижатая полем. Мелкая зернистость, край тёмный
+// (атмосфера светит вперёд), на магнитных полюсах рваные горячие шапки - туда бьют частицы.
 vec3 PulsarSurface(int i, vec3 n, float mu, float g) {
-    vec3 M = g_bodyG[i].xyz;
-    vec3 S = g_bodyS[i].xyz;
+    vec3 M = g_bodyG[i].xyz, S = g_bodyS[i].xyz, of = DipoleOff(i) / g_bodyP[i].w;
     bool mag = BodyType(i) == BT_MAGNETAR;
-    // Верхний слой нейтронной звезды - плазма в миллион градусов, прижатая полем.
     // Если оборот быстрее 0.3 с, глаз видит только усреднённое по кругу - узор не крутим
     // (иначе он мелькал бы полосами), при медленном показе крутится вместе со звездой.
     float ph = g_bodyX[i].x >= 0.3 ? g_bodyS[i].w : 0.0;
     vec3 q = BodyRot(n, S, -ph);
-    float t = iTime;
-    // тепло идёт вдоль поля: полюса горячее, у магнитного экватора тёмный пояс
-    float cm = dot(n, M);
-    float c2 = cm * cm;
-    float Tm = pow(c2 + 0.12 * (1.0 - c2), 0.25);
-    float th = acos(clamp(abs(cm), 0.0, 1.0));
-    // течения плазмы: вихри вдоль поля, быстро перетекают
-    vec3 flow = GWarp(q * 2.6 + vec3(0.0, t * 0.12, t * 0.07), 1.1);
-    float f = GFbm(flow * 2.2, 6);
-    // яркие жгуты - токи вдоль силовых линий
-    float vein = max(1.0 - abs(GNoise(GWarp(q * 4.5 + vec3(t * 0.2, 0.0, 0.0), 0.7))), 0.0);   // шум бывает чуть больше 1
-    vein = pow(vein, 9.0);
-    float vein2 = pow(max(1.0 - abs(GNoise(flow * 7.0 + 3.0)), 0.0), 12.0);
-    // ячейки конвекции в плазме
-    vec2 wc = Worley3(flow * 5.0);
-    float cell = smoothstep(0.0, 0.3, wc.y - wc.x);
-    // основа - сама плазма (перепады мягкие), жгуты - тонкие и не ярче шапок
-    float I = Tm * (0.62 + 0.30 * f + 0.05 * cell) + (mag ? 0.04 : 0.09) * vein + (mag ? 0.03 : 0.05) * vein2;
-    if (mag) {
-        // у магнетара поле закручено: жгуты вытянуты вдоль широт
-        vec3 e1 = normalize(cross(S, abs(S.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-        float la = asin(clamp(dot(q, S), -1.0, 1.0)), lo = atan(dot(q, cross(S, e1)), dot(q, e1));
-        float tw = la * 5.0 + 0.9 * sin(lo + la * 2.0);
-        float twist = pow(max(1.0 - abs(GNoise(vec3(cos(lo) * 1.2, sin(lo) * 1.2, tw * 3.0) + vec3(0.0, 0.0, t * 0.15))), 0.0), 6.0);
-        I += 0.04 * twist;
+    float t = iTime, lim = max(mu, 0.0);
+    vec3 w = GWarp(q * (mag ? 1.9 : 1.6) + vec3(mag ? 9.0 : 0.0, t * 0.05, t * 0.03), mag ? 0.7 : 0.9);
+    float f = GFbm(w * 3.0, 6), rag = GFbm(q * 9.0 + 0.5 * w, 4);
+    // зёрна двух размеров, зазоры чуть темнее, но не чёрные: иначе выходит битая керамика
+    float fp = length(g_bodyP[i].xyz - gCamPos) * gPixAng / (g_bodyP[i].w * max(lim, 0.25));
+    float a1 = GNoise(q * 21.0 + 1.3 * w + t * 0.04), a2 = GNoise(q * 47.0 + 2.0 * w - t * 0.07);
+    float gr = 0.72 + 0.55 * rag + smoothstep(0.045, 0.014, fp) * (0.50 * a1 + 0.16 - 0.34 * exp(-abs(a1) / 0.07)) + smoothstep(0.020, 0.007, fp) * (0.40 * a2 + 0.10 - 0.22 * exp(-abs(a2) / 0.08));
+    // к краю зерно сжимается в шум: там его убираем, остаётся ровная атмосфера
+    float lf = smoothstep(0.05, 0.62, lim); gr = mix(0.80, clamp(gr, 0.12, 1.5), lf); f *= 0.30 + 0.70 * lf;
+    // шапки там, где сдвинутая ось диполя выходит на поверхность
+    float so = sqrt(1.0 - dot(of, of)), I, cap = 0.0, core = 0.0, moat = 0.0, warm = 0.0, leak = 0.0;
+    for (int k = 0; k < DYN(5); k++) {
+        if (k > 1 && !mag) break;
+        float fk = float(k), sz = k == 0 ? (mag ? 0.27 : 0.21) : (k == 1 ? (mag ? 0.17 : 0.15) : 0.05 + 0.06 * SeedU(fk, 14.0));
+        vec3 hd = k < 2 ? (k == 0 ? M : -M) * so + of : BodyRot(normalize(vec3(SeedU(fk, 11.0), SeedU(fk, 12.0), SeedU(fk, 13.0)) - 0.5), S, ph);
+        if (k < 2) leak += exp(-dot(n - hd, n - hd) / 0.075);
+        float d = acos(clamp(dot(n, hd), -1.0, 1.0)) / sz, e = d + 1.05 * rag + 0.75 * f;
+        float fl = mag ? 0.75 + 0.35 * sin(t * (0.5 + 0.7 * SeedU(fk, 15.0)) + fk * 2.1) : 1.0;
+        cap += fl * smoothstep(1.40, 0.55, e); core += fl * smoothstep(0.72, 0.05, e);
+        moat = max(moat, exp(-pow((e - 1.45) / 0.35, 2.0))); warm += fl * exp(-max(d - 1.0, 0.0) / 1.3);
     }
-    // горячие шапки там, где в кору бьют частицы из магнитосферы
-    I += 0.75 * exp(-th * th / 0.018) * (0.8 + 0.2 * GNoise(q * 20.0 + t));
-    // плотная атмосфера светится и с краю: мягкое потемнение, центр ярче
-    I *= 0.40 + 0.60 * pow(max(mu, 0.0), 0.55);
-    // маяк: когда луч смотрит на нас, звезда вспыхивает
-    I *= 1.0 + 1.2 * g_bodyX[i].y;
-    vec3 c0 = mag ? vec3(0.16, 0.06, 0.55) : vec3(0.04, 0.16, 0.62);
-    vec3 c1 = mag ? vec3(0.50, 0.32, 1.0) : vec3(0.22, 0.55, 1.0);
-    vec3 c2c = mag ? vec3(0.86, 0.74, 1.0) : vec3(0.66, 0.88, 1.0);
-    vec3 c3 = vec3(0.96, 0.98, 1.0);
-    if (mag) {
-        // кора треснула под полем в сто триллионов гаусс: по швам плит светится недра,
-        // после звездотрясения шов разгорается и остывает
-        vec3 qc = GWarp(q * 2.4, 0.35);
-        vec2 pl = Worley3(qc);
-        float seam = 1.0 - smoothstep(0.0, 0.012 + 0.030 * (0.5 + 0.5 * GNoise(q * 9.0)), pl.y - pl.x);
-        float hot = 0.5 + 0.5 * GNoise(q * 1.7 + vec3(0.0, t * 0.25, 5.0));
-        hot = smoothstep(0.45, 0.85, hot);
-        I += seam * 0.05 * hot + 0.05 * hot;
+    float limb = 0.07 + 0.93 * pow(lim, mag ? 0.95 : 0.85);
+    I = (mag ? 0.40 : 0.46) * (1.0 + 1.3 * f) + 0.36 * min(warm, 1.3) * (0.8 + 0.8 * f);
+    I = max(I, 0.03) * (0.25 + 1.00 * gr) * (1.0 - 0.40 * moat);
+    I = mix(I, 0.36 + 0.46 * gr + 0.34 * core * (0.40 + 0.7 * gr), min(cap, 1.0)) * mix(limb, 1.0, 0.30 * min(cap, 1.0)) * (1.0 + 0.25 * g_bodyX[i].y);
+    vec3 col;
+    if (!mag) {
+        col = mix(vec3(0.004, 0.018, 0.085), vec3(0.050, 0.210, 0.720), smoothstep(0.02, 0.42, I));
+        col = mix(col, vec3(0.30, 0.62, 1.0), smoothstep(0.36, 0.85, I));
+        col = mix(col, vec3(0.93, 0.97, 1.0), smoothstep(0.80, 1.45, I));
+    } else {
+        col = mix(vec3(0.018, 0.009, 0.045), vec3(0.200, 0.085, 0.440), smoothstep(0.02, 0.38, I));
+        col = mix(col, vec3(0.58, 0.34, 0.95), smoothstep(0.32, 0.78, I));
+        col = mix(col, vec3(0.98, 0.90, 1.0), smoothstep(0.74, 1.40, I));
     }
-    I *= mag ? 0.95 : 1.12;
-    vec3 col = mix(c0, c1, smoothstep(0.15, 0.55, I));
-    col = mix(col, c2c, smoothstep(0.5, 0.95, I));
-    col = mix(col, c3, smoothstep(0.9, 1.5, I));
-    // середина диска слепит: туда смотрит самый горячий слой
-    col = mix(col, c3, 0.22 * mu * mu * smoothstep(0.3, 0.9, I));
-    col *= 0.5 + 1.3 * min(I, 2.0);
+    // край тонет в сиянии (PulsarHalo продолжает его снаружи)
+    col = col * (0.30 + 1.15 * min(I, 1.5)) + (mag ? vec3(0.60, 0.46, 1.0) : vec3(0.42, 0.62, 1.0)) * (0.80 * exp(-lim / 0.20) + 0.16 * exp(-lim / 0.55)) + vec3(0.80, 0.88, 1.0) * leak * (0.16 + 0.75 * (1.0 - lim));      // свет от основания луча заливает край, стык не виден
     return col * pow(g, 1.5) * g_bodyM[i].w * g_bodyC[i].rgb;
 }
 
@@ -764,76 +761,107 @@ vec3 PulsarGlow(int i, vec3 d, float r) {
     // одинаков вдоль всей линии - получаются волокна, которые идут за полем.
     float Lmax = (mag ? 9.0 : 5.5) * R;
     if (r < Lmax && g_bodyF[i].x > 0.0) {
-        float ct = dot(d, M) / r;
-        float s2 = max(1.0 - ct * ct, 1e-3);
-        float L = r / s2;
+        vec3 dd = d - DipoleOff(i); float rd = length(dd), ct = dot(dd, M) / rd;
+        float s2 = max(1.0 - ct * ct, 1e-3), L = rd / s2;
         if (L > 1.05 * R && L < 1.6 * Lmax) {
             vec3 e1 = cross(S, M);
             if (dot(e1, e1) < 1e-4) e1 = cross(abs(M.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), M);
             e1 = normalize(e1);
             vec3 e2 = cross(M, e1);
-            float ph = atan(dot(d, e2), dot(d, e1));
+            float ph = atan(dot(dd, e2), dot(dd, e1)) + 0.30 * ct * GNoise(vec3(L / R * 0.35, 5.0, 2.0));
+            // поле не идеальный диполь: петли мнутся, каждая по-своему
+            L *= 1.0 + 0.20 * GNoise(vec3(cos(ph), sin(ph), ct * 0.8) * 0.95 + 3.0) + 0.075 * GNoise(vec3(cos(ph) * 2.6, sin(ph) * 2.6, ct * 3.5 + t * 0.06));
             vec3 fl = vec3(cos(ph) * 2.2, sin(ph) * 2.2, L / R * 0.9);
             float strand = 0.5 + 0.5 * GNoise(fl * 2.0 + vec3(0.0, 0.0, t * 0.05));
             strand = strand * strand * (0.4 + 0.6 * (0.5 + 0.5 * GNoise(fl * 5.0 + 3.0)));
-            float fil = pow(max(1.0 - abs(GNoise(vec3(cos(ph) * 4.0, sin(ph) * 4.0, L / R * 1.3 + t * 0.03))), 0.0), 14.0);
-            strand = strand * 0.5 + fil * (mag ? 2.2 : 1.2);
+            float fil = pow(max(1.0 - abs(GNoise(vec3(cos(ph) * 4.0, sin(ph) * 4.0, L / R * 1.3 + t * 0.03))), 0.0), 48.0) * (0.06 + 2.7 * smoothstep(-0.15, 0.55, GNoise(vec3(cos(ph) * 1.7, sin(ph) * 1.7, L / R * 0.55 + 7.0))));
+            strand = strand * 0.13 + fil * (mag ? 4.2 : 3.2);
+            // видимые силовые линии: пучки на избранных оболочках поля
+            float sh = abs(fract(L / R * 0.8 + 0.15 * sin(ph * 3.0)) - 0.5) * 2.0; strand *= 0.35 + 1.5 * pow(1.0 - sh, 6.0) + 0.6 * pow(max(cos(ph * (mag ? 5.0 : 7.0) + L), 0.0), 8.0);
             if (mag) strand *= 0.6 + 0.4 * (0.5 + 0.5 * GNoise(vec3(L * 0.9, ph * 2.0, t * 0.6)));
             // плотность падает как поле ~ 1/r^3, к краю магнитосферы мягко гаснет
             float dens = strand * pow(R / r, 2.2) * smoothstep(Lmax * 1.5, Lmax * 0.6, L) * smoothstep(1.05 * R, 1.6 * R, L);
-            col += (mag ? vec3(0.62, 0.48, 1.0) : vec3(0.48, 0.64, 1.0)) * dens * g_bodyF[i].x * (mag ? 0.26 : 0.40) / R;
+            col += (mag ? vec3(0.72, 0.58, 1.0) : vec3(0.58, 0.76, 1.0)) * dens * g_bodyF[i].x * (mag ? 0.80 : 1.55) / R;
         }
     }
 
-    // туманность ветра
+    // туманность ветра: мягкое синхротронное тело тора; тонкое (кольцо, пряди, струи) - в PulsarWind
     if (g_bodyF[i].y > 0.0) {
-        float Rt = 0.3 * Lb;
-        float h = dot(d, S);
-        vec3 pr = d - h * S;
-        float rho = length(pr);
-        if (rho < 2.2 * Rt && abs(h) < 1.8 * Rt) {
-            vec3 e1 = normalize(cross(S, abs(S.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-            float ph = atan(dot(pr, cross(S, e1)), dot(pr, e1));
-            // Ветер летит от звезды со скоростью ~0.5 c: сторона, летящая к нам, ярче
-            // (релятивистское усиление D^3), поэтому у Крабовидной кольцо ярче с одного бока.
-            vec3 vdir = pr / max(rho, 1e-4);
-            vec3 toCam = normalize(gCamPos - (g_bodyP[i].xyz + d));
-            float beta = 0.5, gam = 1.1547;
-            float Dop = 1.0 / (gam * (1.0 - beta * dot(vdir, toCam)));
-            float boost = Dop * Dop * Dop;
-            // внутреннее кольцо: объёмное, неровной толщины, с узлами
-            float ringR = 0.5 * Rt * (1.0 + 0.06 * GNoise(vec3(cos(ph), sin(ph), 0.0) * 3.0 + t * 0.03));
-            float th = 0.05 * Rt * (0.5 + 1.6 * (0.5 + 0.5 * GNoise(vec3(cos(ph), sin(ph), 1.0) * 4.0)));
-            float x1 = (rho - ringR) / th, y1 = h / (0.7 * th);
-            float ring = exp(-x1 * x1 - y1 * y1);
-            float knots = 0.0;
-            if (ring > 1e-3) { float kn = 0.5 + 0.5 * GNoise(vec3(cos(ph) * 5.0, sin(ph) * 5.0, t * 0.08)); knots = 0.04 + 1.5 * kn * kn * kn; }
-            // тор: клочья
-            float x2 = (rho - Rt) / (0.34 * Rt), y2 = h / (0.27 * Rt);
-            float tor = exp(-x2 * x2 - y2 * y2);
-            float turb = 0.0;
-            if (tor > 2e-3) { turb = 0.5 + 0.5 * GFbm(d / Rt * 3.5 + vec3(0.0, t * 0.02, 0.0), 4); turb *= turb; }
-            // струи вдоль оси вращения, с изгибом
-            float jw = 0.009 * Rt + 0.013 * abs(h);
-            float jet = 0.0;
-            if (rho < 4.0 * jw + 0.12 * Rt) {
-                vec3 jo = 0.08 * Rt * vec3(GNoise(vec3(h / Rt * 2.0, 0.0, 1.0)), 0.0, GNoise(vec3(h / Rt * 2.0, 3.0, 1.0)));
-                float jr = length(pr - (jo - dot(jo, S) * S));
-                jet = exp(-jr * jr / (jw * jw)) * exp(-abs(h) / (0.7 * Rt)) * smoothstep(0.6 * R, 2.0 * R, abs(h));
-                if (jet > 1e-4) jet *= 0.55 + 0.45 * (0.5 + 0.5 * GNoise(vec3(abs(h) * 0.6 - t * 2.0, jr, 1.7)));
-            }
-            vec3 c = vec3(0.85, 0.9, 1.0) * ring * knots * 0.22 * boost
-                   + vec3(0.36, 0.42, 0.95) * tor * turb * 0.05 * mix(1.0, boost, 0.5)
-                   + vec3(0.6, 0.72, 1.0) * jet * 1.0;
-            col += c * g_bodyF[i].y / max(Rt * 0.12, 0.2);
-        }
+        float Rt = 0.3 * Lb, h = dot(d, S), rho = length(d - h * S);
+        float x2 = (rho - 0.95 * Rt) / (0.42 * Rt), y2 = h / ((0.10 + 0.16 * rho / Rt) * Rt), tor = exp(-x2 * x2 - y2 * y2) + 0.10 * exp(-dot(d, d) / (Rt * Rt));
+        if (tor > 2e-3) { float tb = 0.5 + 0.5 * GFbm(d / Rt * 3.0 + S * t * 0.02, 4); col += vec3(0.30, 0.42, 1.0) * tor * tb * tb * 0.17 * g_bodyF[i].y / max(Rt * 0.12, 0.2); }
     }
+    // плазма над магнитными полюсами: воронка, из которой бьёт луч
+    vec3 dp = d - DipoleOff(i); float mu_ = dot(dp, M) / length(dp), hr = max(r - R, 0.0) / R;
+    col += (mag ? vec3(0.80, 0.62, 1.0) : vec3(0.62, 0.80, 1.0)) * exp(-(1.0 - mu_ * mu_) / (0.05 + 0.03 * hr) - hr / 0.8) * 0.55 / R;
     // ореол у самой звезды
     // (яркая кайма и широкое фиолетовое сияние)
-    float hr = max(r - R, 0.0) / R;
-    col += ((mag ? vec3(0.78, 0.68, 1.0) : vec3(0.66, 0.82, 1.0)) * exp(-hr / 0.05) * 0.22
-          + (mag ? vec3(0.55, 0.26, 1.0) : vec3(0.34, 0.34, 1.0)) * (exp(-hr / 0.6) * 0.030 + exp(-hr / 2.6) * 0.006)) / R * (1.0 + g_bodyX[i].y);
+    col += ((mag ? vec3(0.78, 0.68, 1.0) : vec3(0.66, 0.82, 1.0)) * exp(-hr / 0.06) * 0.03
+          + (mag ? vec3(0.60, 0.46, 1.0) : vec3(0.42, 0.52, 1.0)) * (exp(-hr / 0.4) * 0.050 + exp(-hr / 2.6) * 0.0075 * (1.0 + 5.0 * g_bodyX[i].y))) / R * (1.0 + 2.5 * g_bodyX[i].y);
     return col;
+}
+
+// Мягкая корона и вспышки у полюсов: считаются по промаху луча, без выборок. Край шара тонет
+// в сиянии с обеих сторон, поэтому он не выглядит вырезанным, а луч выходит из пятна света.
+vec3 PulsarHalo(int i, vec3 A, vec3 Dn, float segEnd) {
+    vec3 w0 = g_bodyP[i].xyz - A; float R = g_bodyP[i].w, tc = dot(w0, Dn), b = length(w0 - Dn * tc) / R, F = g_bodyF[i].y; vec3 sum = vec3(0.0);
+    bool mag = BodyType(i) == BT_MAGNETAR;
+    vec3 cn = mag ? vec3(0.74, 0.60, 1.0) : vec3(0.58, 0.78, 1.0), cf = mag ? vec3(0.50, 0.34, 1.0) : vec3(0.30, 0.46, 1.0);
+    // доля сияния на этом отрезке: у изогнутого луча отрезков много, вместе они дают единицу
+    float sg = 0.7 * R, wt = 0.5 * (LayerErf((segEnd - tc) / sg) - LayerErf(-tc / sg));
+    if (wt > 1e-3) {
+        float x = max(b - 1.0, 0.0);
+        sum += wt * (cn * exp(-x / 0.12) * 0.40 + cf * (0.13 * exp(-x / 0.50) + 0.022 * exp(-x / 2.6)));
+        if (F > 0.0) { float y = b * R / (0.3 * g_bodyG[i].w); sum += wt * vec3(0.34, 0.50, 1.0) * 1.3 * (0.80 * exp(-y / 0.13) + 0.30 * exp(-y * y / 0.20)); }     // пульсар подсвечивает кольцо изнутри
+    }
+    vec3 M = g_bodyG[i].xyz, of = DipoleOff(i); float so = sqrt(1.0 - dot(of, of) / (R * R));
+    for (int k = 0; k < DYN(2); k++) {
+        vec3 p = w0 + of + (k == 0 ? M : -M) * R * so * 1.03; float tp = dot(p, Dn), y = length(p - Dn * tp) / R;
+        float wp = 0.5 * (LayerErf((segEnd + 0.04 * R - tp) / (0.12 * R)) - LayerErf((0.04 * R - tp) / (0.12 * R)));
+        sum += wp * mix(cn, vec3(1.0), 0.45 * exp(-y * y / 0.02)) * (0.50 * exp(-y * y / 0.060) + 0.26 * exp(-y / 0.30));
+    }
+    return sum;
+}
+
+// Ветер пульсара: частицы летят от звезды в плоскости экватора со скоростью ~0.5 c, у ударного
+// фронта вспыхивают кольцом, дальше гаснут рваными прядями; вдоль оси бьют две гнутые струи -
+// как у Крабовидной на снимках «Чандры». Лист тонкий, поэтому берём его точно, в точке, где
+// луч пересекает плоскость: ни зерна, ни ступенек.
+vec3 PulsarWind(int i, vec3 A, vec3 Dn, float segEnd) {
+    vec3 S = g_bodyS[i].xyz, w0 = A - g_bodyP[i].xyz, sum = vec3(0.0);
+    float R = g_bodyP[i].w, Rt = 0.3 * g_bodyG[i].w, t = iTime, mu = dot(Dn, S), h0 = dot(w0, S);
+    float tp = -h0 / (abs(mu) < 1e-4 ? 1e-4 : mu);
+    vec3 d = w0 + Dn * tp; float rho = length(d), x = rho / Rt;
+    if (tp > 0.0 && tp < segEnd && x < 2.1) {
+        vec3 n = d / max(rho, 1e-4);
+        // сторона, летящая к нам, ярче: усиление D^3
+        float Dop = 0.866 / (1.0 + 0.5 * dot(n, Dn)), w1 = GNoise(d / Rt * 1.7 + 3.0), xw = x + 0.09 * w1;
+        // ударный фронт: не обруч, а цепочка узлов. Радиус и толщина гуляют, местами фронт
+        // раздвоен или совсем погас; узлы медленно разгораются и тускнеют
+        vec3 tq = d / Rt * 9.0 + S * t * 0.22; float w2 = GNoise(n * 3.1 + S * t * 0.05 + 9.0), w3 = GNoise(tq), brk = GNoise(n * 1.6 + S * t * 0.06 + 31.0);
+        float rr = x + 0.055 * w1 + 0.045 * w2 + 0.008 * w3, wr = 0.016 + 0.030 * smoothstep(-0.3, 0.5, w2), y = (rr - 0.42) / wr, y2 = (rr - 0.485 - 0.05 * brk) / (1.5 * wr);
+        float kn = smoothstep(-0.10, 0.55, GNoise(n * 6.5 + S * t * 0.16) + 0.40 * GNoise(n * 17.0 + S * t * 0.24)), on = 0.20 + 0.80 * smoothstep(-0.40, 0.25, brk + 0.25 * w3);
+        float ring = (exp(-y * y) * (0.34 + 1.35 * kn * kn) + 0.42 * exp(-y2 * y2) * smoothstep(-0.05, 0.45, w3 - brk) + 0.10 * exp(-abs(y) / 2.6)) * on * (0.55 + 0.7 * smoothstep(-0.4, 0.4, w3));
+        // пряди: обрывки дуг, а не целые круги; расходятся от фронта
+        vec3 q = n * 1.15 + S * (xw * 8.5 - t * 0.20);
+        float a = GNoise(q) + 0.45 * GNoise(q * 2.4 + 7.0), b = GNoise(n * 2.2 + S * (xw * 19.0 - t * 0.40) + 11.0);
+        float ws = (exp(-abs(a) / 0.12) + 0.55 * exp(-abs(b) / 0.16)) * smoothstep(-0.35, 0.45, GNoise(d / Rt * 2.3 + 20.0));
+        float env = smoothstep(0.40, 0.62, x) * exp(-max(x - 0.55, 0.0) * 1.9) * smoothstep(2.0, 1.1, x + 0.45 * w1);
+        sum += (mix(vec3(0.46, 0.62, 1.0), vec3(0.90, 0.95, 1.0), kn) * ring * 0.62 + mix(vec3(0.50, 0.66, 1.0), vec3(0.50, 0.38, 0.95), smoothstep(0.6, 1.4, x)) * env * (0.34 * ws + 0.13)) * Dop * Dop * Dop / max(abs(mu), 0.25)
+             * smoothstep(0.15, 1.3, distance(gCamPos, g_bodyP[i].xyz + d) / Rt);      // вплотную к камере лист не застилает кадр
+    }
+    // струи: ближайшая к лучу точка оси, гнутся чем дальше, тем сильнее
+    float den = max(1.0 - mu * mu, 1e-3), tc = (mu * h0 - dot(Dn, w0)) / den, h = h0 + mu * tc, H = abs(h) / Rt;
+    if (tc > 0.0 && tc < segEnd && H < 1.9) {
+        vec3 o = w0 + Dn * tc - S * h, bn = normalize(cross(S, Dn) + 0.4 * cross(S, vec3(0.31, 0.22, 0.92))), b2 = cross(S, bn);
+        // струю мотает: изгиб растёт с высотой, южная бьёт сильнее, северная бледная и рыхлая
+        float sg = sign(h), hh = h / Rt;
+        o -= Rt * (bn * (0.20 * H * H * sg + 0.16 * H * GNoise(vec3(hh * 1.7, 1.0, t * 0.05)) + 0.035 * GNoise(vec3(hh * 6.0, 4.0, t * 0.09))) + b2 * 0.12 * H * GNoise(vec3(hh * 2.1, 8.0, t * 0.05)));
+        float w = Rt * (0.016 + 0.060 * H) * (sg > 0.0 ? 1.0 : 1.5), qj = dot(o, o) / (w * w);
+        vec3 c3 = o / w * 0.55 + S * (hh * 6.0 - sg * t * 0.35); float tb = GNoise(c3) + 0.5 * GNoise(c3 * 2.3 + 5.0), k = smoothstep(-0.25, 0.60, GNoise(vec3(H * 4.5 - t * 0.22, sg * 4.0, 1.7)) + 0.5 * tb);
+        sum += mix(vec3(0.40, 0.46, 1.0), vec3(0.66, 0.78, 1.0), k * exp(-qj)) * (0.80 * exp(-qj * max(1.0 + 0.9 * tb, 0.3)) + 0.24 * exp(-qj / 5.0) * (0.7 + 0.6 * tb)) * (0.10 + 1.15 * k) * exp(-1.3 * H) * smoothstep(1.9, 0.9, H) * smoothstep(0.10, 0.30, H) * 2.1 / sqrt(den);
+    }
+    return sum * g_bodyF[i].y;
 }
 
 // Лучи пульсара: гауссов столб вокруг магнитной оси. Интеграл вдоль отрезка луча
@@ -848,13 +876,16 @@ vec3 PulsarBeams(int i, vec3 A, vec3 Dn, float segLen, float jit) {
     vec3 S = g_bodyS[i].xyz;
     float Lb = g_bodyG[i].w, wb = g_bodyV[i].w;
     bool mag = BodyType(i) == BT_MAGNETAR;
-    vec3 cc = mag ? vec3(0.95, 0.85, 1.0) : vec3(0.85, 0.93, 1.0);
-    vec3 cs = mag ? vec3(0.62, 0.34, 1.0) : vec3(0.40, 0.44, 1.0);
-    vec3 w0 = A - c;
+    vec3 cc = mag ? vec3(0.97, 0.92, 1.0) : vec3(0.93, 0.97, 1.0);
+    vec3 cs = mag ? vec3(0.62, 0.50, 1.0) : vec3(0.48, 0.66, 1.0);
+    vec3 w0 = A - c - DipoleOff(i);
     float rmid = length(w0 + Dn * (0.5 * segLen));
     float fast = smoothstep(0.3, 0.1, g_bodyX[i].x);
-    float smear = min(6.2831853 * iTimeDelta / max(g_bodyX[i].x, 0.05), 0.6);
+    float smear = min(6.2831853 * iTimeDelta / max(g_bodyX[i].x, 0.05), 0.05);     // шире - луч распадается на веер полос
     vec3 M = BodyRot(g_bodyG[i].xyz, S, -g_bodyX[i].z * rmid);
+    // только там, где луч и правда проходит: кольцам ветра накопление нужно, иначе зерно
+    { vec3 dm = w0 + Dn * (0.5 * segLen); float ta = acos(clamp(abs(dot(dm, S)) / max(length(dm), 1e-4), 0.0, 1.0)), al = acos(clamp(abs(dot(g_bodyG[i].xyz, S)), 0.0, 1.0));
+      gSpinBeam = max(gSpinBeam, (1.0 - fast) * smoothstep(0.35, 0.15, abs(ta - al))); }
     // частицы летят почти со скоростью света: луч, направленный к нам, ярче и белее обратного
     float face = dot(M, normalize(gCamPos - c));
     vec2 beam = vec2(1.0) / pow(vec2(1.0) - 0.42 * vec2(face, -face), vec2(2.5));
@@ -863,7 +894,7 @@ vec3 PulsarBeams(int i, vec3 A, vec3 Dn, float segLen, float jit) {
     if (fast < 1.0 && abs(g_bodyX[i].z) * rmid > 0.02) {
         // закрученный луч: в каждой точке своя ось (свет испущен раньше), считаем
         // плотность в точках со сдвигом от кадра к кадру - без ступенек на дугах
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < DYN(3); k++) {
             float tt = segLen * (float(k) + fract(jit * 1.618 + 0.37 * float(k))) / 3.0;
             vec3 d = w0 + Dn * tt;
             float r = length(d);
@@ -883,38 +914,44 @@ vec3 PulsarBeams(int i, vec3 A, vec3 Dn, float segLen, float jit) {
             float kb = 0.5 + 0.5 * GNoise(vec3(h * 0.22 - iTime * 2.0, side * 5.3, 0.8));
             float knots = (0.45 + 1.5 * kb * kb * kb) * (side > 0.0 ? beam.x : beam.y);
             float sc = 0.4 * w;
-            float dens = exp(-q0 / (sc * sc)) * 2.2 + exp(-q0 / (w * w)) * 0.9 ;
+            float wl = (sqrt(q0) - w) / (0.22 * w), dens = exp(-q0 / (sc * sc)) * 5.0 + exp(-q0 / (w * w)) * 0.55 + 0.9 * exp(-wl * wl);   // полый конус с ярким стержнем
             col += mix(cs, cc, exp(-q0 / (sc * sc))) * dens * along * knots * (0.55 / w) * (segLen / 3.0) * (1.0 - fast);
         }
         fast = max(fast, 0.0);
-    } else if (fast < 1.0) for (int s = 0; s < 12; s++) {
+    } else if (fast < 1.0) for (int s = 0; s < DYN(12); s++) {
         // за время кадра луч успевает повернуться: шесть положений внутри кадра вместо веера
         vec3 a = BodyRot(M, S, -smear * (float(s >> 1) + fract(jit * 7.31)) / 6.0) * ((s & 1) == 0 ? 1.0 : -1.0);
         float b = dot(Dn, a), dd = dot(Dn, w0), e = dot(a, w0);
         float den = max(1.0 - b * b, 1e-4);
         float tc = (b * e - dd) / den;               // где прямая луча ближе всего к оси
         float h = e + b * clamp(tc, 0.0, segLen);    // высота над звездой вдоль оси там
-        if (h < 0.9 * R) continue;
+        if (h < 0.8 * R) continue;
         vec3 pc = w0 + Dn * tc;
         float q0 = max(dot(pc, pc) - (e + b * tc) * (e + b * tc), 0.0);
-        float w = 0.11 * R + h * 0.007 * wb;
-        if (q0 > 12.0 * w * w || h > 5.0 * Lb) continue;   // мимо луча
-        float along = exp(-1.5 * h / Lb) * smoothstep(0.9 * R, 1.3 * R, h) * smoothstep(5.0 * Lb, 3.5 * Lb, h);
-        // сгустки плазмы бегут вдоль луча
-        float kb = 0.5 + 0.5 * GNoise(vec3(h * 0.22 - iTime * 2.0, float(s & 1) * 5.3, 0.7));
-        float knots = (0.45 + 1.5 * kb * kb * kb) * ((s & 1) == 0 ? beam.x : beam.y) / 6.0;
-        float sd = sqrt(den);
-        float sc = 0.42 * w;
+        float w = 0.115 * R + h * 0.060 * wb + 0.13 * R * exp(-max(h - R, 0.0) / (0.45 * R));
+        if (q0 > 24.0 * w * w || h > 5.0 * Lb) continue;   // мимо луча
+        // Плазма летит комками: рисунок объёмный, почти круглый, вдоль оси вытянут лишь слегка,
+        // поэтому полос нет. Он же мнёт край луча
+        float sd1 = float(s & 1) * 9.0, hR = h / R;
+        vec3 px = (pc - a * (e + b * tc)) / w, cq = px * 0.62 + a * (1.9 * log(hR + 1.0) * 1.7 - iTime * 0.55) + sd1;
+        float tb = GNoise(cq) + 0.5 * GNoise(cq * 2.2 + 4.0), ck = GNoise(vec3(3.4 * log(hR + 0.6) - iTime * 0.45, sd1, 0.7)) + 0.45 * GNoise(vec3(8.5 * log(hR + 0.6) - iTime * 0.8, sd1, 5.7));
+        float clump = smoothstep(-0.20, 0.55, ck), up = smoothstep(1.0, 3.0, hR);
+        q0 *= max(1.0 + 0.8 * tb * up, 0.3);      // без max в провалах шума экспонента росла: белые крошки w *= 1.0 + 0.16 * ck * up;
+        float along = (1.15 * exp(-(h - R) / (2.0 * R)) + 0.34 * exp(-3.0 * h / Lb)) * smoothstep(0.78 * R, 1.45 * R, h) * smoothstep(3.0 * Lb, 0.8 * Lb, h);
+        float knots = min((s & 1) == 0 ? beam.x : beam.y, 1.7) / 6.0, sd = sqrt(den), sc = 0.26 * w, wo = 2.1 * w, far_ = smoothstep(1.2 * R, 5.5 * R, h);
         float core = exp(-q0 / (sc * sc)) * sc / sd * 0.8862269 * (LayerErf((segLen - tc) * sd / sc) - LayerErf(-tc * sd / sc));
         float sh = exp(-q0 / (w * w)) * w / sd * 0.8862269 * (LayerErf((segLen - tc) * sd / w) - LayerErf(-tc * sd / w));
-        col += (cc * core * 2.6 + cs * sh * 0.8) * along * knots * (0.32 / w) * (1.0 - fast);
+        float ou = exp(-q0 / (wo * wo)) * wo / sd * 0.8862269 * (LayerErf((segLen - tc) * sd / wo) - LayerErf(-tc * sd / wo));
+        col += (mix(cc, cs * vec3(0.72, 0.86, 1.0), far_) * core * mix(3.4, 2.6, far_) * (0.74 + 0.36 * clump + 0.35 * tb)
+              + mix(cs, cs * vec3(0.74, 0.80, 1.0), far_) * sh * 1.5 * (0.55 + 0.65 * clump) * max(1.0 + 0.9 * tb, 0.15)
+              + cs * vec3(0.66, 0.74, 1.0) * ou * 0.27 * max(1.0 + 0.5 * tb, 0.2)) * along * knots * (0.32 / w) * (1.0 - fast);
     }
     if (fast > 0.0) {
         // усреднённый за оборот луч: яркость размазана по стенке конуса. Стенка
         // считается в точке отрезка со сдвигом от кадра к кадру - накопление сглаживает.
         float cosA = abs(dot(g_bodyG[i].xyz, S));
         float alpha = acos(clamp(cosA, 0.0, 1.0));
-        for (int k = 0; k < 2; k++) {
+        for (int k = 0; k < DYN(2); k++) {
             vec3 d = w0 + Dn * (segLen * (float(k) + fract(jit + 0.5 * float(k))) * 0.5);
             float r = length(d);
             float w = 0.4 * R + r * 0.045 * wb;
@@ -960,7 +997,7 @@ Atm PlanetAtmo(int i) {
         if (l == 12 || l == 26 || l == 27) tO = vec3(0.0052, 0.015, 0.0007) * g_bodyA[i].x;
     }
     else if (l == 2) { a.hR = 0.001256; a.hM = 0.000188; tR = vec3(0.0465, 0.1085, 0.2649); tM = vec3(0.0048); albM = vec3(0.9); tO = vec3(0.0052, 0.015, 0.0007); a.g = 0.76; }
-    else if (l == 1) { a.hR = 0.00327; a.hM = 0.00327; tR = vec3(0.002, 0.005, 0.012); tM = vec3(0.26, 0.28, 0.31); albM = vec3(0.95, 0.78, 0.6); a.g = 0.65; }
+    else if (l == 1) { a.hR = 0.00327; a.hM = 0.00327; tR = vec3(0.002, 0.005, 0.012); tM = vec3(0.10, 0.11, 0.13); albM = vec3(0.95, 0.82, 0.68); a.g = 0.65; }
     else if (l == 7) { a.hR = 0.0012; a.hM = 0.0012; tR = vec3(0.06, 0.14, 0.34); tM = vec3(0.35); albM = vec3(0.98, 0.93, 0.78); a.g = 0.7; }
     else if (l == 3) { a.hR = 0.00039; a.hM = 0.00039; tR = vec3(0.03, 0.07, 0.17); tM = vec3(0.08); albM = vec3(0.95, 0.92, 0.86); a.g = 0.7; }
     else if (l == 4) { a.hR = 0.001; a.hM = 0.001; tR = vec3(0.03, 0.07, 0.17); tM = vec3(0.12); albM = vec3(0.95, 0.93, 0.87); a.g = 0.7; }
@@ -1113,7 +1150,8 @@ vec3 BodyLight(int self, vec3 p, out vec3 Ldir, out float angL) {
         float ov = clamp((ak + angL - sep) / (2.0 * min(ak, angL) + 1e-6), 0.0, 1.0);
         vis *= 1.0 - ov * min(ak * ak / (angL * angL), 1.0);
     }
-    return E * vis;
+    // в полной тени не чернота: свет, преломлённый воздухом планеты, - тусклый и медный
+    return E * mix(vec3(0.045, 0.019, 0.010), vec3(1.0), vis);
 }
 
 // Самоосвещённая сторона пропадает плавно: звезда не точка.
@@ -1146,6 +1184,27 @@ int PlanetLayer(int look) {
 vec2 ReliefSlope(vec2 e) { e = e * 2.0 - 1.0; return e / max(1.0 - abs(e), 0.02); }
 
 // Нормаль с рельефом: s - наклон поверхности на восток и на север.
+// Кратеры мельче, чем видел аппарат: в каждой клетке пространства у поверхности - не больше
+// одного, свой размер и возраст. Чаша, вал, скат выброса; у свежих светлый ореол. Число от
+// размера падает, как у настоящих. Возвращает наклон (по осям тела) и множитель яркости.
+vec4 NearCraters(vec3 q, float fp, float dens) {
+    vec3 g = vec3(0.0); float al = 1.0;
+    for (int k = 0; k < DYN(56); k++) {
+        int o = k / 8; float f = 62.0 * pow(2.35, float(o)), w = smoothstep(0.16, 0.05, fp * f);
+        if (w <= 0.0) break;
+        vec3 p = q * f, c = floor(p - 0.5) + vec3(k & 1, (k >> 1) & 1, (k >> 2) & 1), h = Hash33(c + float(o) * 19.3 + 3.0), h2 = Hash33(c * 1.31 + float(o) * 7.7 + 41.0);
+        vec3 d = p - c - h; float rd = dot(d, q);
+        if (abs(rd) > 0.42 || h2.x > dens) continue;
+        vec3 dt = d - q * rd; float r = length(dt), R = 0.07 + 0.25 * h2.y * h2.y, x = r / R;
+        if (r > 0.5) continue;
+        // старые кратеры размыты и мелки, свежих немного
+        float fr = h2.z * h2.z, in_ = 0.85 * pow(min(x, 1.0), 2.2), out_ = -0.42 * exp(-(x - 1.0) * 3.2);
+        float s = mix(in_, out_, smoothstep(0.86, 1.10, x)) * (0.22 + 0.78 * fr) * smoothstep(0.5, 0.34, r) * w;
+        g += dt / max(r, 1e-4) * s;
+        al *= 1.0 + w * smoothstep(0.5, 0.3, r) * (0.30 * fr * fr * exp(-x * x * 0.5) - 0.10 * smoothstep(1.0, 0.2, x) * (1.0 - fr));
+    }
+    return vec4(g, al);
+}
 vec3 TiltNormal(vec3 n, vec3 S, vec2 s) {
     vec3 east = cross(S, n);
     float el = length(east);
@@ -1266,17 +1325,21 @@ vec3 RMapAlb(RMap m, vec2 uv, float lod) {
         vec3 c = textureLod(g_giants, vec3(uv, m.lay - 200.0), lod).rgb;
         return m.lay > 205.5 ? mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.62) : c;
     }
+    if (m.lay >= 99.5 && m.lay < 101.5) return textureLod(g_earth, vec3(uv, m.lay - 98.0), lod + 1.0).rgb;    // Луна и Марс - 8k, рядом с Землёй
     return m.lay >= 99.5 ? textureLod(g_planets, vec3(uv, m.lay - 100.0), lod).rgb : textureLod(g_moons, vec3(uv, m.lay), lod).rgb;
 }
 float RMapH(RMap m, vec2 uv, float lod) { return textureLod(g_relief, vec3(uv, m.rel), lod).b; }
 
 vec4 RingTex(int i, float rho, float R, float lod);
 
+// точка в осях планеты: долгота по кругу, широта - по y
+vec3 PlanetGasPt(int i, vec3 q) { vec3 S = g_bodyS[i].xyz, e1 = g_bodyX[i].xyz; return vec3(dot(q, e1), asin(clamp(dot(q, S), -1.0, 1.0)), dot(q, cross(S, e1))); }
+
 // У самого края диска луч может пройти между горами и уйти в небо: тогда край не ровная
 // окружность, а настоящий профиль валов и впадин по карте высот.
 bool LimbMiss(int i, vec3 n, vec3 V) {
     RMap rm;
-    if (!RealMap(BodyLook(i), g_bodyY[i].x, g_bodyY[i].y, rm) || rm.rel < -0.5) return false;
+    if (g_bodyK[i].x > -0.5 || !RealMap(BodyLook(i), g_bodyY[i].x, g_bodyY[i].y, rm) || rm.rel < -0.5) return false;
     float dep = rm.hr * rm.k, mu = dot(n, V);
     if (mu * mu * 0.5 > dep) return false;             // хорда глубже самых низких мест
     vec3 S = g_bodyS[i].xyz;
@@ -1321,7 +1384,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
                 // кольцо F в тень не идёт: его тень на диске - едва заметная нитка, а
                 // у нас выходила пунктирной царапиной
                 float rho = length(p + Ldir * t - c);
-                if (rho < 2.3 * R) Tsun *= 1.0 - 0.85 * RingTex(i, rho, R, 2.0).a;
+                if (rho < 2.3 * R) Tsun *= 1.0 - 0.85 * RingTex(i, rho, R, clamp(log2(max(length(p - gCamPos) * gPixAng * 4096.0 / (1.03 * R), 1.0)) + 1.2, 2.0, 9.0)).a;
             }
         }
     }
@@ -1330,7 +1393,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     vec3 nN = n;            // нормаль с рельефом
     float shadow = 1.0;     // тени гор и валов у терминатора
     RMap rm;
-    bool real = RealMap(look, sd, teq, rm);
+    bool real = g_bodyK[i].x < -0.5 && RealMap(look, sd, teq, rm);
     if (real && rm.rel > -0.5) {
         // Кратеры объёмные: сфера - верхняя граница гор, луч идёт под неё и ищет, где
         // упрётся в карту высот. Валы заслоняют дно, у края диска видно профиль.
@@ -1355,26 +1418,44 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
             mu0 = dot(n, Ldir); mu = clamp(dot(n, V), 0.0, 1.0);
         }
     }
-    vec2 uv = PlanetUV(i, q);
+    // Ближе, чем снимал аппарат: точка выборки дрожит на доли точки карты. Берега, границы
+    // пятен и облаков вместо размытой каймы получают свой мелкий излом.
+    bool gasL = look == 3 || look == 4 || look == 5 || look == 6 || look == 15 || look == 16 || look == 30;
+    float mag = clamp(-0.15 - lod * 0.6, 0.0, 1.0);
+    vec3 qw = q;
+    if (mag > 0.0 && !gasL && (look == 2 || g_bodyK[i].x > -0.5)) {     // кратеры не трогаем: круглые валы мнутся
+        float fw = 330.0, aw = look == 2 ? 0.00050 : 0.00125;      // у Земли слабее: берега рвались на клочья
+        for (int k = 0; k < DYN(5); k++) {
+            float w = smoothstep(0.5, 0.2, fp * fw);
+            if (w <= 0.0) break;
+            qw += (vec3(GNoise(q * fw + 1.7), GNoise(q * fw + 23.3), GNoise(q * fw + 51.9))) * aw * w * mag;
+            fw *= 2.1; aw *= 0.52;
+        }
+        qw = normalize(qw);
+    }
+    vec2 uv = PlanetUV(i, qw);
     vec3 col;
     // запечённая карта (процедурные планеты, PlanetBake.glsl)
     float slot = g_bodyK[i].x;
     bool baked = slot > -0.5;
-    bool gasB = look == 15 || look == 16 || look == 30;
+    bool gasB = look == 15 || look == 16 || look == 30 || look == 29;
     if (baked) {
-        float blod = log2(max(fp / (6.2831853 / 2048.0), 1e-3));
+        float blod = log2(max(fp / (6.2831853 / 4096.0), 1e-3));
         vec4 ta = textureLod(g_bakeAlb, vec3(uv, slot), blod);
         vec4 tr = textureLod(g_bakeRel, vec3(uv, slot), blod);
         alb = ta.rgb;
-        if (look == 29) alb *= vec3(0.74, 0.66, 0.52);   // облака из кислоты и пыли, как у Венеры, а не из снега
         float hS = g_bodyK[i].y;
         if (look == 14) {
             // расплав в трещинах и озёрах: светится и сквозь ночь
-            float melt = smoothstep(0.05, 0.7, tr.a);
-            // расплав 1300-1500 К светится оранжево-красным; жёлто-белым - только
-            // самые горячие точки, и то ненадолго (корка затягивается)
-            float Tl = 1000.0 + 80.0 * GNoise(q * 40.0 + SeedOff(sd)) + 220.0 * melt * melt * clamp((teq - 200.0) / 800.0, 0.2, 1.0);
-            em = KelvinToRgb(Tl) * pow(Tl / 5800.0, 4.0) * 0.6 * melt * clamp((teq - 300.0) / 600.0, 0.12, 1.2);
+            // цвет по температуре: швы корки тёмно-красные, открытый расплав оранжевый.
+            // Яркость - относительно дневного света: глаз подстроен под освещённую сторону
+            float melt = tr.a;
+            vec3 hot = mix(vec3(0.030, 0.0035, 0.0008), vec3(0.40, 0.062, 0.008), smoothstep(0.05, 0.36, melt));
+            hot = mix(hot, vec3(1.20, 0.40, 0.055), smoothstep(0.32, 0.66, melt));
+            hot = mix(hot, vec3(1.90, 1.02, 0.26), smoothstep(0.66, 1.0, melt));
+            // расплав подсвечивает корку вокруг себя
+            float glw = textureLod(g_bakeRel, vec3(uv, slot), max(blod + 2.0, 4.0)).a, g2_ = textureLod(g_bakeRel, vec3(uv, slot), max(blod + 3.0, 6.0)).a;
+            em = (hot * smoothstep(0.02, 0.10, melt) + vec3(0.30, 0.060, 0.010) * (0.45 * glw + 0.55 * g2_)) * dot(E, vec3(0.3333)) * 0.40;
             alb *= 1.0 - 0.6 * melt;
         } else {
             // вблизи карта крупнее пикселя: край воды ломаем мелким шумом, иначе ступеньки
@@ -1425,14 +1506,33 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         cl = smoothstep(0.03, 0.9, cl);
     } else if (look == 2) {
         float elod = lod;
-        vec4 tx = textureLod(g_earth, vec3(uv, 0.0), elod);
+        vec4 tx = textureLod(g_earth, vec3(uv, 0.0), elod + 1.0);
         alb = tx.rgb;
+        if (mag > 0.0) {
+            // резкость: разница с более мягкой копией карты, и пестрота лесов и полей поверх
+            vec3 sf = textureLod(g_earth, vec3(uv, 0.0), max(elod + 1.0, 0.0) + 2.0).rgb;
+            alb = max(alb + (alb - sf) * 0.45 * mag, alb * 0.5);
+            alb *= 1.0 + mag * 0.34 * GFbmL(q * 700.0 + 5.0, 7, fp * 700.0) * smoothstep(0.02, 0.06, alb.g);
+        }
         vec4 rl = textureLod(g_relief, vec3(uv, 3.0), elod);
         water = smoothstep(0.3, 0.7, rl.b);
         nN = TiltNormal(n, S, ReliefSlope(rl.rg) * 0.9 * (1.0 - water));
         // облака плывут чуть быстрее поверхности; тонкие - полупрозрачные
         float drift = iTime * 0.0015;
-        cl = smoothstep(0.04, 0.85, textureLod(g_earth, vec3(uv + vec2(drift, 0.0), 0.0), elod).a);
+        float cw = textureLod(g_earth, vec3(PlanetUV(i, q) + vec2(drift, 0.0), 0.0), max(elod + 1.0, 0.6 * mag)).a, cd = clamp(0.35 - elod * 0.5, 0.0, 1.0);
+        if (cd > 0.0) {
+            // клубы выедают тонкий край облака, а плотную середину почти не трогают
+            // клубы вытянуты ветром и собраны в поля: где-то сплошная пелена, где-то россыпь,
+            // иначе вся планета в одинаковой крупе
+            vec3 cp = GWarp(PlanetGasPt(i, q) * vec3(150.0, 260.0, 150.0) + vec3(drift * 6.0), 0.9);
+            float cf = smoothstep(-0.35, 0.45, GNoise(q * 38.0 + 3.0) + 0.5 * GNoise(q * 95.0 + 7.0));
+            float cn = GFbmL(cp, 9, fp * 260.0) * mix(0.35, 1.25, cf) - 0.22 * (1.0 - cf);
+            cw = clamp(cw + cd * (0.34 * cn * smoothstep(0.03, 0.35, cw) * (1.15 - cw) + 0.25 * mag * (cw - 0.35) * smoothstep(0.02, 0.3, cw)), 0.0, 1.0);
+        }
+        cl = 0.94 * smoothstep(0.05, 1.0, cw);
+        // океан сверху - тёмно-синий с зеленцой, у карты он чернильно-фиолетовый
+        float wl_ = dot(alb, vec3(0.3, 0.55, 0.15));      // мутная вода у берегов зеленовато-бурая, а не лиловая
+        alb = mix(alb, wl_ * mix(vec3(0.62, 1.02, 1.75), vec3(0.92, 1.12, 0.92), smoothstep(0.025, 0.09, wl_)) + vec3(0.001, 0.004, 0.007), mix(0.72, 0.95, smoothstep(0.025, 0.09, wl_)) * water);
     } else if (real) {
         vec2 mu_ = RMapUV(rm, uv);
         alb = RMapAlb(rm, mu_, lod);
@@ -1441,8 +1541,14 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         if (rm.lay == 0.0) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.42) * vec3(1.0, 0.98, 0.9);
         // Титан глазом ровный: сквозь дымку поверхность не видна (карта снята в инфракрасном)
         if (look == 21) alb = mix(vec3(0.42, 0.27, 0.12), alb, 0.12);
-        if (look == 9) alb *= vec3(0.62, 0.64, 0.68);
-        if (rm.lay == 101.0) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.5) * vec3(1.0, 0.95, 0.9);
+        // тёмные равнины Плутона бурые, а не чёрные: отражают процентов десять света
+        if (look == 9) alb = alb * vec3(0.56, 0.58, 0.62) + vec3(0.066, 0.047, 0.035);
+        // Тритон: розоватый азотный иней, тёмный пояс не чёрный
+        if (look == 23) alb = alb * vec3(0.86, 0.84, 0.82) + vec3(0.060, 0.050, 0.046);
+        if (rm.lay == 101.0) { float Lm = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(Lm * vec3(1.27, 0.95, 0.67), alb, 0.12) * (0.72 + 1.1 * Lm); }
+        // Нептун глазом почти как Уран, лишь чуть синее (Irwin и др. 2024): снимки «Вояджера» усилены
+        if (look == 5) { float Ln = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(Ln * vec3(0.66, 1.06, 1.26), alb, 0.22) * 0.95; }
+        if (look == 6) { float Ln = dot(alb, vec3(0.3, 0.55, 0.15)); alb = mix(Ln * vec3(0.80, 1.06, 1.10), alb, 0.35) * 0.72; }
         float ml = dot(RMapAlb(rm, mu_, 9.0), vec3(0.3333));
         if (rm.sat < 0.999) {
             // тон зависит от глубины: тёмные разрывы гуще, высокие облака почти белые
@@ -1454,28 +1560,12 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         if (look == 11) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))) * vec3(1.05, 1.0, 0.9), alb, 0.55);
         // Подлетели ближе, чем снимал аппарат: добавляем мелочь с самой же Луны - тот же
         // снимок и рельеф LRO, повторённые мельче. Не шум: настоящие кратеры и гряды.
-        float det = clamp(-lod * 0.45, 0.0, 1.0);
+        float det = clamp(0.30 - lod * 0.60, 0.0, 1.0);
         vec2 sl = vec2(0.0);
         if (rm.rel > -0.5) sl = ReliefSlope(textureLod(g_relief, vec3(mu_, rm.rel), lod).rg) * rm.k * rm.flip * vec2(1.0, 1.0);
-        if ((look == 10 || look == 13 || look == 14) && (rm.lay == 100.0 || rm.lay == 102.0 || rm.lay < 20.0)) {
-            // чужой мир не должен быть узнаваемой Луной: поверх его карты ложится вторая,
-            // от другого тела и с другим поворотом - и пятнами, и кратерами
-            float o2 = rm.lay == 102.0 ? 0.0 : 2.0;
-            vec2 u2 = vec2(uv.x + SeedU(sd, 58.0), SeedU(sd, 59.0) < 0.5 ? uv.y : 1.0 - uv.y);
-            vec3 b2 = textureLod(g_planets, vec3(u2, o2), lod).rgb;
-            float m2 = dot(textureLod(g_planets, vec3(u2, o2), 9.0).rgb, vec3(0.3333));
-            float r2 = clamp(dot(b2, vec3(0.3333)) / max(m2, 0.01), 0.3, 2.2);
-            // тёмные моря Луны - главная примета: приглушаем крупные пятна, мелкое оставляем
-            if (rm.lay == 100.0) {
-                float big = dot(RMapAlb(rm, mu_, max(lod, 6.5)), vec3(0.3333)) * dot(rm.tint, vec3(0.3333));
-                alb *= mix(1.0, clamp(ml / max(big, 0.01), 0.6, 2.2), 0.6);
-            }
-            alb *= mix(1.0, r2, 0.55);
-            sl += ReliefSlope(textureLod(g_relief, vec3(u2, o2), lod).rg) * 1.1 * (u2.y == uv.y ? vec2(1.0) : vec2(1.0, -1.0));
-        }
         if (det > 0.0 && look != 21 && rm.lay < 199.0) {
-            for (int o = 0; o < DYN(2); o++) {
-                float fr = o == 0 ? 11.0 : 83.0;
+            for (int o = 0; o < DYN(3); o++) {
+                float fr = o == 0 ? 11.0 : (o == 1 ? 83.0 : 617.0);
                 vec2 du = uv * vec2(fr, fr) + vec2(0.37, 0.21) * float(o + 1);
                 float dl = max(lod + log2(fr), 0.0);
                 // у Луны полюса растянуты - берём только пояс средних широт
@@ -1487,34 +1577,13 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
                 if (look != 18) sl += ReliefSlope(textureLod(g_relief, vec3(du, 0.0), dl).rg) * 0.9 * w;
             }
         }
-        nN = TiltNormal(n, S, sl);
-        if (look == 14) {
-            // мир лавы: расплав залил низины - дно кратеров и бассейны по настоящей карте
-            // высот; чем горячее планета, тем выше уровень. На озёрах - остывающая корка:
-            // её рисунок взят со снимка бурлящей поверхности Солнца
-            float heat = clamp((teq - 300.0) / 1200.0, 0.0, 1.0);
-            float lv = rm.rel < 0.5 ? mix(0.24, 0.35, heat) : mix(0.42, 0.54, heat);
-            float hh = RMapH(rm, mu_, lod) + 0.012 * GFbmL(q * 60.0 + SeedOff(sd), 4, fp * 60.0);
-            float lk = smoothstep(lv + 0.006, lv - 0.006, hh);
-            float shore = exp(-pow((hh - lv) / 0.018, 2.0));
-            alb = vec3(dot(alb, vec3(0.3333))) * mix(vec3(0.55, 0.47, 0.42), vec3(0.30, 0.25, 0.23), heat);
-            // по широте снимок повторяется зеркально, поэтому стыков нет
-            vec2 s1 = vec2(uv.x * 4.0 + 0.13, 0.12 + 0.76 * abs(fract(uv.y) * 2.0 - 1.0));
-            vec2 s2 = vec2(uv.x * 9.0 + 0.41, 0.12 + 0.76 * abs(fract(uv.y * 2.5) * 2.0 - 1.0));
-            float c1 = textureLod(g_sunMap, s1, max(lod + 1.5, 0.0)).r;
-            float c2 = textureLod(g_sunMap, s2, max(lod + 2.7, 0.0)).r;
-            float cr = smoothstep(0.12, 0.75, 0.6 * c1 + 0.4 * c2);
-            // корка почти чёрная, в разломах и у берега - красное, в самых горячих местах жёлтое.
-            // Яркость - относительно света звезды: глаз подстроен под дневную сторону
-            float ht = clamp(0.03 + 0.95 * pow(cr, 5.0) + 0.55 * shore * cr, 0.0, 1.0);
-            vec3 hot = mix(vec3(0.045, 0.006, 0.002), vec3(0.36, 0.036, 0.005), smoothstep(0.05, 0.50, ht));
-            hot = mix(hot, vec3(1.50, 0.58, 0.11), smoothstep(0.38, 0.90, ht));
-            em = hot * dot(E, vec3(0.3333)) * lk;
-            // зарево на склонах вокруг озёр
-            em += vec3(0.10, 0.014, 0.003) * dot(E, vec3(0.3333)) * smoothstep(0.07, 0.0, hh - lv) * (1.0 - lk);
-            alb *= 1.0 - 0.75 * lk;
-            nN = normalize(mix(nN, n, lk));
+        if (look == 0 || look == 8) {
+            // реголит не серый: моря с титаном голубее, материки и лучи кратеров теплее
+            float Lr = dot(alb, vec3(0.3333)), cn = GFbmL(q * 3.0, 3, fp * 3.0);
+            alb *= mix(vec3(0.975, 0.995, 1.03), vec3(1.02, 1.0, 0.965), smoothstep(0.55, 1.25, Lr / max(ml, 0.01) + 0.7 * cn));
+            sl *= 0.80;
         }
+        nN = TiltNormal(n, S, sl);
         // тени валов и гор: идём к звезде по карте высот
         if (rm.rel > -0.5 && mu0 < 0.6 && mu0 > -0.08) {
             float dep = rm.hr * rm.k;
@@ -1533,7 +1602,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
             }
         }
     } else if (look <= 8) {
-        alb = textureLod(g_planets, vec3(uv, float(PlanetLayer(look))), lod).rgb;
+        alb = textureLod(g_planets, vec3(uv, float(PlanetLayer(look))), gasL ? max(lod, 0.7 * mag) : lod).rgb;    // вблизи у гигантов - чуть мягче: видны квадраты сжатия снимка
         // карта Марса пересыщена: глазом он охристо-бурый, а не кирпично-алый
         if (look == 1) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.42) * vec3(1.0, 0.95, 0.9);
         // Юпитер: карта в усиленных цветах, глазом пояса кремовые и бурые, без голубого
@@ -1541,28 +1610,49 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         // Сатурн глазом бледно-золотистый, карта желтее
         if (look == 4) alb = mix(vec3(dot(alb, vec3(0.3, 0.55, 0.15))), alb, 0.55);
         // Венера глазом - почти ровная кремовая: узоры облаков видны только в ультрафиолете
-        if (look == 7) alb = vec3(0.92, 0.86, 0.7) * (0.84 + 0.55 * (dot(alb, vec3(0.3, 0.5, 0.2)) - 0.54));
+        if (look == 7) alb = vec3(0.92, 0.86, 0.7) * (0.80 + 1.05 * (dot(alb, vec3(0.3, 0.5, 0.2)) - 0.54));
         // мелкая деталь, когда карта уже размыта (подлетели близко)
         float det = clamp(-lod * 0.5, 0.0, 1.0);
         if (det > 0.0) {
             vec3 o = SeedOff(float(look) * 7.0);
             if (look == 0 || look == 1 || look == 8) alb *= 1.0 + det * 0.18 * GFbmL(q * 300.0 + o, 5, fp * 300.0);
-            if (look == 3 || look == 4) {
-                vec3 e2 = cross(S, e1);
-                alb *= 1.0 + det * 0.12 * GFbmL(GWarp(vec3(dot(q, e1) * 60.0, asin(clamp(dot(q, S), -1.0, 1.0)) * 500.0, dot(q, e2) * 60.0) + o, 0.6), 5, fp * 500.0);
-            }
         }
     }
     // запечь ещё не успели или не хватило места: берём карту похожей планеты
     else alb = textureLod(g_planets, vec3(uv, float(PlanetLayer(look == 15 ? 3 : (look == 16 || look == 30 ? 5 : 1)))), lod).rgb;
+    if (gasL && mag > 0.0) {
+        // Облака гиганта мельче снимка: клубы, вытянутые ветром вдоль широты и закрученные
+        // вихрями. Светлые верхушки белее, просветы между ними гуще цветом.
+        // Где-то струи ровные, где-то клубится (calm): без этого узор одинаковый, как обои.
+        bool jup = look == 3 || look == 15;
+        float sq = jup ? 3.2 : 7.0;
+        vec3 pt = PlanetGasPt(i, q), of = SeedOff(sd + float(look));
+        float calm = smoothstep(-0.25, 0.45, GNoise(pt * vec3(11.0, 45.0, 11.0) + of) + 0.5 * GNoise(pt * vec3(37.0, 130.0, 37.0) + of));
+        vec3 g0 = pt * vec3(46.0, 46.0 * sq, 46.0) + of;
+        g0 = GWarp(g0, (jup ? 0.75 : 0.25) * calm);
+        float nn = GFbmL(g0, 9, fp * 46.0 * sq) * (jup ? 1.15 : 0.34) * mix(0.45, 1.25, calm) * mag;
+        // тонкие струи вдоль широты: вблизи пояс - не ровная заливка, а десятки полос
+        float yb = pt.y + 0.0016 * GNoise(pt * vec3(24.0, 90.0, 24.0) + of + 9.0) + 0.0005 * nn;
+        nn += mag * (jup ? 0.34 : 0.50) * GFbmL(vec3(of.x + 0.6 * pt.x, yb * 85.0, of.z + 0.6 * pt.z), 6, fp * 85.0);
+        float La = dot(alb, vec3(0.3, 0.55, 0.15));
+        alb = mix(alb, vec3(La) * vec3(1.05, 1.0, 0.92), clamp(nn * 0.8, 0.0, 0.45)) * clamp(1.0 + 0.85 * nn, 0.6, 1.4);
+    }
     // свой оттенок и отражательная способность из панели
     alb *= g_bodyC[i].rgb * g_bodyC[i].w;
 
     if (look == 29) water = 0.0;
-    bool giant = look == 3 || look == 4 || look == 5 || look == 6 || look == 15 || look == 16 || look == 30;
+    bool giant = look == 3 || look == 4 || look == 5 || look == 6 || look == 15 || look == 16 || look == 30 || (baked && look == 29);
     bool airless = look == 0 || look == 8 || look == 9 || look == 10 || look == 13 || (look >= 17 && look <= 25 && look != 21)
                 || (baked && !giant && A.on < 0.5);
+    if (airless || look == 1) {
+        vec4 nc = NearCraters(BodyRot(n, S, -rot), fp, look == 1 ? 0.16 : (look == 18 || look == 23 ? 0.06 : 0.42));
+        nN = normalize(nN - BodyRot(nc.xyz, S, rot) * (look == 1 ? 0.60 : 1.25)); alb *= nc.w;
+    }
     float mus = SoftMu(mu0, angL);
+    // в тень кратера светят его же освещённые стены: полутон, а не провал
+    if (airless) shadow = mix(shadow, 1.0, 0.13);
+    // дымка у гигантов: к краю смотрим сквозь неё вскользь, контраст полос тает
+    if (giant && A.on > 0.5) alb = mix(alb, mix(vec3(dot(alb, vec3(0.3333))), A.bMs / max(A.bMe, vec3(1e-5)) * 0.55, 0.6), 0.55 * pow(1.0 - mu, 2.2));
     // склон к звезде светлее, от неё темнее; дальше терминатора шара свет не заходит
     float muN0 = dot(nN, Ldir);
     float musN = SoftMu(muN0, angL) * smoothstep(-angL - 0.03, angL + 0.01, mu0) * shadow;
@@ -1590,23 +1680,23 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         // солнечный блик: GGX, шероховатость от ветра, Френель воды
         vec3 h = normalize(Ldir + V);
         float nh = max(dot(n, h), 0.0);
-        float a2 = 0.1 * 0.1;
+        float a2 = 0.13 * 0.13;
         float D = a2 / (3.14159 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
         float F = 0.02 + 0.98 * pow(1.0 - max(dot(h, V), 0.0), 5.0);
         float G = mus * mu / max(mus + mu - mus * mu, 1e-3);
-        ground += Ls * water * (1.0 - cl) * D * F * G / max(4.0 * mu, 0.05);
+        ground += Ls * water * (1.0 - cl) * D * F * G * 1.7 / max(4.0 * mu, 0.05);
         // небо отражается в воде у края
         ground += E * sky * water * F * 0.6;
     }
     if (cl > 0.0) {
         // облака выше поверхности: освещены чуть дальше терминатора, отбрасывают тень
         vec3 Lq = BodyRot(Ldir, S, -rot);
-        float shift = 0.0015 * sqrt(max(1.0 - mu0 * mu0, 0.0)) / max(mu0, 0.2);
+        float shift = 0.0038 * sqrt(max(1.0 - mu0 * mu0, 0.0)) / max(mu0, 0.2);
         vec3 qs = normalize(q + (Lq - dot(Lq, q) * q) * shift);
         float clS;
         if (baked) clS = smoothstep(0.03, 0.9, textureLod(g_bakeAlb, vec3(PlanetUV(i, qs) + vec2(g_bodyK[i].z > 0.5 ? 0.0 : iTime * 0.0012, 0.0), slot), lod).a);
-        else clS = look == 2 ? smoothstep(0.04, 0.85, textureLod(g_earth, vec3(PlanetUV(i, qs), 0.0), lod).a) : cl;
-        ground *= 1.0 - 0.55 * clS * (1.0 - cl);
+        else clS = look == 2 ? smoothstep(0.04, 0.85, textureLod(g_earth, vec3(PlanetUV(i, qs), 0.0), lod + 1.0).a) : cl;
+        ground *= 1.0 - 0.72 * clS * (1.0 - cl);
         float cmu = SoftMu(mu0 + 0.03, angL + 0.02);
         // верх облаков на высоте ~1-2 шкал: воздуха над ними втрое меньше
         vec3 Tc = A.on > 0.5 ? exp(-SunTau(A, 1.0 + 1.2 * A.hR, mu0)) : vec3(1.0);
@@ -1614,13 +1704,13 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         // объём: сторона клуба к звезде светлее, обратная в собственной тени (у
         // терминатора тени длиннее - рельеф облаков виден сильнее)
         float clR = clS;
-        if (baked) {
+        if (baked || look == 2) {
             float sr = 0.005 * (1.0 + 2.0 * sqrt(max(1.0 - mu0 * mu0, 0.0)));
             vec3 qr = normalize(q + (Lq - dot(Lq, q) * q) * sr);
-            clR = smoothstep(0.03, 0.9, textureLod(g_bakeAlb, vec3(PlanetUV(i, qr) + vec2(g_bodyK[i].z > 0.5 ? 0.0 : iTime * 0.0012, 0.0), slot), lod + 0.5).a);
+            clR = look == 2 ? smoothstep(0.05, 1.0, textureLod(g_earth, vec3(PlanetUV(i, qr), 0.0), lod + 1.5).a) : smoothstep(0.03, 0.9, textureLod(g_bakeAlb, vec3(PlanetUV(i, qr) + vec2(g_bodyK[i].z > 0.5 ? 0.0 : iTime * 0.0012, 0.0), slot), lod + 0.5).a);
         }
         float relief = clamp(1.0 + 1.4 * (cl - clR), 0.55, 1.2);
-        vec3 cloud = vec3(0.92) * (E * Tc * (0.12 + 0.88 * cmu) * smoothstep(-0.06, 0.1, mu0) * relief + E * sky * 1.3);
+        vec3 cloud = vec3(0.76) * (E * Tc * (0.12 + 0.88 * cmu) * smoothstep(-0.06, 0.1, mu0) * relief + E * sky * 1.3);
         // путь к камере над облаками короче; потерянный синий частью возвращает многократное рассеяние
         vec3 Tcv = pow(Tv, vec3(0.33));
         Tcv = mix(Tcv, vec3(dot(Tcv, vec3(0.3333))), 0.5);
@@ -1629,7 +1719,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     // огни городов на ночной стороне
     if (look == 2) {
         float night = smoothstep(0.08, -0.12, mu0);
-        vec3 lights = textureLod(g_earth, vec3(uv, 1.0), max(lod - 1.0, 0.0)).rgb;
+        vec3 lights = textureLod(g_earth, vec3(uv, 1.0), max(lod, 0.0)).rgb;
         lights = max(lights - 0.03, 0.0);
         col += lights * lights * vec3(1.0, 0.78, 0.48) * night * (1.0 - 0.75 * cl) * length(E) * 0.35 * Tv;
     }
@@ -1750,6 +1840,7 @@ vec2 RingRange(int i) { return g_bodyR[i].y > 0.0 ? g_bodyR[i].xy : (BodyLook(i)
 // Свои кольца: сотни колечек и щели между ними, как на снимках «Кассини» -
 // плотность из шума по радиусу на нескольких масштабах, щели расчищены спутниками-пастухами.
 // Мельче пикселя слои не считаем (иначе муар), их среднее остаётся.
+vec4 RingStuff(int i);
 vec4 RingProc(int i, float x, float lod) {
     vec4 r4 = g_bodyR[i];
     float u = (x - r4.x) / (r4.y - r4.x);
@@ -1759,13 +1850,13 @@ vec4 RingProc(int i, float x, float lod) {
     float fu = exp2(lod) * 1.03 / 4096.0 / (r4.y - r4.x);
     float d = 0.5;
     float f = 4.0, a = 0.32;
-    for (int k = 0; k < 7; k++) {
+    for (int k = 0; k < DYN(7); k++) {
         float vis = smoothstep(1.0, 4.0, 1.0 / (f * max(fu, 1e-7)));
         d += a * GNoise(vec3(u * f, sd * 1.37, float(k) * 3.1)) * vis;
         f *= 2.6; a *= 0.72;
     }
     // щели: узкие, разной ширины
-    for (int k = 0; k < 9; k++) {
+    for (int k = 0; k < DYN(9); k++) {
         float fk = float(k);
         float g = SeedU(sd, 60.0 + fk);
         float w = mix(0.002, 0.025, SeedU(sd, 70.0 + fk) * SeedU(sd, 71.0 + fk));
@@ -1773,23 +1864,29 @@ vec4 RingProc(int i, float x, float lod) {
         d *= 1.0 - exp(-pow((u - g) / w, 2.0)) * mix(0.7, 1.0, SeedU(sd, 80.0 + fk));
     }
     // широкие просветы, расчищенные спутниками, с рваным дном
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < DYN(4); k++) {
         float fk = float(k), g = 0.12 + 0.22 * (fk + 0.8 * SeedU(sd, 90.0 + fk)), w = mix(0.008, 0.034, SeedU(sd, 95.0 + fk));
         float in_ = 1.0 - smoothstep(w - max(0.0015, fu), w + max(0.0015, fu), abs(u - g));
         d *= 1.0 - in_ * (0.90 + 0.08 * GNoise(vec3(u * 300.0, sd, 3.0)));
     }
     // волны плотности от резонансов: гребни всё чаще и слабее наружу
-    for (int k = 0; k < 7; k++) {
+    for (int k = 0; k < DYN(7); k++) {
         float fk = float(k), g = SeedU(sd, 110.0 + fk), x1 = u - g, L = 0.035 + 0.05 * SeedU(sd, 120.0 + fk);
         if (x1 < 0.0 || x1 > 3.0 * L) continue;
         float fr = 60.0 + 1800.0 * x1;
         d *= 1.0 + 0.55 * sin(x1 * (60.0 + 900.0 * x1) * 6.2831853) * exp(-x1 / L) * smoothstep(0.5, 0.2, fr * fu);
     }
+    // склад колец у каждой планеты свой: сплошные, как у Сатурна; редкие узкие нитки; два-три
+    // широких пояса с пустотой между ними
+    float tp = SeedU(sd, 130.0);
+    if (tp < 0.30) { float q = 0.5 + 0.5 * GNoise(vec3(u * 17.0, sd * 2.1, 6.0)); d = 0.10 + max(d, 0.35) * 1.5 * smoothstep(0.70 - fu * 20.0, 0.74 + fu * 20.0, q); }
+    else if (tp < 0.55) { float q = 0.5 + 0.5 * sin(6.2831853 * (u * (1.6 + 1.6 * SeedU(sd, 133.0)) + SeedU(sd, 134.0))); d *= mix(0.05, 1.15, smoothstep(0.42, 0.50, q)); }
     // плотная середина, разреженные края
     d *= smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.85, u) * (0.6 + 0.6 * sin(3.14159 * pow(u, 0.8)));
     float op = clamp(d, 0.0, 1.0) * r4.w;
     // цвет: от ледяного серо-белого до пыльного рыжего; к краям пыльнее
-    vec3 ice = vec3(0.86, 0.84, 0.8), dust = mix(vec3(0.78, 0.52, 0.3), vec3(0.62, 0.45, 0.38), SeedU(sd, 5.0));
+    vec3 st = RingStuff(i).rgb, ice = mix(vec3(0.86, 0.84, 0.8), st * 0.82, 0.8), dust = mix(vec3(0.78, 0.52, 0.3), vec3(0.62, 0.45, 0.38), SeedU(sd, 5.0));
+    dust = mix(dust, st * 0.55, 0.5);
     float mixk = SeedU(sd, 6.0);
     vec3 col = mix(ice, dust, clamp(mixk + 0.35 * GNoise(vec3(u * 9.0, sd, 7.0)) + 0.3 * (u - 0.5), 0.0, 1.0));
     col *= 0.85 + 0.3 * GNoise(vec3(u * 40.0, sd, 9.0)) * smoothstep(1.0, 4.0, 1.0 / (40.0 * max(fu, 1e-7)));
@@ -1816,12 +1913,11 @@ float RingLine(float x, float c, float w, float op, float pix) {
 vec4 RingThin(int look, float x, float pix) {
     float a = 0.0;
     if (look == 6) {
-        a += RingLine(x, 1.6370, 0.0009, 0.8, pix) + RingLine(x, 1.6524, 0.0010, 0.8, pix) + RingLine(x, 1.6660, 0.0010, 0.8, pix); // 6, 5, 4
-        a += RingLine(x, 1.7497, 0.0022, 0.9, pix) + RingLine(x, 1.7866, 0.0022, 0.8, pix);      // альфа, бета
-        a += RingLine(x, 1.8459, 0.0010, 0.7, pix) + RingLine(x, 1.8634, 0.0012, 0.95, pix);     // эта, гамма
-        a += RingLine(x, 1.8897, 0.0018, 0.85, pix) + RingLine(x, 1.9570, 0.0010, 0.3, pix);     // дельта, лямбда
-        a += RingLine(x, 2.0012, 0.0060, 0.95, pix);                                             // эпсилон - самое яркое
-        a = a * 1.6 + 0.012 * smoothstep(1.54, 1.60, x) * smoothstep(2.02, 1.98, x);             // пыль между кольцами
+        // 6, 5, 4, альфа, бета, эта, гамма, дельта, лямбда, эпсилон (самое яркое): радиус, ширина, плотность
+        const vec3 U[10] = vec3[10](vec3(1.6370, 0.0009, 0.8), vec3(1.6524, 0.0010, 0.8), vec3(1.6660, 0.0010, 0.8), vec3(1.7497, 0.0022, 0.9), vec3(1.7866, 0.0022, 0.8),
+            vec3(1.8459, 0.0010, 0.7), vec3(1.8634, 0.0012, 0.95), vec3(1.8897, 0.0018, 0.85), vec3(1.9570, 0.0010, 0.3), vec3(2.0012, 0.0060, 0.95));
+        for (int k = 0; k < DYN(10); k++) a += RingLine(x, U[k].x, U[k].y, U[k].z, pix);
+        a = a * 1.1 + 0.016 * smoothstep(1.54, 1.60, x) * smoothstep(2.02, 1.98, x);             // пыль между кольцами
         return vec4(vec3(0.34, 0.33, 0.32), clamp(a, 0.0, 0.95));
     }
     a += RingLine(x, 2.5412, 0.0030, 0.35, pix) + RingLine(x, 2.1482, 0.0040, 0.25, pix);        // Адамса, Леверье
@@ -1858,13 +1954,20 @@ vec4 RingTex(int i, float rho, float R, float lod) {
     float lumR = dot(t.rgb, vec3(0.3, 0.55, 0.15));
     float grey = 1.0 - smoothstep(1.5, 1.56, x) + smoothstep(1.95, 1.97, x) * (1.0 - smoothstep(2.01, 2.03, x));
     // оттенок у колец один на всех - бежевый; полосы отличаются яркостью, а не цветом
-    t.rgb = mix(vec3(lumR) * vec3(1.06, 0.99, 0.88), vec3(lumR) * vec3(0.95, 0.95, 0.97) * 0.75, grey);
+    // яркость полос по «Кассини»: B светлое и тёплое, A серее, а C и деление Кассини тёмные -
+    // деление на непрозрачность задирало их выше плотного B
+    float inB = smoothstep(1.51, 1.54, x) * (1.0 - smoothstep(1.945, 1.955, x));
+    float br = mix(mix(1.12, 0.34, smoothstep(1.545, 1.515, x)), 1.55, inB);
+    br = mix(br, 0.62, smoothstep(1.945, 1.955, x) * (1.0 - smoothstep(2.018, 2.028, x)));
+    t.rgb = mix(vec3(lumR) * vec3(1.08, 0.99, 0.86), vec3(lumR) * vec3(1.0, 0.97, 0.93), grey) * br;
+    // колечки B и A на снимке бледные: контраст вокруг среднего тона
+    if (sat) t.rgb *= mix(1.0, clamp(pow(max(lumR, 0.02) / 0.40, 0.9), 0.55, 1.12), 1.0 - grey);
     if (sat) {
         float pix = exp2(lod) * 1.03 / 4096.0;
         // Тысячи колечек, которых нет в текстуре (точка ~15 км): шум по радиусу, октавы
         // появляются, только когда пиксель меньше их шага - вдали не рябит.
         float fn = 0.0, f = 4000.0, a = 0.5;
-        for (int k = 0; k < 6; k++) {
+        for (int k = 0; k < DYN(6); k++) {
             float vis = smoothstep(0.5, 0.12, pix * f);
             fn += a * GNoise(vec3(x * f, float(k) * 3.1, 1.7)) * vis;
             f *= 2.3; a *= 0.72;
@@ -1875,7 +1978,7 @@ vec4 RingTex(int i, float rho, float R, float lod) {
         // плато кольца C: ступеньки плотности с резкими краями
         if (x < 1.527) {
             float pl = smoothstep(0.55, 0.62, GNoise(vec3(x * 160.0, 9.0, 4.0)) * 0.5 + 0.5);
-            t.a = clamp(t.a * (1.0 + 1.2 * pl), 0.0, 1.0);
+            t.a = clamp(t.a * (1.0 + 1.2 * mix(0.3, pl, smoothstep(0.0022, 0.0008, pix))), 0.0, 1.0);
         }
         // щели по данным «Кассини» (радиусы / 60 268 км)
         t.a *= RingGap(x, 1.2909, 0.0025, pix);   // Коломбо
@@ -1903,6 +2006,19 @@ vec3 RkHash(vec3 p) {
 }
 // Идём по клеткам; в клетке с вероятностью dens лежит глыба - эллипсоид со своими осями и
 // поворотом. n - нормаль с кратерами Луны, cr - оттенок камня.
+// Из чего кольцо сделано: rgb - цвет глыб, w - вид. 0 лёд (Сатурн): светлая мелочь, сбитая в
+// гряды; 1 уголь (Уран): тёмные крупные валуны без пыли; 2 пыль (Нептун): редкие рыжие камни;
+// 3 осколки: острые голубоватые глыбы разбитой ледяной луны
+vec4 RingStuff(int i) {
+    int l = BodyLook(i);
+    if (l == 4) return vec4(1.25, 1.17, 1.05, 0.0);
+    if (l == 6) return vec4(0.40, 0.40, 0.43, 1.0);
+    if (l == 5) return vec4(1.9, 1.10, 0.74, 2.0);
+    float s = g_bodyR[i].z, k = floor(SeedU(s, 131.0) * 3.99);
+    vec3 c = k < 0.5 ? vec3(1.2, 1.15, 1.08) : (k < 1.5 ? vec3(0.42, 0.40, 0.40) : (k < 2.5 ? vec3(0.98, 0.70, 0.52) : vec3(0.92, 1.12, 1.32)));
+    return vec4(c * (0.8 + 0.4 * SeedU(s, 132.0)), k);
+}
+float gRkKind = -1.0;        // вид глыб для RockField, -1 - пояс астероидов
 bool RockField(vec3 o, vec3 d, float tMin, float tMax, float s, float dens, float rMax, int steps, out float tH, out vec3 n, out float cr) {
     tH = 0.0; n = vec3(0.0, 1.0, 0.0); cr = 1.0;
     vec3 p = (o + d * tMin) / s;
@@ -1918,14 +2034,16 @@ bool RockField(vec3 o, vec3 d, float tMin, float tMax, float s, float dens, floa
     for (int k = 0; k < DYN(steps); k++) {
         if (t > tEnd) break;
         h = RkHash(c + 0.5);
-        if (h.x < dens) {
+        // лёд сбивается в косые гряды, пыль лежит пятнами
+        float cl = gRkKind == 0.0 ? 0.35 + 1.5 * smoothstep(-0.2, 0.5, GNoise(vec3(c.x * 0.050 + c.z * 0.022, 0.5, c.z * 0.20))) : (gRkKind == 2.0 ? 0.30 : (gRkKind == 1.0 ? 0.55 : 1.0));
+        if (h.x < dens * cl) {
             g = RkHash(c.zxy + 71.5);
             // мелких много, крупных мало
-            float r = rMax * (0.12 + 0.88 * h.y * h.y * h.y);
+            float r = rMax * (gRkKind == 1.0 ? 0.30 + 0.85 * h.y : (gRkKind == 2.0 ? 0.10 + 0.55 * h.y * h.y : 0.12 + 0.88 * h.y * h.y * h.y));
             vec3 v = p - (c + 0.5 + (g - 0.5) * (1.0 - 2.0 * r));
             vec3 a1 = normalize(g - 0.5 + 1e-3), a2 = normalize(cross(a1, h.zxy - 0.3));
             M = mat3(a1, a2, cross(a1, a2));
-            ax = r * vec3(1.0, 0.62 + 0.33 * h.z, 0.5 + 0.35 * g.x);
+            ax = r * (gRkKind == 3.0 ? vec3(1.0, 0.34 + 0.25 * h.z, 0.20 + 0.25 * g.x) : vec3(1.0, 0.62 + 0.33 * h.z, 0.5 + 0.35 * g.x));
             lo = (v * M) / ax; ld = (d * M) / ax;
             float qa = dot(ld, ld), qb = dot(lo, ld), qd = qb * qb - qa * (dot(lo, lo) - 1.0);
             th = qd > 0.0 ? (-qb - sqrt(qd)) / qa : -1.0;
@@ -1945,6 +2063,9 @@ bool RockField(vec3 o, vec3 d, float tMin, float tMax, float s, float dens, floa
         w += am * vec3(GNoise(q), GNoise(q + 7.0), GNoise(q + 13.0));
         q *= 3.0; am *= 0.5;
     }
+    // осколок - плоские грани, лёд - рыхлый ком
+    if (gRkKind == 3.0) w = 0.55 * (floor(u * 2.6 + g * 3.0) + 0.5 - (u * 2.6 + g * 3.0)) + 0.25 * w;
+    else if (gRkKind == 0.0) w *= 1.35;
     n = normalize(M * normalize(normalize(u / ax) + w));
     vec3 un = normalize(u);
     vec2 uv = vec2(atan(un.y, un.x) / 6.2831853 + g.y, 0.25 + 0.5 * acos(clamp(un.z, -1.0, 1.0)) / 3.14159);
@@ -2026,7 +2147,7 @@ bool NearRocks(vec3 A, vec3 Dn, float segEnd, out float tH, out vec3 col) {
         if (rho > rr.x - 0.02 && rho < rr.y + 0.02) { ir = i; break; }
     }
     vec3 o, d = Dn, c = vec3(0.0), S = vec3(0.0, 1.0, 0.0), e1 = vec3(1.0, 0.0, 0.0), e2 = vec3(0.0, 0.0, 1.0);
-    float s, t0 = 0.0, t1, dens, rMax, H = 1.0, R = 1.0;
+    float s, t0 = 0.0, t1, dens, rMax, H = 1.0, R = 1.0; vec3 tone_ = vec3(0.4);
     if (ir >= 0) {
         c = g_bodyP[ir].xyz; S = g_bodyS[ir].xyz; e1 = g_bodyX[ir].xyz; e2 = cross(S, e1);
         R = g_bodyP[ir].w; s = RING_CELL * R; H = 2.0 * s;   // целое число клеток: глыбы не режутся
@@ -2037,16 +2158,16 @@ bool NearRocks(vec3 A, vec3 Dn, float segEnd, out float tH, out vec3 col) {
         float a = (-H - o.y) / dy, b = (H - o.y) / dy;
         t0 = max(t0, min(a, b)); t1 = min(t1, max(a, b));
         if (t1 <= t0) return false;
-        dens = RingTex(ir, length((o + d * mix(t0, t1, 0.4)).xz), R, 2.0).a;
+        vec4 rt = RingTex(ir, length((o + d * mix(t0, t1, 0.4)).xz), R, 2.0); dens = rt.a; tone_ = rt.rgb;
         if (dens < 0.01) return false;
-        rMax = 0.42;
+        rMax = 0.42; gRkKind = RingStuff(ir).w;
     } else {
         if (g_belt.w < 0.5) return false;
         vec3 rel = A - g_belt.xyz;
         float k = BeltDens(length(rel.xz) / AU_) * exp(-pow(rel.y / (0.15 * AU_), 2.0));
         if (k < 0.02) return false;
         // точность: клетки считаем от ближайшего крупного узла, а не от Солнца
-        s = 6.0;
+        s = 6.0; gRkKind = -1.0;
         o = rel - floor(rel / (s * 4096.0)) * (s * 4096.0);
         t1 = min(segEnd, 70.0 * s); dens = 0.07 * k; rMax = 0.26;
     }
@@ -2062,7 +2183,7 @@ bool NearRocks(vec3 A, vec3 Dn, float segEnd, out float tH, out vec3 col) {
     if (tH > 1e29) return false;
     vec3 nw = n.x * e1 + n.y * S + n.z * e2, p = A + Dn * tH, Ld;
     if (ir < 0) {
-        vec3 E = BeltLight(p, Ld);
+        vec3 E = BeltLight(p, Ld) * 0.55;       // выдержка под свет на 2.7 а.е.
         vec3 tone = mix(vec3(0.16, 0.145, 0.13), vec3(0.34, 0.27, 0.21), step(1.0, cr));
         col = tone * cr * E * (max(dot(nw, Ld), 0.0) + 0.02) * 1.5;
         return true;
@@ -2074,8 +2195,13 @@ bool NearRocks(vec3 A, vec3 Dn, float segEnd, out float tH, out vec3 col) {
     if (b < 0.0) E *= smoothstep(R * 0.97, R * 1.03, length(oc - Ld * b));
     // соседние глыбы заслоняют свет: в глубине слоя темнее
     float yy = clamp(dot(oc, S) * sign(dot(Ld, S)) / H * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ice = RingTex(ir, length(oc), R, 3.0).rgb;
-    col = ice * 1.15 * cr * E * (max(dot(nw, Ld), 0.0) * mix(1.0, 0.25 + 0.75 * yy, dens) + 0.05);
+    vec3 ice = tone_;
+    vec4 mt = RingStuff(ir); float nl = max(dot(nw, Ld), 0.0), bk = max(dot(Dn, Ld), 0.0);
+    ice = mt.rgb * dot(ice, vec3(0.3333));
+    bool icy = mt.w == 0.0 || mt.w == 3.0;
+    // лёд просвечивает и искрит гранями, уголь - нет
+    col = ice * 1.15 * (icy ? mix(1.0, cr, 0.45) : cr) * E * (nl * mix(1.0, 0.25 + 0.75 * yy, dens) + (icy ? 0.15 + 0.12 * bk * bk : 0.03));
+    if (icy) col += E * vec3(0.9, 0.97, 1.05) * (mt.w == 3.0 ? 0.9 : 0.35) * pow(max(dot(reflect(Dn, nw), Ld), 0.0), 40.0);
     return true;
 }
 
@@ -2105,10 +2231,10 @@ vec4 OrbitLines(vec4 Result, vec3 A, vec3 Dn, float segEnd) {
         float pix = dcam * gPixAng;
         float R = g_bodyP[i].w;
         // точкой - до 1.5 пикселя, ореол (рассеяние в глазу/оптике) - пока тело мельче 5
-        if (R > 5.0 * pix) continue;
+        if (R > 260.0 * pix) continue;
         if (BodyType(i) == BT_STAR || BodyType(i) == BT_WD) continue;      // звезду издалека рисует StarGlare
         float perp = length(A + Dn * t - c);
-        if (perp > 10.0 * pix) continue;
+        if (perp > max(34.0 * pix, 2.2 * R)) continue;
         gDotDone |= 1 << i;
         int ty = BodyType(i);
         vec3 L;
@@ -2126,6 +2252,18 @@ vec4 OrbitLines(vec4 Result, vec3 A, vec3 Dn, float segEnd) {
         // ореол: мягкий, с долей потока ~10%; у диска только снаружи края
         float h = flux * 0.022 * exp(-perp / (1.7 * pix)) * smoothstep(5.0, 2.0, R / pix) * smoothstep(0.7 * R, 1.3 * R, perp + 0.5 * pix);
         add += L * (k + h) * g_exposure;
+        // Яркое тело рассеивает свет в глазу: вокруг точки сияние, тем шире, чем она ярче,
+        // вокруг диска - тонкая светлая дымка. Считаем в звёздных величинах, поэтому слабые
+        // спутники остаются точками, а Венера и луны Юпитера горят
+        float Lm = max(L.r, max(L.g, L.b)) * g_exposure; vec3 hue = L / max(max(L.r, max(L.g, L.b)), 1e-6);
+        hue = mix(hue, hue * hue, 0.6);
+        float m_ = clamp(1.32 + 0.11 * log2(max(Lm * min(flux, 9.0), 1e-6)), 0.0, 0.85), px_ = perp / pix, wd = 1.2 + 2.6 * m_;
+        float pt = m_ * m_ * (0.85 * exp(-px_ * px_ / 1.1) + 0.30 / (1.0 + px_ * px_ / (wd * wd)) * smoothstep(34.0, 8.0, px_)) * smoothstep(6.0, 2.0, R / pix);
+        // светится освещённая сторона: у серпа тёмный край ореола не даёт
+        float day_ = 1.0;
+        if (ty == BT_PLANET) { vec3 l_ = normalize(g_bodyP[max(int(g_bodyY[i].z + 0.5), 0)].xyz - c), of = (A + Dn * t - c) / max(perp, 1e-6); day_ = smoothstep(-0.45, 0.55, dot(of, l_) + 0.75 * dot(normalize(gCamPos - c), l_)); }
+        float x_ = (perp - R) / R, dh = R > 2.0 * pix ? (ty == BT_PLANET ? 0.24 : 0.24 * pow(min(Lm * 5.0, 1.0), 0.35)) * day_ * (0.55 * exp(-max(x_, 0.0) / 0.12) + 0.45 * exp(-max(x_, 0.0) / 0.42)) * smoothstep(-0.01, 0.02, x_) * smoothstep(2.0, 6.0, R / pix) * smoothstep(260.0, 90.0, R / pix) * smoothstep(1.2, 0.5, x_) : 0.0;
+        add += mix(hue, vec3(1.0), 0.55 * exp(-px_ * px_ / 1.5) * step(R, 6.0 * pix)) * (pt + dh);
     }
     Result.rgb += min(add, vec3(60.0)) * (1.0 - Result.a);
     add = vec3(0.0);
@@ -2249,7 +2387,7 @@ vec4 BodiesGlow(vec4 Result, vec3 A, vec3 Dn, float segEnd, float jit) {
             turn = g_bodyX[i].z * bl * rr;
             int parts = int(clamp(ceil(turn / (0.3 * wb)), abs(turn) < 0.02 * wb ? 2.0 : 3.0, 10.0));
             float part = bl / float(parts);
-            for (int k = 0; k < 24; k++) {
+            for (int k = 0; k < DYN(24); k++) {
                 if (k >= parts || bl <= 0.0) break;
                 glow += PulsarBeams(i, A + Dn * (b0 + part * float(k)), Dn, part, jit + 0.27 * float(k));
             }
@@ -2263,12 +2401,14 @@ vec4 BodiesGlow(vec4 Result, vec3 A, vec3 Dn, float segEnd, float jit) {
         }
         float reach = BodyReach(i);
         if (reach <= 0.0 || dmin > reach) continue;
-        int ns = (ty == BT_STAR || ty == BT_WD) ? 4 : 2;
+        glow += PulsarHalo(i, A, Dn, segEnd);
+        if (g_bodyF[i].y > 0.0) glow += PulsarWind(i, A, Dn, segEnd);
+        int ns = 4;
         // выборки только там, где свечение есть: на длинном прямом отрезке иначе
         // почти все они уходят в пустоту
         float w0 = max(tc - reach, 0.0), w1 = min(tc + reach, segEnd);
         float wl = max(w1 - w0, 0.0);
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < DYN(4); k++) {
             if (k >= ns || wl <= 0.0) break;
             float tt = w0 + wl * (float(k) + fract(jit + 0.618 * float(k))) / float(ns);
             vec3 d = A + Dn * tt - c;
@@ -2342,7 +2482,7 @@ vec4 BodiesColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float jit, out bo
                 float dn = dot(Dn, S);
                 if (abs(dn) > 1e-6) {
                     float t = dot(g_bodyP[i].xyz - A, S) / dn;
-                    if (t > tCur && t <= len && t < tBest) {
+                    if (t > max(tCur, 0.0) && t <= len && t < tBest) {
                         float rho = length(A + Dn * t - g_bodyP[i].xyz) / R;
                         vec2 rr = RingRange(i);
                         if (rho > rr.x && rho < rr.y) { tBest = t; iBest = i; kind = 2; }
@@ -2359,8 +2499,19 @@ vec4 BodiesColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float jit, out bo
             gRingDone |= 1 << i;
             vec3 pr = A + Dn * tBest;
             vec3 S = g_bodyS[i].xyz;
-            float lod = clamp(log2(max(length(pr - gCamPos) * gPixAng / max(abs(dot(Dn, S)), 0.03) / (1.03 * R / 4096.0), 1.0)), 0.0, 10.0);
+            // Вскользь пиксель вытянут вдоль луча, а полосы меняются только по радиусу: берём
+            // проекцию следа на радиус. На «ушах» колец он узкий, и щели там остаются резкими.
+            float muR = max(abs(dot(Dn, S)), 0.03), cR = dot(normalize(Dn - S * dot(Dn, S) + 1e-6), normalize(pr - c));
+            float lod = clamp(log2(max(length(pr - gCamPos) * gPixAng * sqrt(cR * cR / (muR * muR) + 1.0 - cR * cR) / (1.03 * R / 4096.0), 1.0)), 0.0, 10.0);
+            float gz = smoothstep(0.02, 0.004, abs(dot(gCamPos - c, S)) / R) * smoothstep(0.10, 0.015, abs(dot(Dn, S)));
+            lod = mix(lod, max(lod, 8.0), gz);
             vec4 rt = RingTex(i, length(pr - c), R, lod);
+            if (BodyLook(i) == 5 && length(pr - c) > 2.5 * R) {
+                // арки Адамса: четыре сгустка на сорока градусах, остальное кольцо едва видно
+                float an = atan(dot(pr - c, cross(S, g_bodyX[i].xyz)), dot(pr - c, g_bodyX[i].xyz)), ar = 0.0;
+                for (int k = 0; k < 4; k++) ar += exp(-pow((an - 0.35 - 0.19 * float(k)) / (0.035 + 0.02 * float(k)), 2.0));
+                rt.a = min(rt.a * (0.65 + 2.2 * ar), 0.9);
+            }
             // рядом с камерой кольцо уже нарисовано глыбами - плоскую картинку убираем
             rt.a *= 1.0 - 0.93 * RingNear(length(pr - gCamPos), R);
             if (rt.a > 0.002) {
@@ -2380,7 +2531,7 @@ vec4 BodiesColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float jit, out bo
                 float tau = -log(1.0 - clamp(rt.a, 0.0, 0.999));
                 float aV = 1.0 - exp(-tau / muV);
                 float refl = muL / (muL + muV) * (1.0 - exp(-tau * (1.0 / muV + 1.0 / muL)));
-                vec3 rc = rt.rgb * El * lit * ph * refl * 1.8;
+                vec3 rc = rt.rgb * El * lit * ph * refl * 1.8 * mix(0.62, 1.0, smoothstep(0.02, 0.15, muV));   // вскользь не выжигаем
                 Result.rgb += (1.0 - Result.a) * rc * expo;
                 Result.a += (1.0 - Result.a) * aV;
             }
@@ -2508,24 +2659,27 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     // сменяет сетка в 5 раз крупнее - так сетка видна и вблизи, и с высоты, без муара
     vec2 vx = normalize(V.xz + 1e-6);
     float fx = mix(fpA, fp, abs(vx.x)), fz = mix(fpA, fp, abs(vx.y));
-    float lines = 0.0, carry = 1.0;
+    float lines = 0.0, glowL = 0.0, carry = 1.0;
     for (int k = 0; k < 3; k++) {
         float sp = step_ * (k == 0 ? 1.0 : (k == 1 ? 5.0 : 25.0));
         vec2 cell = abs(fract(uv / sp + 0.5) - 0.5) * sp;
-        float hw = clamp(0.9 * fpA, 0.035 * sp, 0.2 * sp);
+        float hw = clamp(0.9 * fpA, 0.014 * sp, 0.2 * sp);
         float lx = 1.0 - smoothstep(0.5 * hw - 0.5 * fx, 0.5 * hw + 0.5 * fx, cell.x);
         float lz = 1.0 - smoothstep(0.5 * hw - 0.5 * fz, 0.5 * hw + 0.5 * fz, cell.y);
         float blur = smoothstep(0.07 * sp, 0.2 * sp, max(fx, fz));   // клетки мельче пикселя
-        lines += carry * (1.0 - blur) * max(lx, lz);
+        lines += carry * (1.0 - blur) * max(lx, lz) * (k == 0 ? 0.62 : 1.0); glowL += (1.0 - blur) * (exp(-cell.x / (0.05 * sp)) + exp(-cell.y / (0.05 * sp))) * (k == 0 ? 0.5 : 0.8);      // каждая пятая линия ярче, у всех мягкое свечение
+        if (k == 0) carry = 1.0; else
         carry *= blur;
     }
-    lines += carry * 0.1;   // совсем вдали - ровный средний тон
+    lines += carry * 0.04;   // совсем вдали - ровный средний тон
 
     // глубина ямы: чем глубже, тем холоднее, у самого горла - фиолетовое свечение
     float depth = clamp((g_sheet.x - p.y) / max(6.0 * g_sheet.y * sqrt(2.0 * CONST_M * edge), 1.0), 0.0, 1.0);
-    vec3 col = mix(vec3(0.62, 0.78, 0.9), vec3(0.42, 0.6, 0.95), depth);
+    // кривизна цветом: ровно - холодный голубой, на склоне - сиреневый, у самой массы - золотой
+    float slope = 1.0 - n.y;
+    vec3 col = mix(vec3(0.20, 0.52, 0.86), vec3(0.62, 0.36, 1.0), smoothstep(0.01, 0.30, slope)); col = mix(col, vec3(1.0, 0.62, 0.26), smoothstep(0.30, 0.80, slope));
     // крутые стенки чуть ярче - так лучше читается изгиб
-    col *= 0.85 + 0.45 * (1.0 - n.y);
+    col *= 0.90 + 1.1 * slope;
 
     // свет звёзд и диска на листе
     vec3 Ls = vec3(0.0);
@@ -2554,7 +2708,7 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     // лист бесконечный: вдали растворяется, как в дымке, а не обрывается краем
     float far_ = 6.0 * edge;
     float fade = exp(-dist / (4.0 * far_)) * smoothstep(1.0, 0.75, dist / (5.0 * far_)) * throat;
-    float a = lines * fade;
+    float a = min(lines, 1.0) * fade;
     vec3 lineCol = (col * 0.55 + Ls * 0.8) * g_sheetC.w;
     // гребни гравволн светятся, впадины темнее - спираль видна и там, где рябь пологая
     float gw = GwSheet(p - g_sheetC.xyz) / max(g_sheet.w, 1e-3);
@@ -2562,8 +2716,8 @@ vec4 SheetShade(vec4 Result, vec3 p, vec3 n, vec3 cam) {
     Ls += vec3(0.3, 0.5, 1.0) * clamp(gw, 0.0, 1.0) * 0.25 * fade;
     // сам лист - тёмно-синяя ткань, почти непрозрачная: звёзды под ним не видны;
     // стенки воронки темнее (свет падает сверху), горло уходит в черноту
-    float fill = 0.92 * smoothstep(1.0, 0.7, dist / (5.0 * far_)) * throat;
-    vec3 fillCol = vec3(0.018, 0.03, 0.05) * (0.5 + 0.5 * n.y) + Ls * 0.05;
+    float fill = (0.58 + 0.30 * smoothstep(0.02, 0.4, slope)) * exp(-dist / (0.5 * far_)) * throat;      // ткань полупрозрачная: небо сквозь неё видно
+    vec3 fillCol = vec3(0.006, 0.012, 0.026) * (0.5 + 0.5 * n.y) + col * 0.05 * smoothstep(0.02, 0.6, slope) + Ls * 0.06 + (col * 0.20 + Ls * 0.10) * min(glowL, 1.5) * g_sheetC.w * fade;
     Result.rgb += (1.0 - Result.a) * mix(fillCol * fill, lineCol, a);
     Result.a += (1.0 - Result.a) * max(fill, a);
     return Result;
@@ -2576,6 +2730,22 @@ vec4 SheetColor(vec4 Result, vec3 A, vec3 B, vec3 cam, inout float lastF) {
     float fa = A.y - SheetH(A.xz);
     float fb = B.y - SheetH(B.xz);
     lastF = fb;
+#ifdef NEB_FINE
+    // Вдали от звёзд луч идёт одним шагом через всю сцену. Воронку такой отрезок пересекает
+    // несколько раз или задевает краем - ищем первое пересечение мелкими кусками.
+    float L = length(B - A);
+    if (L > 0.1 * g_sheet.z) {
+        vec3 d = (B - A) / L; float top = g_sheet.x + 0.02 * g_sheet.z, s = 0.0;
+        if (A.y > top) { if (d.y >= 0.0) return Result; s = min((top - A.y) / d.y, L); }
+        float ds = min(3.0 * g_sheet.z, L - s) / 48.0; vec3 a = A + d * s, b; float f0 = a.y - SheetH(a.xz), f1 = f0; bool hit = false;
+        for (int k = 0; k < DYN(48); k++) {
+            b = a + d * ds; f1 = b.y - SheetH(b.xz);
+            if (f0 * f1 <= 0.0) { hit = true; break; }
+            a = b; f0 = f1;
+        }
+        if (hit) { A = a; B = b; fa = f0; fb = f1; } else { A = a; fa = f0; }
+    }
+#endif
     if (fa * fb > 0.0) return Result;
     // пересечение - делением пополам
     float t0 = 0.0, t1 = 1.0, f1 = fb;

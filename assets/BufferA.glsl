@@ -15,7 +15,7 @@
 #define VOLUME_STEP_SCALE (1.8 / sqrt(max(iQuality, 0.1)))
 #define CONST_M (0.5 * iBhSize)
 
-#define iBlackHoleTime          (2.0 * iTime * g_diskRotSpeed)
+#define iBlackHoleTime          (2.0 * g_diskPhase)
 #define iBlackHoleMassSol       (1e7)     
 #ifndef iSpin
 #define iSpin                   0.997114514      
@@ -34,7 +34,7 @@
 #ifndef iOuterRadiusRs
 #define iOuterRadiusRs          20.0      
 #endif
-#define iThinRs                 0.75      
+#define iThinRs                 (0.75 * g_diskThick)
 #define iHopper                 0.24      
 #ifndef iBrightmut
 #define iBrightmut              1.0       
@@ -113,7 +113,7 @@ float CubicInterpolate(float x) {
 // а кубическая интерполяция делается сдвигом координаты перед линейной выборкой -
 // результат тот же, но это одна выборка текстуры вместо восьми хешей.
 float PerlinNoise(vec3 Position) {
-    vec3 PosInt = mod(floor(Position), 128.0);
+    vec3 PosInt = floor(Position);      // текстура сама повторяется по кругу (GL_REPEAT)
     vec3 f = fract(Position);
     f = f * f * (3.0 - 2.0 * f);
     return textureLod(g_noise3D, (PosInt + f + 0.5) / 128.0, 0.0).r;
@@ -347,10 +347,12 @@ vec4 ShiftBackground(vec3 c, float Shift) {
 }
 
 vec3 InvTone(vec3 y);
-//@tone
+//@include Tone.glsl
 // Свет звёзд неба копится отдельно: он идёт в слой компактных источников
 vec3 gSkyStars = vec3(0.0);
 float gBeamLight = 0.0;
+float gVolSeen = 0.0;      // сколько туманности на луче
+float gSpinBeam = 0.0;       // рядом крутится луч пульсара: старые кадры дают веер, их почти не берём
 vec4 SampleSkyTexture(vec3 Dir, float Shift, vec2 uv, vec2 dx, vec2 dy) {
     if (g_showBackground == 0) return vec4(0.0);
     if (g_cmb == 1) {
@@ -425,7 +427,8 @@ vec3 SkyStars(vec3 d, float scale, float density, float fmin, float fcap, float 
     for (int i = 0; i < 27; i++) {
         vec3 c = cell + vec3(float(i % 3), float((i / 3) % 3), float(i / 9)) - 1.0;
         vec3 h = Hash33(c + seed);
-        if (h.x > density) continue;
+        if (h.x > 1.6 * density) continue;      // часть звёзд отсекает следующая строка
+        if (abs(length(c + h) - scale) > 0.6) continue;      // дальше соседних ячеек не ищем: такую звезду срезало бы по границе
         vec3 sp = normalize(c + h);
         vec3 dv = d - sp;
         float a2 = dot(dv, dv);
@@ -434,8 +437,9 @@ vec3 SkyStars(vec3 d, float scale, float density, float fmin, float fcap, float 
         float F = min(fmin * pow(max(h2.y, 1e-4), -0.6667), fcap);
         float s = pix * (1.0 + 0.16 * log2(1.0 + F / fmin) * step(0.3, fmin));      // уже пикселя звезда выходит плюсиком, а не точкой
         float core = exp(-a2 / (2.0 * s * s));
-        float halo = 0.012 * F * exp(-sqrt(a2) / (3.5 * pix)) * smoothstep(1.0, 6.0, F);
-        col += SkyStarColor(h.z, h2.x) * (0.80 * F * core + halo);
+        float ha = sqrt(a2) / pix, halo = F * smoothstep(0.35, 3.0, F) * smoothstep(20.0, 9.0, ha) * (0.030 * exp(-ha / 2.4) + 0.0065 / (1.0 + ha * ha * 0.10));
+        vec3 sc = SkyStarColor(h.z, h2.x); sc = pow(max(sc, 0.0), vec3(1.45));
+        col += mix(sc, vec3(max(sc.r, max(sc.g, sc.b))), 0.35 * smoothstep(0.6, 4.0, F)) * 0.80 * F * core + sc * halo;
     }
     return col;
 }
@@ -1148,6 +1152,21 @@ vec3 SkyGalaxy(vec3 d, vec3 g, vec3 up, float size, float incl, float arms, floa
 vec3 ProceduralSky(vec3 d, float variant) {
     d = normalize(d);
     float pix = max(2.0 * tan(iFovRadians * 0.5) / iResolution.x, 1e-4);
+    if (g_skyDeep == 1) {
+        // небо «Туманности»: газ и пыль из куба, звёзды - живые точки, гуще там, где пыли мало
+        vec4 s = textureLod(g_deepSky, d, max(log2(pix * 1955.7), 0.0));
+        float sd = variant > 0.5 ? 37.0 : g_skySeed * 3.1, v = s.a;
+        for (int k = 0; k < min(5, g_volN * 1000 + 5); k++) {
+            float sc = k == 0 ? 13.0 : (k == 1 ? 46.0 : (k == 2 ? 130.0 : (k == 3 ? 330.0 : 640.0)));
+            float dn = k == 0 ? 0.10 : (k == 1 ? 0.05 + 0.24 * v : (k == 2 ? 0.02 + 0.34 * v * v : 0.26 * v * v));      // между звёздами виден чистый газ
+            float f0 = k == 0 ? 0.30 : (k == 1 ? 0.034 : (k == 2 ? 0.0075 : (k == 3 ? 0.0034 : 0.0020)));
+            gSkyStars += SkyStars(d, sc, dn, f0, f0 * (k == 0 ? 22.0 : 40.0), 1.0 + sd + float(k) * 6.0, pix) * mix(vec3(1.0), vec3(1.0, 0.86, 0.70), k > 1 ? 0.8 * (1.0 - min(v * 1.6, 1.0)) : 0.0);
+        }
+        gSkyStars *= 1.0 - 0.9 * g_skyOut;
+        // в кубе готовые цвета кадра: через обратную кривую на экране выходят ровно они
+        vec3 disp = pow(s.rgb, vec3(3.0 / 2.2)) * (g_bhOn > 0.5 ? 0.80 : 1.0) * (g_skyExposure / 2.5);
+        return pow(1.0 - exp(-0.25 * InvTone(disp)), vec3(1.0 / 2.2)) / max(g_skyExposure, 1e-3);
+    }
     bool alt = variant > 0.5;
     // Плоскость галактики наклонена к оси дыры, как у нас к эклиптике.
     // центр галактики - за дырой при стартовом виде камеры
@@ -1228,12 +1247,7 @@ vec3 ProceduralSky(vec3 d, float variant) {
     {
         vec3 aC = normalize(alt ? vec3(-0.4, 0.55, -0.73) : vec3(0.62, -0.18, 0.76));
         if (g_skySeed > 0.5) aC = normalize(Hash33(vec3(g_skySeed, 3.0, 9.0)) - 0.5);
-        if (g_volN == 0) col += (g_galN > GAL_M31 ? SkyGalaxyPhoto(d, aC, gN, 0.1, float(GAL_M31), 0.0, pix, 0.75) : SkyGalaxyAt(d, aC, gN, 0.085, 2, 0.3, 4.2 + sk, pix) * 0.13) * clear_;
         vec3 e1 = normalize(cross(aC, gN)), e2 = cross(e1, aC);
-        if (g_galN <= GAL_M31) {
-            col += SkyGalaxyAt(d, normalize(aC + e1 * 0.03 - e2 * 0.035), gN, 0.008, 0, 0.8, 1.0, pix) * 0.07 * clear_;
-            col += SkyGalaxyAt(d, normalize(aC - e1 * 0.05 + e2 * 0.09), e1, 0.016, 0, 0.5, 2.0, pix) * 0.05 * clear_;
-        }
         col += SkyDwarf(d, normalize(-gN * 0.62 + gC * 0.25 - gE * 0.74), 0.09, 3.0 + sk);
         col += SkyDwarf(d, normalize(-gN * 0.8 + gC * 0.1 - gE * 0.58), 0.045, 8.0 + sk);
     }
@@ -2170,8 +2184,8 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
         float dC = length(C);
         float Step = max(0.02, 0.15 * min(1.0 + 0.25 * max(dC - 12.0, 0.0), dC) * VOLUME_STEP_SCALE / 1.8);
         // над диском и под ним пусто: быстрее идём к слою
-        float HalfC = 0.5 * (8.0 + max(0.0, length(C.xz) - 3.0) * 1.5);
-        Step = max(Step, 0.4 * (abs(C.y) - HalfC));
+        float HalfC = 0.5 * g_diskThick * (8.0 + max(0.0, length(C.xz) - 3.0) * 1.5);
+        Step = max(Step * (abs(C.y) < HalfC ? 0.7 : 1.0), 0.4 * (abs(C.y) - HalfC));
         float To = Trav + Phase * Step;
         if (To > Len) { Phase = max(0.0, Phase - (Len - Trav) / Step); break; }
         Trav = To; Phase = 1.0;
@@ -2181,7 +2195,7 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
         vec3 p = SX.xyz;
         float r = length(p), y = p.y;
         if (r >= Rout || r <= Rin) continue;
-        float Thin = (8.0 + max(0.0, (length(p.xz) - 3.0) * 1.5)) * (0.5 + 0.5 * exp(-30.0 * pow(r / Rout, 4.0)));
+        float Thin = g_diskThick * (8.0 + max(0.0, (length(p.xz) - 3.0) * 1.5)) * (0.5 + 0.5 * exp(-30.0 * pow(r / Rout, 4.0)));
         float Eff;
         if (r < 5.0 + Rin) Eff = 1.0 - (r - Rin) / 9.0 * 0.5;
         else Eff = 1.0 - (0.2777778 + ((r - Rin) / (Rout - Rin) - 5.0 / (Rout - Rin)) / (1.0 - 5.0 / (Rout - Rin)) * 0.2222222);
@@ -2193,12 +2207,15 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
 
         float tq = iBlackHoleTime * gDiskTimeMul * 0.004 * Rout + SX.w;
         float Spiral = 24.0 / 1.7320508 * atan(sqrt(max(0.6666666 * r - 1.0, 0.0)));
-        float Th = Vec2ToTheta(p.zx, vec2(cos(-Spiral), sin(-Spiral)));
+        // спиральный узор вращается целиком, по ходу газа (v = Omega (z,-x)); скорость - из панели
+        float wr = 0.007 * g_diskPhase, cw = cos(wr), sw = sin(wr);
+        vec2 pz = vec2(p.z * cw + p.x * sw, p.x * cw - p.z * sw);
+        float Th = Vec2ToTheta(pz, vec2(cos(-Spiral), sin(-Spiral)));
         float lg = 2.0 * log(r);
-        float ThL = Vec2ToTheta(p.zx, vec2(cos(-lg), sin(-lg)));
+        float ThL = Vec2ToTheta(pz, vec2(cos(-lg), sin(-lg)));
         float angK = 0.02 * pow(Rout, 0.7);
         float lv = 0.91 * log(1.0 + 0.0659341 * max(0.0, r - 10.0));
-        float ct = 80.0 - 80.0 * log(1.0 + 0.006 * max(0.0, r - 10.0));
+        float ct = 80.0 - 80.0 * log(1.0 + 0.006 * max(0.0, r * min(1.0, 300.0 / Rout) - 10.0));   // у большого диска узор тянется до края
         ct = max(ct, 6.0);
         float rr = r + 0.1 * tq;
         float n = GenerateAccretionDiskNoise(vec3(0.1 * rr, 0.1 * y, angK * Th), 2.0 - lv, 4.0 - lv, ct);
@@ -2212,7 +2229,7 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
             n *= mix(1.0, clamp(1.05 * sp - 0.5, 0.0, 3.0), 0.5 + 0.5 * max(-1.0, 1.0 - exp(-0.15 * (100.0 * r / Rout - 20.0))));
         }
         vec3 col = vec3(n * Dens * 1.4 * (0.2 + 4.0 * sqrt(y * y / (Thin * Thin) + 0.001)));
-        float al = n * Dens * Dens / 0.3;
+        float al = n * Dens * Dens / 0.3 * exp(-3.2 * smoothstep(0.30, 0.75, r / Rout));      // самый край прозрачный, иначе на светлом небе виден чёрным силуэтом
 
         // частота: газ на круговой орбите в поле Керра
         float Om = GetKeplerianAngularVelocity(max(Rin, r), 1.0, SpinA, Q);
@@ -2229,20 +2246,103 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
         float sparse = clamp(Rout / 100.0 - 1.0, 0.0, 1.0), inr = clamp((r - 18.0) * 0.3, 0.0, 1.0);
         al *= 0.5 * mix(inr, 1.0, 0.5 + 0.5 * sparse);
         col *= mix(inr, 1.0, 0.64 + 0.36 * sparse);
-        vec4 S = vec4(col * iBrightmut, al * iDarkmut * 2.0) * (100.0 / Rout) * (Phase * 0.0 + Step);
+        vec4 S = vec4(col * iBrightmut, al * iDarkmut * 2.0) * (100.0 / Rout) * Step;
+        // свет и поглощение внутри шага - точно: иначе цвет решает одна случайная проба, и диск зернит
+        float od = max(S.a, 1e-5), op = 1.0 - exp(-od);
+        S.rgb *= op / od;
 
         // пыль: синий гаснет раньше красного
         vec3 Tr = pow(vec3(1.0 - Res.a), vec3(1.0, 1.0 + iReddening * 1.5, 1.0 + iReddening * 3.5));
         vec3 c3 = S.rgb * Tr;
         float sum = c3.r + c3.g + c3.b;
         if (sum > 1e-7) Res.rgb += c3 * pow(3.0 * c3 / sum, vec3(iSaturation));
-        Res.a += (1.0 - Res.a) * clamp(S.a, 0.0, 1.0);
+        Res.a += (1.0 - Res.a) * op;
     }
+    Res.a = min(Res.a, 0.985);        // луч идёт дальше: за диском ещё струя
     return Res;
 }
 
-// ---------- джет ----------
+float GNoise(vec3 p);
+// ---------- диск «Интерстеллар» ----------
+// Третий режим: шейдер с рабочего стола (Buffer A: GasDisc + Haze). Числа те же; длина в его
+// единицах, шаг - доля исходного (15/200), поэтому яркость от шага лучей не зависит. Отличия:
+// свет гнёт настоящая метрика, а угол замкнут по кругу - у оригинала сзади был шов.
+float FilmCurve(float x) { return 10.34 * pow(max(x, 0.0), 4.0) * pow(max(1.0 - x, 0.0), 0.9); }     // pcurve(x, 4, 0.9)
+float gPixAng = 0.001;
 vec3 gJetCam = vec3(0.0);     // камера и угол пикселя - чтобы не считать волокна мельче пикселя
+// Шум по кругу: по углу период per клеток, соседние слои по углу берём двумя чтениями текстуры
+float FilmNoise(vec3 x, float per) {
+    vec3 p = floor(x), f = x - p; f = f * f * (3.0 - 2.0 * f);
+    vec2 u = (mod(p.xz, 128.0) + f.xz + 0.5) / 128.0, v = (vec2(mod(p.y, per), mod(p.y + 1.0, per)) + 0.5) / 128.0;
+    return 0.5 + 0.5 * mix(textureLod(g_noise3D, vec3(u.x, v.x, u.y), 0.0).r, textureLod(g_noise3D, vec3(u.x, v.y, u.y), 0.0).r, f.y);
+}
+vec4 FilmDisk(vec4 Base, vec4 X, vec4 LastX, float Rin, float Rout, float Phase) {
+    vec3 A = LastX.xyz, D = X.xyz - A;
+    float Len = length(D), R0 = 1.15 * Rin * g_filmB.x, sc = 5.3 / max(Rout - R0, 0.5), hm = 0.30 * max(g_filmA.z, 0.3) / sc;     // sc - единиц шейдера в одном Rs
+    if (Len < 1e-8 || Base.a > 0.995) return Base;
+    if (min(abs(A.y), abs(X.y)) > hm && A.y * X.y > 0.0) return Base;
+    float iy = 1.0 / (abs(D.y) > 1e-7 ? D.y : 1e-7), k0 = (-hm - A.y) * iy, k1 = (hm - A.y) * iy;
+    float a = clamp(min(k0, k1), 0.0, 1.0), b = clamp(max(k0, k1), 0.0, 1.0);
+    if (b <= a) return Base;
+    // дальше края диска вещества уже нет
+    vec3 pa = A + D * a, pb = A + D * b;
+    if (min(length(pa.xz), length(pb.xz)) - 0.5 * length(pb.xz - pa.xz) > R0 + 9.0 / sc) return Base;
+    // проб столько, сколько требует длина отрезка: у дыры шаги луча крошечные
+    float L = (b - a) * Len * sc; int K = int(clamp(ceil(L / 0.035), 1.0, 40.0));
+    float stp = L / float(K) / 0.075, tm = g_diskPhase / 14.0 * gDiskTimeMul * 0.06;
+    float px = gPixAng * length(0.5 * (pa + pb) - gJetCam) * sc * 1.45;          // пиксель в клетках шума
+    for (int i = 0; i < K; i++) {
+        vec3 p = A + D * mix(a, b, (float(i) + Phase) / float(K));
+        vec3 q = p * sc; float ro = length(p), r = 0.55 + (ro - R0) * sc;
+        if (ro < 1.02 || r > 9.0) continue;
+        float rg = 1.0 - clamp((r - 0.55) / 5.3 * 0.5, 0.0, 1.0), pc = FilmCurve(min(rg, 0.9995));
+        float cov = clamp(pc * clamp(1.0 - abs(q.y) / (0.1 * rg * g_filmA.z), 0.0, 1.0) * 0.7, 0.0, 1.0);
+        float fd = abs(r - 0.55) + 0.4, fade = fd * fd * fd * fd * 0.04, bl = 1.0 / (q.y * q.y * 40.0 + fade + 0.00002);
+        float cv = clamp(cov + bl * bl * 0.1, 0.0, 1.0);
+        vec3 c = vec3(0.0);
+        if (cv >= 0.01) {
+            float glow = 8.2 / ((1.0 - rg) * (1.0 - rg) * 290.0 + 0.002);
+            c = vec3(bl * sqrt(bl)) * mix(vec3(1.7, 1.1, 1.0), vec3(0.5, 0.6, 1.0), rg * rg) * mix(vec3(1.7, 0.5, 0.1), vec3(1.0), sqrt(rg));
+            c = mix(vec3(glow), c * 150.0, 1.0 - cov);
+            vec3 rc = vec3(r * 1.5 + 0.55, atan(-p.x, -p.z) / 6.2831853 * 9.0, q.y * 1.5); rc.xz *= 0.95;
+            float n1 = 1.0, n2 = 2.0, tx = 0.0;
+            // четыре слоя для света, шесть для плотности, три - вместо текстуры iChannel1
+            for (int j = 0; j < min(13, g_volN * g_volN + 13); j++) {
+                int m = j < 4 ? j : (j < 10 ? j - 4 : j - 10);
+                float fr = 3.0 * exp2(float(m)), n = 0.5; bool sh = j < 4 ? (m & 1) == 0 : (j < 10 ? (m & 1) == 1 : false);
+                float fine = smoothstep(1.1, 0.5, px * fr);        // мельче пикселя - среднее значение
+                if (fine > 0.0) {
+                    vec3 u = rc + (j >= 4 ? 30.0 : 0.0); u.y -= sh ? tm : (j >= 10 ? 0.5 * tm : 0.0);
+                    n = mix(0.5, FilmNoise(u * fr * (j >= 10 ? vec3(2.0, 1.0, 0.0) : vec3(1.0)), 9.0 * fr), fine);
+                }
+                if (j < 4) n1 *= n; else if (j < 10) n2 *= n; else tx += n * (m == 0 ? 0.45 : (m == 1 ? 0.33 : 0.22));
+            }
+            // у раскалённого края белый, наружу - сливочный и бурый, пыль в тёмных местах краснее
+            vec3 wm = mix(vec3(1.0, 0.50, 0.24), vec3(1.0, 0.90, 0.76), smoothstep(0.66, 0.99, rg));
+            wm = pow(wm, vec3(1.0 + 1.2 * clamp(0.55 - tx, 0.0, 0.5)));
+            wm = pow(wm, vec3(g_filmA.x));
+            n2 = 0.031 * pow(max(n2, 1e-5) / 0.031, g_filmA.w);
+            c *= 0.02 * (n1 * 0.998 + 0.002) * 4.0 * tx * tx * wm * mix(g_filmB.y, 1.0, smoothstep(0.60, 0.95, rg));
+            cov = clamp(cv * n2 * 6.0, 0.0, 1.0) * pc;
+            cov = 1.0 - pow(1.0 - min(cov, 0.999), stp * 2.0 * iDarkmut);
+            c *= cov;
+        } else cov = 0.0;
+        vec2 to = vec2(r - 1.0, q.y - 0.05); float td = length(to) - 0.01;
+        c += g_filmA.y * 0.02 * 0.0145 / (td * td + 0.004) * stp;
+        // цвет, яркость, насыщенность, покраснение и доплер - из панели, как у других дисков
+        c *= iBrightmut * g_iDiskColor * gDiskTint;
+        float be = sqrt(0.5 / max(ro, 1.6)), g = sqrt(1.0 - be * be) / (1.0 - be * dot(normalize(vec3(p.z, 0.0, -p.x)), -D / Len));
+        c *= DopplerTint(g);
+        vec3 Tr = pow(vec3(1.0 - Base.a), vec3(1.0, 1.0 + iReddening * 0.6, 1.0 + iReddening * 1.4));
+        float Y = dot(c, vec3(0.3333)); c = max(mix(vec3(Y), c, 0.5 + iSaturation), 0.0);
+        Base.rgb += Tr * c;
+        Base.a += (1.0 - Base.a) * cov;
+        if (Base.a > 0.995) break;
+    }
+    return Base;
+}
+
+// ---------- джет ----------
 float gJetPix = 0.001;
 // Струя, как у M87: у дыры широкая, дальше сжимается в параболу (ширина ~ z^0.58).
 // Ярче всего стенки (быстрое ядро светит мимо нас), по ним винтом идут волокна
@@ -2257,7 +2357,7 @@ float JetWidthAt(float z, float r0) { return 0.46 * r0 * pow(1.0 + z / r0, 0.58)
 float JetEmission(vec3 p, float r0, float L, float t, float lod, out float heat) {
     heat = 0.0;
     float z = abs(p.y);
-    float side = p.y < 0.0 ? 37.0 : 0.0;
+    float side = p.y < 0.0 ? 0.6 : 0.0;      // выбросы парные: узлы в обеих струях на одних местах
     if (z > 1.9 * L) return 0.0;
     float w = JetWidthAt(z, r0);
     float u = pow(1.0 + z / r0, 0.42) / (0.42 * 0.46 * iJetWidth);
@@ -2268,7 +2368,7 @@ float JetEmission(vec3 p, float r0, float L, float t, float lod, out float heat)
     vec2 q = (p.xz - bend * w * 0.55 * far_) / w;
     float s = length(q);
     if (s > 2.4) return 0.0;
-    float a = 1.15 * u - 1.6 * flow;               // шаг винта
+    float a = 0.42 * u - 1.6 * flow;               // шаг винта
     float ca = cos(a), sa = sin(a);
     vec2 qr = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
     vec3 c = vec3(qr * 1.5, u * 0.42 - flow) + side;
@@ -2281,8 +2381,8 @@ float JetEmission(vec3 p, float r0, float L, float t, float lod, out float heat)
     // волокна: гребни шума, вытянутые вдоль винта
     float fil = 0.0, amp = 0.6, fr = 1.7;
     for (int k = 0; k < 4; k++) {
-        if (float(k) > 3.5 - lod) break;
-        float n = 1.0 - abs(JetN(vec3(c.xy * fr, c.z * fr * 0.45) + float(k) * 7.3));
+        if (float(k) > 2.5 - lod) break;
+        float n = 1.0 - abs(JetN(vec3(c.xy * fr, c.z * fr * 0.30) + float(k) * 7.3));
         n *= n;
         fil += amp * n * n;
         fr *= 2.1; amp *= 0.55;
@@ -2291,11 +2391,11 @@ float JetEmission(vec3 p, float r0, float L, float t, float lod, out float heat)
     float kn = 0.5 + 0.5 * JetN(vec3(u * 0.55 - 1.5 * flow, side + 1.0, 21.0));
     kn = pow(kn, 3.0);
     // стоячие волны сжатия: на одном месте, струя там уже и ярче
-    float x1 = (z / L - 0.30) / 0.035, x2 = (z / L - 0.72) / 0.05;
+    float x1 = (z / L - 0.30) / 0.11, x2 = (z / L - 0.72) / 0.14;
     float shock = exp(-x1 * x1) + 0.7 * exp(-x2 * x2);
-    float e = wall * (0.10 + 2.6 * fil * fil) + spine * (0.25 + 1.5 * kn) * (0.4 + fil) + body * (0.02 + 0.8 * fil * fil * fil + 0.5 * kn * fil);
-    e *= 1.0 + 1.6 * shock * exp(-se * se * 1.4) + 0.9 * kn;
-    heat = clamp(0.55 * kn + 0.6 * shock + 0.35 * spine, 0.0, 1.0);
+    float e = wall * (0.14 + 0.9 * fil * fil) + spine * (0.70 + 0.9 * kn) * (0.5 + 0.8 * fil) + body * (0.13 + 0.8 * fil * fil * fil + 0.5 * kn * fil);
+    e *= 1.0 + 0.7 * shock * exp(-se * se * 1.4) + 0.4 * kn;
+    heat = clamp(0.30 * kn + 0.28 * shock + 0.40 * spine, 0.0, 1.0);
     // светит меньше по мере расширения; у самой дыры струя ещё не разогрелась
     e *= pow(r0 / (r0 + w), 0.8) * exp(-1.4 * z * z / (L * L)) * (1.0 - exp(-z * z / (r0 * r0 * 0.8)));
     return e / w * 1.7 * (0.22 + 0.78 * smoothstep(1.0, 14.0, abs(p.y) / r0));
@@ -2331,9 +2431,10 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
         StepSize = max(0.01, StepSize * VOLUME_STEP_SCALE); 
 
         // внутри струи шаг не больше трети её ширины, иначе стенки и волокна рассыпаются
-        float JetWs = JetWidthAt(abs(CurrentPos.y), InterRadius);
+        float JetR0 = InterRadius;
+        float JetWs = JetWidthAt(abs(CurrentPos.y), JetR0);
         float JetRho = length(CurrentPos.xz);
-        StepSize = clamp(StepSize, 0.01, max(0.3 * JetWs * VOLUME_STEP_SCALE / 1.8, 0.45 * (JetRho - 2.2 * JetWs)));
+        if (g_jetMode == 1) StepSize = clamp(StepSize, 0.01, max(0.3 * JetWs * VOLUME_STEP_SCALE / 1.8, 0.45 * (JetRho - 2.2 * JetWs)));
 
         float DistToNextSample = RayMarchPhase * StepSize;
         float NextTarget = min(TotalDist, TraveledDist + DistToNextSample);
@@ -2353,8 +2454,24 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
             vec4 AccumColor = vec4(0.0); bool InJet = false;
             float JetHeat = 0.0;
             float JetL = max(OuterRadius * 1.35, 24.0) * iJetLength;
-            float JetE = JetEmission(SamplePos, InterRadius, JetL, EmissionTime, clamp(log2(max(length(SamplePos - gJetCam) * gJetPix * 24.0 / JetWidthAt(abs(PosY), InterRadius), 1.0)), 0.0, 3.0), JetHeat);
-            if (JetE > 1e-5) { InJet = true; AccumColor = vec4(vec3(JetE), 0.0) * StepSize; }
+            if (g_jetMode == 0) {
+                // первые джеты: ровный столб и расходящийся конус вокруг него
+                if (RhoSq < 2.0 * InterRadius * InterRadius + pow(0.03 * iJetWidth, 2.0) * PosY * PosY && PosR < sqrt(2.0) * OuterRadius * iJetLength) {
+                    InJet = true; float ShapeVal = 1.0 / sqrt(max(1e-9, InterRadius * InterRadius + pow(0.02 * iJetWidth, 2.0) * PosY * PosY));
+                    AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 5.0 * ShapeVal * abs(1.0 - pow(Rho * ShapeVal, 2.0))) * ShapeVal * mix(0.7 + 0.3 * PerlinNoise1D(0.3 * (EmissionTime - 1.0 / 0.8 * abs(abs(PosY) + 100.0 * (RhoSq / max(0.1, PosR)))) / max(1e-6, (OuterRadius / 100.0)) / (1.0 / 0.8)), 1.0, exp(-0.01 * 0.01 * PosY * PosY)) * max(0.0, 1.0 - 1.0 * exp(-0.0001 * PosY / max(1e-6, InterRadius) * PosY / max(1e-6, InterRadius))) * exp(-4.0 / (2.0) * PosR / max(1e-6, OuterRadius * iJetLength) * PosR / max(1e-6, OuterRadius * iJetLength)) * 0.5 * StepSize; 
+                }
+
+                float Wid = abs(PosY);
+                if (Rho < (1.3 * InterRadius + 0.25 * Wid) * iJetWidth && Rho > (0.7 * InterRadius + 0.15 * Wid) * iJetWidth && PosR < 30.0 * InterRadius * iJetLength) {
+                    InJet = true; float ShapeVal = 1.0 / max(1e-9, (InterRadius + 0.2 * Wid * iJetWidth));
+                    vec2 TwistedPos = SamplePos.xz + 0.2 * iJetWidth * (1.1 - exp(-0.1 * 0.1 * PosY * PosY)) * (PerlinNoise1D(0.35 * (EmissionTime - 1.0 / 0.8 * abs(PosY)) / (1.0 / 0.8)) - 0.5) * vec2(cos(0.666666 * 2.0 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ) * (EmissionTime - 1.0 / 0.8 * abs(PosY))), -sin(0.666666 * 2.0 * GetKeplerianAngularVelocity(InterRadius, 1.0, PhysicalSpinA, PhysicalQ) * (EmissionTime - 1.0 / 0.8 * abs(PosY))));
+                    AccumColor += vec4(1.0, 1.0, 1.0, 0.5) * max(0.0, 1.0 - 2.0 * abs(1.0 - pow(length(TwistedPos) * ShapeVal, 2.0))) * ShapeVal * (1.0 - exp(-PosY / max(1e-6, InterRadius) * PosY / max(1e-6, InterRadius))) * exp(-0.005 * PosY / max(1e-6, InterRadius * iJetLength) * PosY / max(1e-6, InterRadius * iJetLength)) * 0.5 * StepSize; 
+                }
+            } else {
+                float JetE = JetEmission(SamplePos, JetR0, JetL, EmissionTime, clamp(log2(max(length(SamplePos - gJetCam) * gJetPix * 24.0 / JetWidthAt(abs(PosY), JetR0), 1.0)), 0.0, 3.0), JetHeat);
+                if (g_diskMode == 1 && PosY * gJetCam.y < 0.0) JetE *= 1.35;      // дальняя струя проступает из-под диска постепенно
+                if (JetE > 1e-5) { InJet = true; AccumColor = vec4(vec3(JetE), 0.0) * StepSize; }
+            }
 
             if (InJet) {
                 KerrGeometry geo_sample; ComputeGeometryScalars(SamplePos, PhysicalSpinA, PhysicalQ, 1.0, 1.0, false, geo_sample);
@@ -2366,17 +2483,21 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
                 float Ut = (abs(A) < 1e-7) ? (-C / max(1e-19, B)) : ((B < 0.0) ? (2.0 * C / (-B + sqrt(Det))) : ((-B - sqrt(Det)) / (2.0 * A)));
                 
                 float E_emit = -dot(Sample_P_cov, vec4(U_spatial, Ut)); float FreqRatio = 1.0 / max(1e-6, E_emit);
-                AccumColor.xyz *= mix(mix(vec3(0.42, 0.55, 1.0), vec3(0.66, 0.50, 0.95), smoothstep(0.35, 1.3, abs(PosY) / JetL)), vec3(0.93, 0.96, 1.0), JetHeat) * min(pow(FreqRatio, JetRedShiftIntensityExponent), JetShiftMax) * JetBrightmut; AccumColor.xyz *= g_iDiskColor * DopplerTint(FreqRatio); AccumColor.a *= 0.0; 
+                vec3 JetTint = g_jetMode == 0 ? KelvinToRgb(min(100000.0 * FreqRatio, 100000.0)) : mix(mix(vec3(0.34, 0.58, 1.12), vec3(0.62, 0.40, 0.95), smoothstep(0.25, 1.2, abs(PosY) / JetL)), vec3(1.05, 0.98, 0.95), JetHeat * JetHeat * (3.0 - 2.0 * JetHeat));
+                AccumColor.xyz *= JetTint * min(pow(FreqRatio, JetRedShiftIntensityExponent * (g_jetMode == 1 && FreqRatio < 1.0 ? 0.45 : 1.0)), JetShiftMax) * JetBrightmut; AccumColor.xyz *= g_iDiskColor * DopplerTint(FreqRatio); AccumColor.a *= 0.0; 
                 
                 if (E_emit <= 0.0) AccumColor.rgb = vec3(max(max(AccumColor.r, AccumColor.g), AccumColor.b) + min(min(AccumColor.r, AccumColor.g), AccumColor.b)) - AccumColor.rgb;
 
-                float aR = 1.0; float aG = 1.0 + JetReddening * 2.0; float aB = 1.0 + JetReddening * 5.0;
-                float Denominator = AccumColor.r * pow(1.0 - CurrentResult.a, aR) + AccumColor.g * pow(1.0 - CurrentResult.a, aG) + AccumColor.b * pow(1.0 - CurrentResult.a, aB);
+                // дальняя струя квазара просвечивает сквозь диск: у центра еле-еле, к краю всё сильнее - без среза по кромке
+                float JetTr = 1.0 - CurrentResult.a, JetRd = JetReddening;
+                if (g_diskMode == 1 && PosY * gJetCam.y < 0.0) { float jz = abs(PosY) / OuterRadius; JetTr = max(JetTr, 0.97 * smoothstep(-0.30, 0.20, jz)); JetRd *= 0.25; }
+                float aR = 1.0; float aG = 1.0 + JetRd * 2.0; float aB = 1.0 + JetRd * 5.0;
+                float Denominator = AccumColor.r * pow(JetTr, aR) + AccumColor.g * pow(JetTr, aG) + AccumColor.b * pow(JetTr, aB);
                 if (Denominator > 0.000001) {
-                    float Sum_rgb = (AccumColor.r + AccumColor.g + AccumColor.b) * pow(1.0 - CurrentResult.a, aG);
-                    CurrentResult.r += Sum_rgb * AccumColor.r * pow(1.0 - CurrentResult.a, aR) / Denominator * pow(3.0 * (Sum_rgb * AccumColor.r * pow(1.0 - CurrentResult.a, aR) / Denominator) / ((Sum_rgb * AccumColor.r * pow(1.0 - CurrentResult.a, aR) / Denominator) + (Sum_rgb * AccumColor.g * pow(1.0 - CurrentResult.a, aG) / Denominator) + (Sum_rgb * AccumColor.b * pow(1.0 - CurrentResult.a, aB) / Denominator)), JetSaturation);
-                    CurrentResult.g += Sum_rgb * AccumColor.g * pow(1.0 - CurrentResult.a, aG) / Denominator * pow(3.0 * (Sum_rgb * AccumColor.g * pow(1.0 - CurrentResult.a, aG) / Denominator) / ((Sum_rgb * AccumColor.r * pow(1.0 - CurrentResult.a, aR) / Denominator) + (Sum_rgb * AccumColor.g * pow(1.0 - CurrentResult.a, aG) / Denominator) + (Sum_rgb * AccumColor.b * pow(1.0 - CurrentResult.a, aB) / Denominator)), JetSaturation);
-                    CurrentResult.b += Sum_rgb * AccumColor.b * pow(1.0 - CurrentResult.a, aB) / Denominator * pow(3.0 * (Sum_rgb * AccumColor.b * pow(1.0 - CurrentResult.a, aB) / Denominator) / ((Sum_rgb * AccumColor.r * pow(1.0 - CurrentResult.a, aR) / Denominator) + (Sum_rgb * AccumColor.g * pow(1.0 - CurrentResult.a, aG) / Denominator) + (Sum_rgb * AccumColor.b * pow(1.0 - CurrentResult.a, aB) / Denominator)), JetSaturation);
+                    float Sum_rgb = (AccumColor.r + AccumColor.g + AccumColor.b) * pow(JetTr, aG);
+                    CurrentResult.r += Sum_rgb * AccumColor.r * pow(JetTr, aR) / Denominator * pow(3.0 * (Sum_rgb * AccumColor.r * pow(JetTr, aR) / Denominator) / ((Sum_rgb * AccumColor.r * pow(JetTr, aR) / Denominator) + (Sum_rgb * AccumColor.g * pow(JetTr, aG) / Denominator) + (Sum_rgb * AccumColor.b * pow(JetTr, aB) / Denominator)), JetSaturation);
+                    CurrentResult.g += Sum_rgb * AccumColor.g * pow(JetTr, aG) / Denominator * pow(3.0 * (Sum_rgb * AccumColor.g * pow(JetTr, aG) / Denominator) / ((Sum_rgb * AccumColor.r * pow(JetTr, aR) / Denominator) + (Sum_rgb * AccumColor.g * pow(JetTr, aG) / Denominator) + (Sum_rgb * AccumColor.b * pow(JetTr, aB) / Denominator)), JetSaturation);
+                    CurrentResult.b += Sum_rgb * AccumColor.b * pow(JetTr, aB) / Denominator * pow(3.0 * (Sum_rgb * AccumColor.b * pow(JetTr, aB) / Denominator) / ((Sum_rgb * AccumColor.r * pow(JetTr, aR) / Denominator) + (Sum_rgb * AccumColor.g * pow(JetTr, aG) / Denominator) + (Sum_rgb * AccumColor.b * pow(JetTr, aB) / Denominator)), JetSaturation);
                 }
                 CurrentResult.a += AccumColor.a * (1.0 - CurrentResult.a);
             }
@@ -2550,7 +2671,6 @@ struct TraceResult {
 // Лучи идут по геодезическим, звезда и поток проверяются на каждом их отрезке -
 // линзирование (вторые изображения за дырой) получается само.
 // размер пикселя (угол) и камера - для мипов текстур и ширины линий
-float gPixAng = 0.001;
 vec3 gCamPos = vec3(0.0);
 // Сколько радиусов звезды занимает пиксель в точке попадания. Узор мельче
 // пикселя не рисуем, а заменяем его средним - иначе он рябит и шумит.
@@ -2743,24 +2863,25 @@ vec4 StreamSample(vec3 a, vec3 b, vec3 Aw, vec4 P, float E, out float sOut) {
     float tw = label * 0.7;                                    // струя слегка закручена
     vec2 cr = vec2(c1 * cos(tw) - c2 * sin(tw), c1 * sin(tw) + c2 * cos(tw));
     float nz = PerlinNoise(vec3(label * 0.7, cr * 2.2)) + 0.55 * PerlinNoise(vec3(label * 1.4 + 5.0, cr * 4.8));
-    float dens = 0.45 + 0.55 * smoothstep(-0.55, 0.7, nz);
+    float sr = max(1.0 - abs(PerlinNoise(vec3(label * 0.45 + 21.0, cr * 3.0))) * 1.7, 0.0);
+    float dens = 0.07 + 0.50 * smoothstep(-0.35, 0.7, nz) + 0.95 * sr * sr * sr;
     // плотное горячее ядро и светящаяся оболочка; в начале струя толще, дальше редеет
     // у диска струя расплывается (Star.h) - то же вещество на большей ширине, реже
     float sp = max((u - 0.8) / 0.2, 0.0);
     float spread = 1.0 + 2.2 * sp * sp;
     float core = exp(-best * best * 1.6) * dens * mix(1.6, 0.6, u) / (spread * spread);
-    float tauOpt = core * fCore * flow * 4.0 / sinT;
-    float glowA = 0.2 * exp(-best * best / 2.2) * (0.6 + 0.4 * dens) * fGlow * flow / sinT / spread;
+    float tauOpt = core * fCore * flow * 4.6 / sinT;
+    float glowA = 0.17 * exp(-best * best / 2.2) * (0.6 + 0.4 * dens) * fGlow * flow / sinT / spread;
     float alpha = 1.0 - exp(-tauOpt);
 
     vec3 vel = StarUnrot(mix(g_streamV[bi].xyz, g_streamV[bi + 1].xyz, bt));
     vec3 pw = StarUnrot(pc);
     float g = StarFreqRatio(pw, vel, P, E);
     // газ греется, пока падает: у звезды её цвет, к диску жёлто-оранжевый
-    float T = mix(g_starC.y * 0.97, 7800.0, u * u) + 2500.0 * sp;   // разогревается, падая, и у диска тормозится
+    float T = mix(g_starC.y * 0.94, 10500.0, u * u) + 3500.0 * sp;   // разогревается, падая, и у диска тормозится
     float hot = 0.84 + 0.3 * exp(-best * best * 1.6) * dens;     // к краю холоднее и краснее
     float gs = exp(0.6 * log(max(g, 1e-3)));
-    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.45, 1.8) * (1.6 + 3.0 * u * u);
+    float br = min(gs * gs * gs, 1.8) * g_starC.z * 0.8 * min(spread * spread * 0.45, 1.8) * (1.15 + 1.3 * u * u);
     // у горла это ещё вещество фотосферы: тот же насыщенный цвет и яркость, что у
     // поверхности, иначе основание струи ложилось на звезду серым пятном
     float base = 1.0 - smoothstep(0.0, 0.3, u);
@@ -2805,7 +2926,7 @@ vec4 HotSpotSample(vec3 a, vec3 b, vec4 P, float E, out float sOut) {
     float g = StarFreqRatio(pw, StarUnrot(g_streamV[31].xyz), P, E);
     // ударный фронт: газ сжат и нагрет - в центре бело-голубой, к краям остывает в цвет диска
     float heat = exp(-d * d * 1.5);
-    vec3 shock = KelvinToRgb(mix(7000.0, 14000.0, heat) * g) * min(g * g * g, 2.0) * g_starC.z * (0.14 + 0.16 * heat);
+    vec3 shock = KelvinToRgb(mix(7000.0, 14000.0, heat) * g) * min(g * g * g, 2.0) * g_starC.z * (0.07 + 0.09 * heat);
     vec3 col = mix(GasToDisk(shock, length(pw.xz), g), shock, 0.6 * heat);
     sOut = s;
     return vec4(col * alpha, alpha * 0.3);
@@ -3152,13 +3273,15 @@ vec4 TdeSegContribution(vec3 a, vec3 b, int i, float s, float t, float dn, out f
     float c2 = dot(o, n1) * sin(tw) + dot(o, n2) * cos(tw);
     float nz = PerlinNoise(vec3(lab * 0.012, c1 * 1.6, c2 * 1.6)) + 0.6 * PerlinNoise(vec3(lab * 0.03 + 5.0, c1 * 4.0, c2 * 4.0))
              + 0.35 * PerlinNoise(vec3(lab * 0.07 + 9.0, c1 * 8.0, c2 * 8.0));
-    float dens = 0.2 + 0.8 * smoothstep(-0.5, 0.7, nz);
+    // тонкие яркие жгуты - сжатый газ вдоль магнитного поля
+    float sr = max(1.0 - abs(PerlinNoise(vec3(lab * 0.02 + 21.0, c1 * 3.1, c2 * 3.1))) * 1.6, 0.0);
+    float dens = 0.10 + 0.62 * smoothstep(-0.4, 0.7, nz) + 1.1 * sr * sr * sr * sr;
     float edge = smoothstep(3.0, 2.0, dn);
     // плотное горячее ядро и разреженная светящаяся оболочка
     float core = exp(-dn * dn * 1.6);
-    float tj = sig * (dens * core * 1.3 * fCore + 0.05 * exp(-dn * dn / 3.0) * edge * fShell) / sinT;
+    float tj = sig * (dens * core * 2.0 * fCore + 0.05 * exp(-dn * dn / 3.0) * edge * fShell) / sinT;
     hot = 0.82 + 0.38 * core * dens;                      // к краю газ холоднее и краснее
-    glow = sig * 0.22 * exp(-dn * dn / 2.2) * edge * (0.6 + 0.4 * dens) * fGlow / sinT;
+    glow = sig * 0.46 * exp(-dn * dn / 2.2) * edge * (0.6 + 0.4 * dens) * fGlow / sinT;
     return vec4(pc, tj);
 }
 
@@ -3220,8 +3343,10 @@ vec4 TdeStreamSample(vec3 a, vec3 b, vec4 P, float E, vec3 dp) {
         // свежесорванный газ - ещё звезда (её цвет), в цвет диска уходит только после удара
         float dk = mix(TdeTex(2, i).z, TdeTex(2, i + 1).z, t);
         // ядро не выбеливаем: у газа тот же цвет, что был у звезды
-        bright *= 0.62;
-        vec3 cs = DonorColorK(T * g * hot, 2.8) * bright, cg = DonorColorK(T * g * 0.78, 2.8) * bright;
+        // у дыры газ сжат приливом и раскалён: от цвета звезды на хвостах до бело-голубого
+        float near_ = exp(-max(rc - 9.0, 0.0) / 11.0);
+        T *= (1.0 + 2.1 * near_) * mix(0.76, 1.0, exp(-max(rc - 9.0, 0.0) / 34.0)); bright *= 1.10 + 1.25 * near_;
+        vec3 cs = DonorColorK(T * g * hot, 2.0) * bright, cg = DonorColorK(T * g * 0.80, 2.2) * bright;
         em += mix(cs, GasToDisk(cs, rc, g), dk) * c.w;
         gl += mix(cg, GasToDisk(cg, rc, g), dk) * glow;  // оболочка только светит, не заслоняет
     }
@@ -3298,7 +3423,7 @@ vec4 TdeRingSample(vec3 a, vec3 b, vec4 P, float E) {
         vec3 v = Om * vec3(pm.z, 0.0, -pm.x);
         float g = TdeSoftG(StarFreqRatio(pm, v, P, E));
         float wd = smoothstep(gDiskOutG * 1.6, gDiskOutG * 0.8, r);
-        vec3 c = GasToDisk(DonorColor(T * g * 0.78) * min(g * g * g, 1.8) * g_starC.z * 0.34 * (1.0 + 0.5 * wd), r, g);
+        vec3 c = GasToDisk(DonorColor(T * g * 0.78) * min(g * g * g, 1.8) * g_starC.z * 0.52 * (1.0 + 0.5 * wd), r, g);
         em += c * (1.0 - exp(-dt)) * exp(-tau);
         tau += dt * (1.0 - 0.75 * wd);
     }
@@ -3311,8 +3436,8 @@ vec4 TdeColor(vec4 Result, vec3 A, vec3 B, vec4 P, float E, float phase, vec3 dp
     return TdeStarColor(Result, A, B, P, E, phase);
 }
 
-//@bodies
-//@deepsky
+//@include Bodies.glsl
+//@include DeepSky.glsl
 
 TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBlackHoleRelativePosRs, vec4 iBlackHoleRelativeDiskNormal, vec4 iBlackHoleRelativeDiskTangen, float iUniverseSign)
 {
@@ -3345,7 +3470,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
     float InnerHorizonR = CONST_M - sqrt(max(0.0, HorizonDiscrim));
     bool bIsNakedSingularity = HorizonDiscrim < 0.0;
 
-    float RaymarchingBoundary = max(max(iOuterRadiusRs + 1.0, 501.0), iSpin * 2.0);
+    float RaymarchingBoundary = max(max(iOuterRadiusRs * (g_diskMode == 1 ? 2.4 : 1.0) + 1.0, 501.0), iSpin * 2.0);     // у квазара джеты длиннее диска
     // без дыры пространство плоское: лучи идут далеко (Солнечная система - миллионы единиц)
     if (g_bhOn < 0.5 && BODIES_ON) RaymarchingBoundary = 1e9;
     float ShiftMax = 4.0;   // потолок усиления g^4: при 1.0 сторона, летящая к нам, не становилась ярче
@@ -3663,28 +3788,27 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         if (g_ehtMode == 1 && CurrentUniverseSign > 0.0)
             Result.rgb += vec3(EhtEmission(X_ingoing, LastX_ingoing, P_cov_ingoing, E_conserved, PhysicalSpinA, EventHorizonR, fract(RayMarchPhase + 0.618 * float(Count))));
         else if (CurrentUniverseSign > 0.0 && iBlackHoleMassSol > 0.0 && !bNoHole && int(33+iInWhichUniverse-universeoffset)%3==0) {
-           if (g_diskMode == 1) Result = QuasarDisk(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, PhysicalSpinA, PhysicalQ, isoutgoing, RayMarchPhase);
-           else if(IsAccretionDiskVisible(iInterRadiusRs, iOuterRadiusRs, iThinRs, iHopper, iBrightmut, iDarkmut)) Result = DiskColor(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, PhysicalSpinA, PhysicalQ, isoutgoing, ThetaInShell, RayMarchPhase, WP_CamX, WP_CamY, StokesQU); 
-           if(IsJetVisible(iAccretionRate, iJetBrightmut)) Result = JetColor(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(PhysicalSpinA, -0.049, 0.049), PhysicalQ, isoutgoing, RayMarchPhase); 
-           if (BH2_ON && (g_bh2Disk == 1 || g_bh2Jets == 1)) {
-               // Диск и джеты второй дыры - та же функция, что у главной. ОТО не зависит от
-               // масштаба: делим координаты на отношение масс k и получаем дыру массы CONST_M,
-               // у которой всё уже настроено. Импульс не трогаем - так красное смещение
-               // считается без поправок (E и Omega*P_phi масштабируются одинаково).
-               float k = g_bh2Mass / CONST_M;
-               vec4 X2 = vec4((X.xyz - g_bh2Pos) / k, X.w / k);
-               vec4 L2 = vec4((LastX.xyz - g_bh2Pos) / k, LastX.w / k);
-               float a2 = g_bh2Spin / k;
-               float outer2 = g_bh2DiskOuter / k;
-               gDiskTimeMul = 1.0 / k;
-               gDiskTint = g_bh2Tint;
-               if (g_bh2Disk == 1 && IsAccretionDiskVisible(iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut))
-                   Result = DiskColor(Result, X2, L2, P_cov, LastP_cov, E_conserved, iInterRadiusRs, outer2, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, a2, 0.0, false, 0.0, RayMarchPhase2, WP_CamX, WP_CamY, StokesQU);
-               if (g_bh2Jets == 1 && IsJetVisible(iAccretionRate, iJetBrightmut))
-                   Result = JetColor(Result, X2, L2, P_cov, LastP_cov, E_conserved, iInterRadiusRs, outer2, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(a2, -0.049, 0.049), 0.0, false, RayMarchPhase2);
-               gDiskTimeMul = 1.0;
-               gDiskTint = vec3(1.0);
+           // Диск и джеты второй дыры - та же функция, что у главной, поэтому один цикл: иначе
+           // код встраивается дважды и шейдер не влезает. ОТО не зависит от масштаба: делим
+           // координаты на отношение масс k и получаем дыру массы CONST_M. Импульс не трогаем -
+           // красное смещение считается без поправок (E и Omega*P_phi масштабируются одинаково).
+           for (int hd = 0; hd < min(2, g_volN * g_volN + 2); hd++) {
+               bool sec = hd == 1;
+               if (sec && !(BH2_ON && (g_bh2Disk == 1 || g_bh2Jets == 1))) break;
+               float k = sec ? g_bh2Mass / CONST_M : 1.0;
+               vec4 XD = sec ? vec4((X.xyz - g_bh2Pos) / k, X.w / k) : X, LD = sec ? vec4((LastX.xyz - g_bh2Pos) / k, LastX.w / k) : LastX;
+               float aD = sec ? g_bh2Spin / k : PhysicalSpinA, qD = sec ? 0.0 : PhysicalQ, oD = sec ? g_bh2DiskOuter / k : iOuterRadiusRs, phD = sec ? RayMarchPhase2 : RayMarchPhase;
+               bool og = !sec && isoutgoing;
+               gDiskTimeMul = 1.0 / k; gDiskTint = sec ? g_bh2Tint : vec3(1.0);
+               if (!sec && g_diskMode == 1) Result = QuasarDisk(Result, X, LastX, P_cov, LastP_cov, E_conserved, iInterRadiusRs, iOuterRadiusRs, PhysicalSpinA, PhysicalQ, isoutgoing, phD);
+               else if (g_diskMode == 2) { if (!sec || g_bh2Disk == 1) Result = FilmDisk(Result, sec ? XD : X_ingoing, sec ? LD : LastX_ingoing, iInterRadiusRs, oD, fract(phD + 0.618 * float(Count))); }
+               else if ((!sec || g_bh2Disk == 1) && IsAccretionDiskVisible(iInterRadiusRs, oD, iThinRs, iHopper, iBrightmut, iDarkmut))
+                   Result = DiskColor(Result, XD, LD, P_cov, LastP_cov, E_conserved, iInterRadiusRs, oD, iThinRs, iHopper, iBrightmut, iDarkmut, iReddening, iSaturation, DiskArgument, iBlackbodyIntensityExponent, iRedShiftColorExponent, iRedShiftIntensityExponent, PeakTemperature, ShiftMax, aD, qD, og, sec ? 0.0 : ThetaInShell, phD, WP_CamX, WP_CamY, StokesQU);
+               if (g_diskMode != 2 && (!sec || g_bh2Jets == 1) && IsJetVisible(iAccretionRate, iJetBrightmut))
+                   Result = JetColor(Result, XD, LD, P_cov, LastP_cov, E_conserved, iInterRadiusRs, oD, iJetRedShiftIntensityExponent, iJetBrightmut, iReddening, iJetSaturation, iAccretionRate, iJetShiftMax, clamp(aD, -0.049, 0.049), qD, og, phD);
+               if (sec) RayMarchPhase2 = phD; else RayMarchPhase = phD;
            }
+           gDiskTimeMul = 1.0; gDiskTint = vec3(1.0);
         }
 
         if (g_tdeOn == 1 && CurrentUniverseSign > 0.0 && g_ehtMode == 0 && Result.a < 0.99) {
@@ -3769,7 +3893,7 @@ mat2 IntRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 float IntHash(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
 vec3 IntRand3(float s) { return vec3(IntHash(s), IntHash(s + 17.13), IntHash(s + 41.7)); }
 
-//@interior_map
+//@include InteriorMap.glsl
 
 vec3 IntNormal(vec3 p, float h) {
     vec2 e = vec2(1.0, -1.0) * max(h, 1e-4);
@@ -4152,7 +4276,9 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
 
         // отсюда кадр линейный: дальше слои складываются как свет
         vec3 Raw = max(FinalColor.rgb, 0.0);
+        bool film = g_diskMode == 2 && g_bhOn > 0.5;                 // у «Интерстеллара» своя кривая в Image.glsl, вторая не нужна
         FinalColor = max(ApplyToneMapping(max(FinalColor, vec4(0.0)), CurrentShift), vec4(FinalColor.rgb * 0.0, FinalColor.a));
+        if (film) FinalColor.rgb = min(Raw, vec3(60.0));
         FinalColor.a = clamp(res.AccumColor.a, 0.0, 1.0);
 
         // uv неба и его градиенты по экрану. Считаем до ветвления, иначе dFdx не определён.
@@ -4176,20 +4302,21 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
             float Tr = 1.0 - FinalColor.a;
             vec3 Trv = vec3(Tr, pow(Tr, 1.6), pow(Tr, 2.5));
             Bg.rgb = max(Bg.rgb, 0.0);
-            if (g_bhOn > 0.5) Bg.rgb = Raw + 0.9999 * Bg.rgb * Trv;
+            if (g_bhOn > 0.5 && !film) Bg.rgb = Raw + 0.9999 * Bg.rgb * Trv;
             Bg.rgb = ApplyToneMapping(vec4(Bg.rgb, 1.0), CurrentShift).rgb;
-            Bg.rgb = g_bhOn > 0.5 ? max(Bg.rgb - FinalColor.rgb, 0.0) : Bg.rgb * Trv;
+            Bg.rgb = g_bhOn > 0.5 && !film ? max(Bg.rgb - FinalColor.rgb, 0.0) : Bg.rgb * Trv;
             vec3 st = max(gSkyStars, 0.0);
             Points = 4.0 * pow(st, vec3(2.2));
             // галактики и туманности в пространстве: фон за ними гаснет в их пыли
             if (g_volN > 0 && g_skyMode == 0 && !OtherUniverse && length(CurrentDir) > 0.5) {
                 vec3 VE, VT, VS;
-                float jit = fract(52.9829189 * fract(dot(FragCoord.xy, vec2(0.06711056, 0.00583715))) + float(iFrame % 64) * 0.618034);
+                float jit = fract(52.9829189 * fract(dot(FragCoord.xy + 5.588238 * float(iFrame % 64), vec2(0.06711056, 0.00583715))));      // узор каждый кадр сдвигается и усредняется, штриховки не видно
                 DeepSky(CamPosWorld, normalize(CurrentDir), gPixAng, jit, VE, VT, VS);
+                gVolSeen = smoothstep(0.02, 0.15, 1.0 - min(VT.r, min(VT.g, VT.b)) + dot(VE, vec3(0.5)));
                 Bg.rgb = Bg.rgb * VT + VE * g_skyExposure * Trv;
                 Points = Points * VT + VS;
             }
-            FinalColor.rgb += Bg.rgb;
+            FinalColor.rgb += Bg.rgb * (film ? g_filmB.z : 1.0);            // выдержка под яркий диск: фон темнее
             Points *= Trv;
         }
         Points += gLayer.rgb;
@@ -4230,13 +4357,19 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     // планета вращается или летит: если поверхность сдвинулась за кадр больше чем на
     // полпикселя, старый кадр смазал бы её (огни городов тянулись хвостами)
     if (gHitBody >= 0) bw = max(bw, clamp(g_bodyY[gHitBody].w / max(gHitDist * gPixAng, 1e-9) * 0.8, 0.0, 1.0));
+    bw = mix(bw, max(bw, 0.97), gSpinBeam);
     if (gBeamLight > 0.0) bw = min(bw, mix(bw, 0.10, gBeamLight * clamp(1.0 - g_camMoving, 0.0, 1.0)));
+    // туманность при стоящей камере копим дольше: иначе от шага луча остаётся штриховка
+    if (gHitBody < 0) bw = min(bw, mix(bw, 0.12, gVolSeen * clamp(1.0 - g_camMoving, 0.0, 1.0)));
+    if (g_diskMode == 1 && g_bhOn > 0.5) bw = min(bw, mix(bw, 0.16, clamp(1.0 - g_camMoving, 0.0, 1.0)));      // струи квазара: зерно выборки уходит за десяток кадров
     if (g_camMoving > 1.2) bw = 1.0;
     // слой точек: своя история, в альфе - где поверхность тела
     vec4 PrevL = iFrame > 0 ? texelFetch(g_layerTex, ivec2(FragCoord.xy), 0) : vec4(0.0);
     gLayer = vec4(min(max(Points, 0.0), vec3(4000.0)), gHitBody >= 0 ? 1.0 : 0.0);
     if (BadFloat4(gLayer)) gLayer = vec4(0.0);
     if (BadFloat4(PrevL)) PrevL = gLayer;
-    gLayer = mix(PrevL, gLayer, bw);
+    // точки ярче кадра в тысячи раз: при долгом накоплении след звезды с прошлого места
+    // висел белым обломком. Поэтому их копим коротко
+    gLayer = mix(PrevL, gLayer, max(bw, g_camMoving > 0.5 ? 1.0 : 0.5));
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

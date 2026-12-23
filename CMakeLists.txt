@@ -33,7 +33,9 @@ target_include_directories(imgui_lib PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_D
 target_link_libraries(imgui_lib PUBLIC glfw glad)
 
 # Main executable
-add_executable(BHEngine src/main.cpp src/Application.cpp src/Renderer.cpp src/Shader.cpp src/UIManager.cpp src/Cinematic.cpp src/ui/ClocksPanel.cpp src/ui/MapPanel.cpp src/ui/BodiesPanel.cpp resources.rc)
+file(GLOB BH_SOURCES CONFIGURE_DEPENDS src/*.cpp src/app/*.cpp src/render/*.cpp src/ui/*.cpp)
+add_executable(BHEngine ${BH_SOURCES} resources.rc)
+target_include_directories(BHEngine PRIVATE src src/core src/app src/render src/physics src/sky src/ui)
 target_link_libraries(BHEngine PRIVATE glfw glad imgui_lib)
 
 if(WIN32)

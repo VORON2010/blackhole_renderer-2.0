@@ -1,7 +1,7 @@
 Текстуры планет: Solar System Scope, solarsystemscope.com/textures/ (CC BY 4.0).
 Карты 2k: moon, mars, mercury, jupiter, saturn, saturn_ring_alpha, neptune, uranus, venus_atmosphere.
-Земля - карты 8k (earth_daymap, earth_nightmap, earth_clouds), уменьшены до 4096x2048:
-earth4k_day, earth4k_night, earth4k_clouds. Облака при загрузке кладутся в альфу дневной карты.
+Карты 8k: Земля earth8k_day, earth8k_night, earth8k_clouds, Луна moon8k, Марс mars8k;
+кольца Сатурна saturn_ring4k - из карты 8k (tools/make_planet_maps_8k.py). Облака при загрузке кладутся в альфу дневной карты.
 
 Спутники и карликовые планеты (папка moons): карты USGS Astrogeology Science Center
 (общественное достояние) по снимкам Voyager, Galileo, Cassini, New Horizons, Dawn.

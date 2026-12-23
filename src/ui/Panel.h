@@ -1,5 +1,5 @@
 #pragma once
-#include "../State.h"
+#include "State.h"
 
 // Окно поверх кадра: часы, карта, разделы панели. Каждое рисует себя само.
 class Panel {

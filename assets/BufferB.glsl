@@ -24,7 +24,7 @@ const int KEY_R = 82;
 const int KEY_F = 70;
 
 
-//@interior_map
+//@include InteriorMap.glsl
 
 // расстояние до твёрдой стены; светящиеся нити тессеракта - это свет, сквозь них летим
 float CamWall(vec3 p) { vec4 m = IntMap(p); return m.r < 0.0 ? 1.0 : m.w; }

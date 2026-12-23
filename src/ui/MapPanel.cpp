@@ -1,9 +1,9 @@
 #include "MapPanel.h"
-#include "../Binary.h"
-#include "../Star.h"
-#include "../Tde.h"
-#include "../Bodies.h"
-#include "../SheetStars.h"
+#include "Binary.h"
+#include "Star.h"
+#include "Tde.h"
+#include "Bodies.h"
+#include "SheetStars.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

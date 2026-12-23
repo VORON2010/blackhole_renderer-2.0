@@ -6,11 +6,11 @@
 #include <algorithm>
 #include <vector>
 #include <string>
-#include "../SingularityMap.h"
-#include "../Binary.h"
-#include "../Star.h"
-#include "../Tde.h"
-#include "../Bodies.h"
+#include "SingularityMap.h"
+#include "Binary.h"
+#include "Star.h"
+#include "Tde.h"
+#include "Bodies.h"
 
 // Юлианская дата -> число, месяц, год, часы, минуты (Меес).
 static void JdToDate(double jd, int& d, int& m, int& y, int& hh, int& mm) {
@@ -30,8 +30,9 @@ void BodiesPanel::Draw(SimulationState& state) {
     if (!ImGui::CollapsingHeader(u8"Звёзды, планеты и пульсары", state.bodies.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::Checkbox(u8"Чёрная дыра в сцене", &state.bhOn);
     ImGui::TextDisabled(u8"Готовые сцены:");
-    for (int i = 0; i < bodies::kPresets; i++) {
-        if (i % 3 != 0) ImGui::SameLine();
+    for (int k = 0; k <= bodies::kPresets; k++) {
+        const int i = k < bodies::kPresets ? k : bodies::kPulsarCrab;
+        if (k % 3 != 0) ImGui::SameLine();
         if (ImGui::Button(bodies::PresetName(i))) {
             // случайная система: каждое нажатие - новая
             if (i == 7) state.addSeed = (int)(((unsigned)state.addSeed * 1103515245u + 12345u) % 1000000u);

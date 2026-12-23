@@ -39,3 +39,7 @@ src.rar
 
 # кэш собранных шейдеров
 shadercache/
+
+# снимки-образцы для замеров (tools/make_measured_volumes.py), качаются отдельно
+tools/ref_photos/
+tools/__pycache__/

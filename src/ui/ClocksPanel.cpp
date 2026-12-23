@@ -4,11 +4,11 @@
 #include <cstdio>
 #include <algorithm>
 #include <vector>
-#include "../SingularityMap.h"
-#include "../Binary.h"
-#include "../Star.h"
-#include "../Tde.h"
-#include "../Bodies.h"
+#include "SingularityMap.h"
+#include "Binary.h"
+#include "Star.h"
+#include "Tde.h"
+#include "Bodies.h"
 
 static void FormatTime(double sec, char* out, size_t n) {
     double a = sec < 0 ? -sec : sec;
