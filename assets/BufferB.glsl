@@ -227,7 +227,7 @@ void UpdateCameraState(out vec4 fragColor, in vec2 fragCoord)
     pos += moveDir * g_moveSpeed * iTimeDelta * nearSlow;
 
     // За сингулярностью стены твёрдые: держимся на расстоянии CAM_R и скользим вдоль них.
-    if (g_tessBlend > 0.99 && g_interior <= 1 && g_forceCamPos == 0) {
+    if (g_tessBlend > 0.99 && g_interior == 1 && g_forceCamPos == 0) {
         const float CAM_R = 0.05;
         vec3 delta = pos - oldPos;
         for (int i = 0; i < 6; i++) {

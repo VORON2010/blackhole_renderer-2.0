@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "Feeding.h"
 #include <thread>
 #include <chrono>
 #include <glad/glad.h>
@@ -192,6 +193,8 @@ void Application::UpdateScene(float dt) {
     binary::UpdateGw(state, dt);
     sound.Update(state);
     shots.BeforeFrame();
+    lifeDirector.Update(dt);
+    feeding::Step(state, dt);
     travel.HandleRequests(frame);
     bodyDirector.HandleRequests();
     if (bodies::Step(state, dt) > 0) std::cerr << "body fell into the hole at frame " << frame << "\n";

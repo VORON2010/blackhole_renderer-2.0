@@ -89,7 +89,10 @@ vec4 Lagoon(vec2 p) {
     vec2 w = vec2(0.0); float a = 0.0042, f = 7.0;
     for (int k = 0; k < 8; k++) { w += a * vec2(N(q * f + 11.0 * float(k)), N(q * f + 11.0 * float(k) + 37.0)); a *= 0.60; f *= 2.03; }
     vec2 pg = p + w, pd = p + 1.35 * w.yx * vec2(1.0, -1.0), core_ = vec2(0.012, 0.150);
-    vec3 E = LagGas(pg); float L = dot(E, vec3(0.45, 0.35, 0.20)), tau = LagDust(pd);
+    vec3 E = LagGas(pg);
+    E.gb = max(E.gb, E.r * vec2(0.13, 0.17));                       // чистого красного у газа не бывает, к водороду подмешан свет звёзд
+    { float l0 = dot(E, vec3(0.45, 0.35, 0.20)); E *= 1.0 / (1.0 + 1.1 * max(l0 - 0.16, 0.0)); }      // середина не выгорает
+    float L = dot(E, vec3(0.45, 0.35, 0.20)), tau = LagDust(pd);
     // течение: вдоль линий равной яркости газ вытянут в тонкие нити
     float h = 0.006; vec2 g = vec2(LagLum(pg + vec2(h, 0.0)) - LagLum(pg - vec2(h, 0.0)), LagLum(pg + vec2(0.0, h)) - LagLum(pg - vec2(0.0, h)));
     float gl = length(g) / (L + 0.004); vec2 t = normalize(vec2(-g.y, g.x) + 1e-5 * vec2(1.0, 0.3) + 0.0008 * vec2(N(q * 1.5), N(q * 1.5 + 9.0)));
@@ -101,51 +104,70 @@ vec4 Lagoon(vec2 p) {
     float r1 = Ridge(vec3(pr, 8.2) * 4.2, 8), r2 = Ridge(vec3(pr * mat2(0.8, 0.6, -0.6, 0.8), 2.2) * 11.0, 7), cl = Fbm(vec3(pr, 4.4) * 4.0, 8, 0.55);
     float neb = smoothstep(0.010, 0.10, E.r - 1.2 * E.g), core = smoothstep(0.20, 0.75, L), rc = length((p - core_) * vec2(1.0, 1.15));
     // середина светится ровно - там рисует пыль; к краям газ рвётся сильнее
-    float m = 0.34 * fib + (0.62 * (r1 - 0.40) + 0.55 * (r2 - 0.36)) * mix(0.35, 1.15, neb) * mix(1.0, 0.50, core) + 0.16 * cl;
+    float m = 0.34 * fib + (0.62 * (r1 - 0.40) + 0.55 * (r2 - 0.36)) * mix(0.45, 1.45, neb) * mix(1.0, 0.95, core) + 0.24 * cl;
     m *= 0.85 + min(gl * 1.1, 0.5);
     vec3 col = E * exp(m * vec3(0.95, 1.12, 1.05) - 0.10 * m * m);
     // пыль: крупная раскладка из таблицы с рваным краем плюс резкие жилы и глобулы
     float ed = Ridge(vec3(pd, 2.4) * 9.0, 7), bl = Fbm(vec3(pd, 6.6) * 13.0, 7, 0.62);
     tau *= exp(0.60 * bl + 0.80 * (ed - 0.42));
     float whr = mix(0.45, 1.0, neb) * mix(1.0, 0.65, smoothstep(0.045, 0.01, rc));
-    float D = LagLanes(p) * whr; vec2 to = normalize(core_ - p + 1e-5) * 0.0016;
+    float D = LagLanes(p) * whr * 0.62; vec2 to = normalize(core_ - p + 1e-5) * 0.0016;
     // сторона облачка к звёздам горит тонкой каймой, обратная тонет в тени
-    float rimL = clamp(D - LagLanes(p + to) * whr, 0.0, 1.0);
-    tau += D;
+    float rimL = clamp(D - LagLanes(p + to) * whr * 0.62, 0.0, 1.0);
+    // между клочьями - тонкая полупрозрачная паутина пыли
+    float th = Fbm(vec3(pr * 9.0 + 0.5 * N(q * 13.0), 31.0), 8, 0.66), tf = Ridge(vec3(pr, 33.0) * 19.0, 7); tau += D + 0.85 * smoothstep(0.05, 0.75, th + 0.35 * (tf - 0.4)) * (0.4 + 0.6 * neb);
     vec3 T = exp(-tau * vec3(0.72, 1.0, 1.12));
     col = col * T + E * vec3(1.05, 0.55, 0.50) * rimL * 0.55;
     // чёрная точка: межзвёздная тьма темнеет, газ остаётся
     float Lc = dot(col, vec3(0.45, 0.35, 0.20)); col *= pow(clamp(Lc / 0.085, 0.0, 1.0), 0.45);
     // Песочные Часы у Гершеля 36: самое яркое место, тёпло-белое, вокруг голубоватый кислород
     float hg = exp(-Sq(rc / 0.013)) * (0.7 + 0.5 * fib), hz = exp(-rc / 0.045);
-    col += (vec3(1.00, 0.95, 0.88) * 0.60 * hg + vec3(0.30, 0.27, 0.33) * 0.75 * hz) * exp(-0.7 * D);
+    col += (vec3(1.00, 0.95, 0.88) * 0.46 * hg + vec3(0.36, 0.25, 0.30) * 0.42 * hz) * exp(-0.7 * D);
     col = max(mix(vec3(dot(col, vec3(0.45, 0.35, 0.20))), col, 1.22), 0.0);
     return vec4(col, exp(-tau));
 }
 
-// ---- Небо «Глубокий космос»: густая полоса Млечного Пути (сливочный свет, рыжие края пыли,
-// сине-зелёные и бурые провалы) и несколько огромных областей водорода - красная паутина
-// волокон, в середине сиреневый газ с выдутыми звёздами пузырями.
+// ---- Небо «Глубокий космос»: почти чёрное, светят сами звёзды (их рисует ProceduralSky, гуще
+// там, где альфа больше). Поперёк - узкая полоса галактики с резким краем пыли, над ней шаровые
+// скопления россыпью, по углам еле заметные цветные пятна разреженного газа.
 vec4 DeepSpace(vec3 d, vec3 sd, vec3 gC, vec3 gN, vec3 gE) {
-    vec3 w = N3(d * 0.9 + sd), w2 = N3(d * 2.6 + sd + 7.0), q = d * 1.5 + 0.34 * w + 0.10 * w2 + sd;
-    float b = asin(clamp(dot(d, gN), -1.0, 1.0)) + 0.11 * w.x + 0.03 * w2.y, l = atan(dot(d, gE), dot(d, gC));
-    float cen = exp(-Sq(l / 0.95)), band = exp(-pow(abs(b) / (0.17 + 0.20 * cen), 1.5));      // сама полоса: узкая, у центра вздутая
-    float cl = Fbm(q * 1.7 + 7.0, 5, 0.50), mid = Fbm(q * 4.6 + 13.0, 4, 0.50);
-    // сам свет полосы - звёзды размером с точку карты: редкие яркие, чем слабее, тем больше
-    vec3 hs = HT(vec3(gl_FragCoord.xy, float(u_face) * 37.0 + 3.0)), ht = HT(vec3(gl_FragCoord.yx, float(u_face) * 53.0 + 11.0));
-    float gr = pow(hs.x, 7.0) * 3.2 + pow(hs.x, 60.0) * 26.0;
-    float dk = Fbm(q * 1.45 + 0.4 * N3(q * 1.9) + 19.0, 10, 0.62), fil = Ridge(q * 1.7 + 23.0, 9);
-    float lane = exp(-Sq((b + 0.05 * w2.x + 0.03 * mid) / (0.045 + 0.030 * cen))) * smoothstep(-0.55, 0.35, dk + 0.4 * fil);      // тёмный разлом посередине
-    float tau = 3.0 * lane + (0.15 + 0.42 * band) * (3.2 * smoothstep(-0.10, 0.75, dk) + 2.4 * fil * fil * smoothstep(-0.5, 0.4, dk));
-    vec3 T = exp(-tau * vec3(0.58, 0.90, 1.30));
-    float S = (0.0045 + band * (1.35 + 3.2 * cen)) * exp(1.05 * cl + 0.5 * mid); vec3 grc = mix(vec3(0.62, 0.80, 1.30), vec3(1.30, 0.84, 0.52), smoothstep(0.25, 0.75, ht.x));
-    vec3 col = mix(vec3(0.92, 0.84, 0.76), vec3(1.0, 0.70, 0.42), smoothstep(-0.25, 0.45, w2.x + 0.5 * dk)) * S * T * 0.085 * (0.45 + 0.75 * gr * grc) + grc * T * (0.004 + 0.03 * S) * pow(hs.y, 90.0) * 9.0;
-    // пыль светится сама: где-то холодная сине-зелёная, где-то буро-сиреневая
-    float hue = smoothstep(-0.22, 0.26, w.y + 0.45 * w2.z);
-    col += mix(vec3(0.0045, 0.0120, 0.0215), vec3(0.0260, 0.0125, 0.0120), hue) * (0.030 + 0.34 * band) * exp(0.8 * mid + 1.1 * cl) * (0.80 + 0.35 * gr);
-    float vis = clamp(dot(T, vec3(0.35, 0.40, 0.25)) * (0.34 + 0.95 * band) * exp(0.9 * cl), 0.0, 1.0);
+    // у каждого номера неба полоса лежит по-своему
+    vec3 r0 = H3(vec3(u_seed + 2.0, 31.0, 8.0)), r1 = H3(vec3(u_seed + 9.0, 5.0, 44.0));
+    vec3 cam = gC; gN = normalize(gN + 1.3 * (r0 - 0.5)); gC = normalize(gC - dot(gC, gN) * gN); gE = cross(gN, gC);
+    vec3 w = N3(d * 0.9 + sd), w2 = N3(d * 2.6 + sd + 7.0), q = d * 1.5 + 0.30 * w + 0.08 * w2 + sd;
+    float b0 = asin(clamp(dot(d, gN), -1.0, 1.0)) + 0.10 * (r1.x - 0.3), l = atan(dot(d, gE), dot(d, gC)) + 0.7 * (r1.y - 0.5);
+    float b = b0 + 0.050 * w.x + 0.014 * w2.y, cen = exp(-Sq(l / 0.62)), far_ = exp(-Sq(l / 1.7));
+    float cl = Fbm(q * 2.2 + 7.0, 7, 0.55), mid = Fbm(q * 7.0 + 13.0, 6, 0.55);
+    // свет полосы широкий и мягкий, к краям сходит в черноту; вдоль неё то гуще, то реже
+    float disk = exp(-pow(abs(b) / (0.135 + 0.045 * cen + 0.030 * w.z), 1.7)) * (0.22 + 0.78 * far_) * (0.80 + 0.45 * w2.z), halo = exp(-abs(b) / 0.30) * (0.25 + 0.75 * far_);
+    // звёздные облака: серые, местами голубоватые, местами тёплые
+    float cloud = smoothstep(-0.35, 0.75, cl + 0.35 * mid);
+    vec3 tint = mix(vec3(0.80, 0.86, 1.00), vec3(1.00, 0.84, 0.66), smoothstep(-0.35, 0.40, w2.x + 0.5 * cen + 0.4 * cl));
+    // пыль полупрозрачная: плотность гуляет на всех масштабах, твёрдого края у неё нет.
+    // Где тоньше - охра, гуще - ржавое, в самой толще почти чёрное
+    float dk = Fbm(q * 2.6 + 0.45 * N3(q * 2.2 + 5.0) + 19.0, 11, 0.60), dk2 = Fbm(q * 9.0 + 0.4 * w2 + 31.0, 9, 0.62);
+    float lay = exp(-Sq((b + 0.020 + 0.030 * w2.x) / (0.075 + 0.022 * w.y)));
+    float tau = 1.75 * lay * exp(2.1 * dk + 1.0 * dk2) + 0.55 * exp(-Sq(b / 0.20)) * exp(2.6 * dk + 1.2 * dk2);
+    vec3 T = exp(-tau * mix(vec3(0.42, 0.90, 1.75), vec3(0.50, 0.88, 1.35), smoothstep(-0.3, 0.4, w.x + 0.6 * w2.y)));
+    vec3 col = tint * 0.120 * disk * (0.16 + 1.15 * cloud * cloud) * exp(0.45 * mid) * T;
+    col += vec3(0.66, 0.55, 0.40) * 0.0032 * halo * exp(1.1 * cl) * T;
+    // сама пыль чуть подсвечена звёздами вокруг: оттенок от охры до тёмно-красного
+    vec3 dc = mix(vec3(0.024, 0.0085, 0.0030), vec3(0.026, 0.0150, 0.0075), smoothstep(-0.35, 0.45, dk2 + 0.6 * w2.z));
+    col += dc * (1.0 - exp(-0.8 * tau)) * exp(-Sq(b / 0.15)) * (0.10 + 0.90 * far_) * exp(1.1 * dk2 - 0.9 * dk) * 0.66;
+    // цветные пятна: еле заметные и рваные
+    float p1 = smoothstep(0.08, 0.75, N(d * 2.3 + sd + 60.0) + 0.5 * cl), p2 = smoothstep(0.10, 0.75, N(d * 2.6 + sd + 83.0) + 0.5 * mid), p3 = smoothstep(0.15, 0.75, N(d * 2.0 + sd + 97.0) + 0.5 * cl);
+    col += (vec3(0.060, 0.014, 0.007) * p1 + vec3(0.004, 0.022, 0.025) * p2 + vec3(0.010, 0.013, 0.030) * p3) * (0.30 + 0.7 * halo) * exp(0.9 * cl) * T * 0.17;
+    float vis = clamp((0.05 + 0.07 * halo + 0.20 * disk * (0.4 + cloud)) * exp(0.8 * cl), 0.0, 0.45) * dot(T, vec3(0.35, 0.40, 0.25));
+    // шаровые скопления: первое - недалеко от того места, куда смотрит камера вначале
+    for (int k = 0; k < 3; k++) {
+        vec3 h = H3(vec3(u_seed + 4.0, float(k) + 70.0, 6.0)), h2 = H3(vec3(float(k) + 21.0, u_seed + 6.0, 15.0));
+        vec3 c = k == 0 ? normalize(cam + 0.75 * (h - 0.5)) : normalize(h - 0.5); float R = k == 0 ? 0.030 + 0.040 * h2.x : 0.010 + 0.022 * h2.x * h2.x;
+        float a = length(d - c) / R, pr = 1.0 / pow(1.0 + a * a * 1.6, 1.15);
+        vec3 gold = mix(vec3(1.00, 0.72, 0.27), vec3(1.00, 0.84, 0.58), h2.y);
+        col += gold * (0.16 * pow(pr, 1.5) + 0.012 * pr) * mix(vec3(1.0), T, 0.85); vis = max(vis, clamp(1.25 * pow(pr, 0.62), 0.0, 1.0) * mix(1.0, T.g, 0.9));
+    }
     // области водорода
-    for (int k = 0; k < min(u_k, 6); k++) {
+    for (int k = 0; k < min(u_k, 4); k++) {
         float fk = float(k); vec3 h = H3(vec3(fk + 2.0, u_seed + 5.0, 3.0)), h2 = H3(vec3(u_seed + 1.0, fk + 8.0, 6.0));
         float lo_ = k == 0 ? 0.62 : 2.39996 * fk + 0.8 * h.x + 0.7 * u_seed, z = k == 0 ? 0.30 : (h.y - 0.5) * 0.9;
         vec3 c = normalize((gC * cos(lo_) + gE * sin(lo_)) * sqrt(1.0 - z * z) + gN * z); float R = k == 0 ? 0.50 : 0.17 + 0.20 * h.z, ca = dot(d, c);
@@ -170,7 +192,7 @@ vec4 DeepSpace(vec3 d, vec3 sd, vec3 gC, vec3 gN, vec3 gE) {
         if (k == 3) { red = mix(vec3(0.70, 0.08, 0.30), vec3(1.00, 0.34, 0.56), smoothstep(0.35, 0.95, f1 + 0.5 * cb)); lil = vec3(0.52, 0.46, 0.95); }
         if (k == 4) { red = mix(vec3(0.05, 0.42, 0.46), vec3(0.28, 0.78, 0.74), smoothstep(0.35, 0.95, f1 + 0.5 * cb)); lil = vec3(0.90, 0.42, 0.40); }
         vec3 E = red * web * env * hole * 0.62 + mix(red, lil, 0.35 + 0.65 * core) * wall * (0.25 + 1.3 * f1) * (0.25 + core) * env * 0.38 + lil * core * hole * (0.20 + 0.9 * f2) * exp(0.8 * cb) * 0.36;
-        float du = env * (1.6 * smoothstep(0.1, 0.9, cb) * f1 + 0.5 * web) * hole; float br = k == 0 ? 0.50 : 0.22 + 0.28 * h2.z;
+        float du = env * (1.6 * smoothstep(0.1, 0.9, cb) * f1 + 0.5 * web) * hole; float br = k == 0 ? 0.13 : 0.06 + 0.09 * h2.z;
         col = col * exp(-du * vec3(0.7, 1.1, 1.5)) + E * br; vis = clamp(vis * exp(-0.9 * du) + 0.25 * core, 0.0, 1.0);
     }
     float m = max(col.r, max(col.g, col.b)); col *= (1.0 - exp(-m * 1.5)) / max(m * 1.5, 1e-5) * 1.35;

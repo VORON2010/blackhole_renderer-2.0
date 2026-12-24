@@ -50,6 +50,11 @@ void SkyVolumes::Upload(GLuint prog, const SimulationState& state, int renderW, 
         nebFar = keep;
         int near_ = 0;
         for (int i = 1; i < nv; i++) if ((int)volA[i][3] == skyobj::VT_PHOTO && ((int)volA[near_][3] != skyobj::VT_PHOTO || dist(i) / vol[i][3] < dist(near_) / vol[near_][3])) near_ = i;
+        // прилетели к маленькой, а рядом большая - гасить нельзя ту, ради которой летели
+        if (state.skyPlace > 0 && skyobj::gHomeObj < 0) {
+            const int cat = state.skyPlace - 1 - skyobj::kCount, own = cat >= 0 ? skyobj::kVolN + cat : skyobj::VolOf(state.skyPlace - 1);
+            if (own >= 0 && own < nv && (int)volA[own][3] == skyobj::VT_PHOTO) near_ = own;
+        }
         int m = 0;
         for (int i = 0; i < nv && keep < 1.0f; i++) {
             bool dim = (int)volA[i][3] != skyobj::VT_SPIRAL && (int)volA[i][3] != skyobj::VT_ELLIPT && i != near_ && dist(i) > 1.5f * vol[i][3];

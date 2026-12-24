@@ -111,7 +111,7 @@ void FallDirector::UpdateTesseract(int frame, float dt) {
             float p[3] = {0.12f, 0.18f, 0.6f}, t[3] = {1.2f, -0.2f, -0.4f};
             cam.Place(p, t);
         } else {
-            float p[3] = {0.31f, 0.17f, 0.23f}, t[3] = {0.31f, 0.17f, -1.0f};
+            float p[3] = {0.46f, 0.52f, 0.80f}, t[3] = {0.70f, 0.42f, -1.0f};
             cam.Place(p, t);
         }
         tessTeleported = true; cam.releaseFrames = 2;
@@ -127,7 +127,7 @@ void FallDirector::UpdateTesseract(int frame, float dt) {
         state.quasarViewRequest = false;
         float R = state.outerRadiusRs;
         // квазар: издалека, наискосок, струя уходит в левый верхний угол
-        float p[3] = {-0.36f * R, 1.17f * R, 1.80f * R}, tg[3] = {0.0f, 0.0f, 0.0f}, roll = 0.0f;
+        float p[3] = {-0.40f * R, 1.29f * R, 1.98f * R}, tg[3] = {0.0f, 0.0f, 0.0f}, roll = 0.0f;
         if (state.diskMode == 1) roll = -0.80f;
         if (state.diskMode == 0) { float k = R / 20.0f; p[0] = -2.0f * k; p[1] = 2.5f * k; p[2] = 24.0f * k; }
         if (state.diskMode == 2) { float k = std::fmax(R / 12.0f, 1.0f); p[0] = 0.0f; p[1] = 1.9f * k; p[2] = 24.0f * k; }   // почти вдоль диска, как в фильме

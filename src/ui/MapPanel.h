@@ -34,6 +34,9 @@ private:
     void Layout();
     void DrawOrbits();
     void DrawSheet();
+    float SheetY(float x, float z) const;
+    void DrawLegend();
+    static void HoleRadii(float m, float a, float& ph, float& isco);
     void DrawHole(int idx);
     void DrawBody(int idx);
     void DrawDonor();
@@ -49,15 +52,17 @@ private:
     SimulationState* s = nullptr;
     ImDrawList* dl = nullptr;
     ImVec2 o;
-    float W = 470.0f, H = 330.0f;
+    float W = 560.0f, H = 390.0f;
     Proj pr;
     float ext = 1.0f, camR = 0.0f;
     bool real = false;
     int mapC = -1;
     std::vector<int> par;
-    float edge = 0.0f, y0 = 0.0f, floorY = 0.0f;
+    float edge = 0.0f, y0 = 0.0f, floorY = 0.0f, lift = 0.0f, yTop = 0.0f;   // lift - на сколько лист поднят к телам, чтобы влезал в окно
     float h1[3] = {0, 0, 0}, h2[3] = {0, 0, 0}, m1 = 0.5f, m2 = 0.0f, disk1 = 0.0f, disk2 = 0.0f;
     std::vector<Dot> dots;
+    struct Mark { ImVec2 p; float r; };
+    std::vector<Mark> marks;      // подписи радиусов на листе
     std::vector<ImVec4> labels;   // занятые подписями прямоугольники
     bool placing = false;          // кнопка зажата: точка поставлена, тянем скорость
     ImVec2 placeFrom;

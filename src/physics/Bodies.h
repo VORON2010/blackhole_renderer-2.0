@@ -1169,7 +1169,7 @@ inline void Preset(SimulationState& s, int id) {
         }
         case kPulsarCrab: {   // пульсар Крабовидной туманности изнутри неё; оборот показан замедленным
             s.bhOn = false; s.binary = false;
-            Body p = Make(Pulsar); p.axisTilt = 32.0f; p.axisYaw = 250.4f; p.magTilt = 50.0f; p.period = 3.2f; p.nebula = 0.8f;
+            Body p = Make(Pulsar); p.axisTilt = 48.0f; p.axisYaw = 250.4f; p.magTilt = 50.0f; p.period = 3.2f; p.nebula = 0.8f;
             std::snprintf(p.name, sizeof(p.name), u8"Пульсар PSR B0531+21");
             s.bodies.push_back(p);
             break;
@@ -1284,7 +1284,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
         // считается только то, что глаз выбрал за главное (тёмный Титан при ярком Сатурне не в счёт)
         lit += std::fmin(area, 1.0) * frac * std::fmin((double)b.albedo, 1.5);
     }
-    double skyT = std::fmax(1.0 / (1.0 + 6000.0 * lit), 0.04);
+    double skyT = std::fmax(1.0 / (1.0 + 40.0 * lit), 0.52);
     if (subj >= 0 && bestW > 0.002) {
         const Body& b = s.bodies[subj];
         if (Emits(b)) target = 1.0 / std::fmax(StarRadiance(b), 0.05);
@@ -1293,7 +1293,7 @@ inline void UpdateExposure(SimulationState& s, float dt) {
             target = E > 0.0 ? 1.22 / E : 1.0;
             // глаз подстраивается и под то, насколько тело светлое: тёмный Титан под
             // дымкой (альбедо 0.22) и Фобос не должны выглядеть провалом
-            double dim = b.look == LTitan ? 2.2 : (b.look == LCallisto ? 2.6 : (b.look == LGanymede ? 1.35 : 1.0));
+            double dim = b.look == LTitan ? 2.2 : (b.look == LCallisto ? 2.6 : (b.look == LGanymede ? 1.35 : (b.look == LMars ? 1.45 : (b.look == LMoon ? 0.80 : 1.0))));
             // ледяные и укрытые облаками - светлее средней планеты, глаз прикрывается
             if (b.look == PIce) dim *= 0.80;      // запечённые льды темнее снега
             else if (b.look == PSnowball || b.look == LEuropa || b.look == LEnceladus) dim *= 0.62;

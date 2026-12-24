@@ -74,7 +74,7 @@ void SkyTravel::HandleRequests(int frame) {
             int ty = cat >= 0 ? skyobj::CatalogObj(cat, state.skySeed).type : clus ? (int)skyobj::VT_PHOTO : skyobj::kVols[vi].type;
             float k = (ty == skyobj::VT_SPIRAL || ty == skyobj::VT_ELLIPT || ty == skyobj::VT_QSO) ? 2.0f : 2.4f;
             if (ty == skyobj::VT_PHOTO) k = 2.1f;    // облако целиком в кадре
-            if (ty == skyobj::VT_PHOTO && cat < 0 && !clus && skyobj::Zoned(skyobj::PhotoSlot(skyobj::kVols[vi].obj))) k = skyobj::kNebView * (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 7 ? 1.3f : (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 27 ? 1.28f : 1.0f));      // у Кошачьего Глаза шапки и струи должны влезть в кадр
+            if (ty == skyobj::VT_PHOTO && cat < 0 && !clus && skyobj::Zoned(skyobj::PhotoSlot(skyobj::kVols[vi].obj))) k = skyobj::kNebView * (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 7 ? 1.3f : (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 27 ? 1.28f : (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 1 ? 1.30f : 1.0f)));      // у Кошачьего Глаза шапки и струи должны влезть в кадр
             if (ty == skyobj::VT_ELLIPT) k = 1.35f;
             if (clus) k = 1.7f;
             k *= state.teleportNear;
@@ -98,7 +98,7 @@ void SkyTravel::HandleRequests(int frame) {
             } else {
                 cam.Place(pos, tgt); cam.releaseFrames = frame < 5 ? 8 - frame : 3;   // первые кадры камеру сбрасывает шейдер
                 state.fovDeg = 60.0f;
-                state.skyPlace = state.teleportRequest + 1;
+                state.skyPlace = state.teleportRequest + 1; state.skyPlaceHold = 20;
             }
             if (state.skyMode == 1 || state.skyMode == 2) state.skyMode = 4;
             state.teleportRequest = -1;

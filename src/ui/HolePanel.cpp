@@ -30,6 +30,13 @@ static void StarColorUI(SimulationState& state) {
 void HolePanel::Draw(SimulationState& state) {
     if (ImGui::CollapsingHeader(u8"Физика Черной Дыры", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::SliderFloat(u8"Масса ЧД (размер)", &state.bhSize, 0.1f, 5.0f);
+        ImGui::Checkbox(u8"Аккреционный диск", &state.diskOn);
+        ImGui::SameLine(); ImGui::Checkbox(u8"Струи", &state.jetsOn);
+        if (ImGui::Button(u8"Накормить газом")) state.feedRequest = true;
+        ImGui::SameLine();
+        if (ImGui::Button(u8"Накормить звездой")) { state.tdeOn = true; state.tdeRequest = true; }
+        if (state.meal > 0.0f) ImGui::TextDisabled(u8"ест: осталось %.0f%% порции", 100.0f * state.meal);
+        else if (!state.diskOn) ImGui::TextDisabled(u8"голодная: ни диска, ни струй, пока что-нибудь не упадёт");
         const char* dm[] = {u8"Тонкий диск", u8"Квазар", u8"Интерстеллар"};
         int mode = state.diskMode;
         if (ImGui::Combo(u8"Вид диска", &mode, dm, 3)) {

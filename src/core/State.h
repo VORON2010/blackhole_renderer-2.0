@@ -49,6 +49,8 @@ struct RenderSettings {
     float chromAb = 0.0f;
     bool thermalMode = false;
     bool telescopeMode = false;
+    int  viewMode = 0;          // чем смотрим: 0 глаз, 1 рентген, 2 дешёвая труба, 3 Sky-Watcher, 4 Хаббл (ViewModes.glsl)
+    bool hubbleSho = false;     // узкополосная палитра Хаббла
     bool pixelateMode = false;
     float renderScale = 1.0f;
     bool  autoQuality = true;        // сам снижает разрешение рендера, чтобы держать FPS
@@ -78,6 +80,8 @@ struct SkySettings {
     int skyMode = 1;            // 1 - небо NASA, 0 - процедурный фон, 2 - реликтовый, 3 - «Туманности», 4 - «Глубокий космос» (оба SkyBake.glsl)
     float skyExposure = 2.5f;
     float skyYaw = 0.0f;        // поворот неба вокруг вертикали, градусы
+    bool nameShow = true;            // название туманности или галактики в углу кадра
+    int skyPlaceHold = 0;            // кадров после телепорта: камера ещё не доехала, место не сбрасываем
     int skyPlace = 0;                // у какого объекта стоим: от места зависит рисунок Млечного Пути
 };
 
@@ -99,6 +103,10 @@ struct DiskSettings {
     float spin = 0.997f;
     float q = 0.0f;
     float accretionRate = 5e-4f;
+    bool  diskOn = true, jetsOn = true;      // выключенный диск появится, если дыру накормить (Feeding.h)
+    bool  feedRequest = false, diskSnap = true;
+    float meal = 0.0f;                       // сколько газа ещё не съедено, в порциях
+    float diskLevel = 1.0f, jetLevel = 1.0f; // насколько диск и струи сейчас разгорелись
     float brightmut = 1.0f;
     float darkmut = 0.5f;
     float reddening = 0.3f;
@@ -356,6 +364,18 @@ struct CinematicState {
 
 // Всё состояние сцены. Части сложены из тематических структур: коду, которому нужна одна
 // тема, можно передать только её (например const SkySettings&).
+// Сцена «Жизнь звезды» (LifeDirector.cpp, StarEvolution.h)
+struct StarLife {
+    bool  on = false, play = false, camera = true, awake = false;   // awake - дыра кормится
+    float mass = 1.0f, metal = 1.0f, rot = 0.05f;                    // массы Солнца, доли солнечной металличности и предельного вращения
+    float phase = 0.0f, speed = 1.0f;
+    bool  toFinale = false, place = false;
+    // считает LifeDirector
+    bool  finalHole = false;
+    float bodyR = 1.5f;
+    float shellA[4] = {}, shellB[4] = {}, shellC[4] = {0, 1, 0, 0};
+};
+
 struct SimulationState :
     public WindowState,
     public RenderSettings,
@@ -372,7 +392,7 @@ struct SimulationState :
     public InteriorState,
     public FallState,
     public CameraState,
-    public CinematicState {};
+    public CinematicState { StarLife life; };
 
 // Вид диска вместе со сценой: размер, камера, у квазара - тёмное небо и длинные яркие струи
 inline void SetDiskMode(SimulationState& s, int mode) {

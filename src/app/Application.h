@@ -8,6 +8,7 @@
 #include "BodyDirector.h"
 #include "HoleDirector.h"
 #include "FallDirector.h"
+#include "LifeDirector.h"
 #include "SoundDirector.h"
 #include "FramePacer.h"
 #include "ShotRunner.h"
@@ -50,6 +51,7 @@ private:
     BodyDirector bodyDirector{state, opt, cam};
     HoleDirector holeDirector{state, cam};
     FallDirector fall{state, opt, cam};
+    LifeDirector lifeDirector{state, cam};
     SoundDirector sound;
     FramePacer pacer{state, opt};
     CinematicManager cinematic;

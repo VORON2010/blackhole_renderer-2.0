@@ -58,7 +58,7 @@ void NebulaBaker::UpdateNebula(const float c[3], float R, int slot, float seed, 
     glBindVertexArray(VAO);
     glViewport(0, 0, NEB_N, NEB_N);
     auto U = [&](const char* n) { return glGetUniformLocation(nebProg, n); };
-    const int cls = slot < 15 ? slot : (slot < 17 ? 5 : (slot == 17 ? 2 : (slot == 18 ? 7 : (slot == 19 ? 8 : (slot == 23 ? 4 : (slot > 23 ? 5 : 1))))));   // как NebClass
+    const int cls = slot < 15 ? slot : (slot < 17 ? 5 : (slot == 17 ? 2 : (slot == 18 ? 7 : (slot == 19 ? 8 : (slot == 23 ? 4 : (slot == 28 ? 3 : (slot > 23 ? 5 : 1)))))));   // как NebClass
     glUniform1f(U("u_size"), (float)NEB_N);
     glUniform1i(U("u_slot"), slot); glUniform1i(U("u_cls"), cls); glUniform1f(U("u_seed"), seed);
     glUniform1f(U("u_volN"), (float)tex.dsVolN); glUniform1f(U("u_volD"), (float)tex.dsVolD);
@@ -87,6 +87,8 @@ void NebulaBaker::UpdateNebula(const float c[3], float R, int slot, float seed, 
         glDrawArrays(GL_TRIANGLES, 0, 6);
         if ((nebZ & 15) == 15 || pass == 2) { if (now) glFinish(); else glFlush(); }
     }
+    // грубые уровни готового объёма: по ним луч проскакивает пустоту (DeepSky.glsl)
+    if (nebZ == 3 * NEB_N + 1) { glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_3D, nebTex[0]); glGenerateMipmap(GL_TEXTURE_3D); }
     for (int k = 4; k < 6; k++) { glActiveTexture(GL_TEXTURE0 + k); glBindTexture(GL_TEXTURE_2D, 0); }
     for (int k = 0; k < 4; k++) { glActiveTexture(GL_TEXTURE0 + k); glBindTexture(GL_TEXTURE_3D, 0); }
     glActiveTexture(GL_TEXTURE0);
@@ -98,21 +100,22 @@ void NebulaBaker::Update(const SimulationState& state) {
     if (state.skyVolumes) {
         // самая крупная на небе туманность; пока она меньше ~10 градусов, хватает грубого объёма
         float best = 0.09f, bc[3] = {0, 0, 0}, bR = 0.0f, bs = 0.0f; int bslot = -1;
-        auto look = [&](skyobj::V3 p, float R, int slot, float seed) {
+        auto look = [&](skyobj::V3 p, float R, int slot, float seed, float prefer) {
             if (!skyobj::HiBake(slot)) return;
             float dx = p.x - state.camPos[0], dy = p.y - state.camPos[1], dz = p.z - state.camPos[2];
             float q = R / std::fmax(std::sqrt(dx * dx + dy * dy + dz * dz), 1.0f);
+            q *= prefer;
             if (q > best) { best = q; bc[0] = p.x; bc[1] = p.y; bc[2] = p.z; bR = R; bslot = slot; bs = seed; }
         };
         for (int i = 0; i < skyobj::kVolN; i++) {
             const skyobj::VolDesc& v = skyobj::kVols[i];
             if (v.type != skyobj::VT_PHOTO) continue;
             skyobj::VolPlace p = skyobj::Place(v, state.skySeed);
-            look(p.c, p.R, skyobj::PhotoSlot(v.obj), (float)v.obj);
+            look(p.c, p.R, skyobj::PhotoSlot(v.obj), (float)v.obj, state.skyPlace == v.obj + 1 ? 4.0f : 1.0f);      // к чему прилетели, то и крупно, даже если рядом облако больше
         }
         for (int q = skyobj::kRandGalN; q < skyobj::kRandNebN; q++) {
             const skyobj::RandNeb rn = skyobj::CatalogObj(q, state.skySeed);
-            if (rn.type == skyobj::VT_PHOTO) look(rn.c, rn.R, (int)(rn.axis.x + 0.5f), rn.seed);
+            if (rn.type == skyobj::VT_PHOTO) look(rn.c, rn.R, (int)(rn.axis.x + 0.5f), rn.seed, state.skyPlace == skyobj::kCount + q + 1 ? 4.0f : 1.0f);
         }
         if (bslot >= 0) UpdateNebula(bc, bR, bslot, bs, state.bakeAll);
     }

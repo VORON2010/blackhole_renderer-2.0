@@ -70,6 +70,7 @@ void GraphicsPanel::Draw(SimulationState& state) {
                 if (ImGui::Button(u8"Телепорт")) state.teleportRequest = state.skyObject;
                 ImGui::SameLine();
                 if (ImGui::Button(u8"Долететь")) { state.flyRequest = state.skyObject; state.skyVolumes = true; }
+                ImGui::Checkbox(u8"Название в кадре", &state.nameShow);
                 if (ImGui::Button(u8"Обзор (угол 60)")) state.fovDeg = 60.0f;
             }
         }
@@ -101,6 +102,9 @@ void GraphicsPanel::Draw(SimulationState& state) {
             // M87* мы видим под ~17 градусов к оси джета
             if (ImGui::Button(u8"Вид как на M87* (17° к оси)")) state.ehtViewRequest = true;
         }
+        const char* scopes[] = {u8"глаз", u8"рентген (как Чандра)", u8"дешёвый телескоп 70 мм", u8"Sky-Watcher 200 мм с камерой", u8"Хаббл"};
+        if (ImGui::Combo(u8"Чем смотрим", &state.viewMode, scopes, 5) && state.viewMode > 0) { state.ehtMode = false; state.telescopeMode = false; }
+        if (state.viewMode == 4) { ImGui::SameLine(); ImGui::Checkbox(u8"палитра SHO", &state.hubbleSho); }
         ImGui::Checkbox(u8"Тепловизор", &state.thermalMode);
         if (ImGui::Checkbox(u8"Радиотелескоп (карта в децибелах)", &state.telescopeMode) && state.telescopeMode) state.ehtMode = false;
         ImGui::Checkbox(u8"Пикселизация (8-bit)", &state.pixelateMode);

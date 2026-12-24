@@ -80,7 +80,7 @@ vec4 Spot(int k, out float sgn, out float kind) {
     sgn = (sl > 0.0 ? 1.0 : -1.0) * (kind > 0.0 ? 1.0 : -1.0);
     return vec4(cos(sl) * cos(so), sin(sl), -cos(sl) * sin(so), sz);
 }
-int SpotN() { return Haze() || (Icy() && SU(19.0) < 0.55) ? 0 : (Icy() ? 7 : 30); }
+int SpotN() { return Haze() || (Icy() && SU(19.0) < 0.20) ? 0 : (Icy() ? 7 : 30); }
 // расстояние до вихря в его размерах; овал вытянут по долготе
 float SpotR(vec3 q, vec4 s, float asp) {
     vec3 d = q - s.xyz, e = normalize(vec3(s.z, 0.0, -s.x)), n = cross(s.xyz, e);
@@ -156,7 +156,7 @@ void Palette(out vec3 p[5], out float con, out vec3 spot) {
         }
         if (u_teq > 500.0) { a = mix(a, vec3(0.20, 0.17, 0.17), 0.6); b = mix(b, vec3(0.46, 0.42, 0.40), 0.6); }
         for (int k = 0; k < 5; k++) p[k] = mix(a, b, float(k) / 4.0);
-        con = u_look == 30 ? mix(0.35, 0.75, SU(82.0)) : mix(0.30, 0.80, SU(82.0));
+        con = u_look == 30 ? mix(0.35, 0.75, SU(82.0)) : mix(0.75, 1.15, SU(82.0));
         spot = a * 0.55;
         return;
     }
@@ -205,6 +205,8 @@ vec3 Shade(vec2 frag) {
     Palette(pal, con, spot);
     float l0 = asin(clamp(q0.y, -1.0, 1.0)), lm = asin(clamp(qm.y, -1.0, 1.0)), so = u_seed * 0.53;
     // состав воздуха: пояс, из которого он пришёл, и неоднородности внутри пояса
+    float wv = mix(0.018, 0.085, smoothstep(0.45, 1.05, abs(l0)));
+    l0 += wv * (Noise(q0 * 2.3 + so + 90.0) + 0.55 * Noise(q0 * 5.5 + so + 120.0)) + 0.35 * wv * Noise(qm * 12.0 + so + 150.0);
     float b = Band(l0);
     float n1 = Fbm(vec3(q0.x * 5.0, l0 * 14.0, q0.z * 5.0) + so, 5);
     float n2 = Fbm(vec3(qm.x * 16.0, lm * 40.0, qm.z * 16.0) + so + 30.0, 5);

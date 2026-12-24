@@ -9,6 +9,7 @@
 #include <cstdio>
 
 namespace {
+const ImU32 kColHorizon = IM_COL32(225, 225, 220, 0), kColPhoton = IM_COL32(190, 190, 185, 0), kColIsco = IM_COL32(190, 190, 185, 0);
 ImU32 KelvinCol(float T, int alpha) {
     // та же формула, что KelvinToRgb в шейдере
     float t = (T - 6500.0f) / (6500.0f * T * 2.2f);
@@ -85,7 +86,7 @@ void MapPanel::Draw(SimulationState& st) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16, io.DisplaySize.y - 16), ImGuiCond_Always, ImVec2(1, 1));
     ImGui::SetNextWindowSize(ImVec2(W, H));
-    ImGui::SetNextWindowBgAlpha(0.62f);
+    ImGui::SetNextWindowBgAlpha(0.90f);
     ImGui::Begin("map", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
                  ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse);
     dl = ImGui::GetWindowDrawList();
@@ -225,7 +226,15 @@ void MapPanel::Layout() {
 
     edge = bodies::SheetEdge(*s);
     y0 = s->sheetY * s->bhSize;
-    floorY = y0 - 3.0f * ext;   // горло дыры обрезаем, иначе уходит за край
+    // в самой сцене лист лежит низко под диском; на карте поднимаем его к телам
+    lift = real ? 0.0f : std::fmax(-0.16f * ext - y0, 0.0f);
+    y0 += lift;
+    floorY = y0 - 1.1f * ext;   // горло дыры обрезаем, иначе уходит за край
+    if (!real) {
+        pr.c.y = o.y + H * 0.42f;
+        yTop = -1e9f;            // самый высокий край листа - от него и считаем прогиб
+        for (int i = 0; i < 8; i++) yTop = std::fmax(yTop, sheet::Height(*s, ext * std::cos(0.785398f * i), ext * std::sin(0.785398f * i), edge) + lift);
+    }
 }
 
 // орбиты в реальном масштабе: оскулирующие эллипсы; мелкие (спутники издалека) не рисуем - каша
@@ -257,34 +266,177 @@ void MapPanel::DrawOrbits() {
     }
 }
 
-// лист: прогиб в том же масштабе, что и в кадре
+float MapPanel::SheetY(float x, float z) const {
+    float h = sheet::Height(*s, x, z, edge) + lift;
+    if (real) return std::fmax(h, floorY);
+    // глубину сжимаем плавно: у горла круто, но дно остаётся в окне
+    float d = std::fmax(yTop - h, 0.0f), L = 0.62f * ext;
+    return -0.10f * ext - L * (1.0f - std::exp(-d / (0.75f * ext)));
+}
+
+// Важные радиусы вокруг дыры (по экватору, в сторону вращения): фотонная орбита и последняя устойчивая
+void MapPanel::HoleRadii(float m, float a, float& ph, float& isco) {
+    a = std::fmin(std::fmax(a, -0.999f), 0.999f);
+    ph = 2.0f * m * (1.0f + std::cos(2.0f / 3.0f * std::acos(-a)));
+    float z1 = 1.0f + std::cbrt(1.0f - a * a) * (std::cbrt(1.0f + a) + std::cbrt(1.0f - a)), z2 = std::sqrt(3.0f * a * a + z1 * z1);
+    isco = m * (3.0f + z2 - (a >= 0 ? 1.0f : -1.0f) * std::sqrt((3.0f - z1) * (3.0f + z1 + 2.0f * z2)));
+}
+
+// Лист: сплошная ткань с тенями и сеткой поверх. Прогиб в том же масштабе, что и в кадре.
+// У дыры узлы гуще, поэтому горло круглое, а не рубленое. Всё сортируется от дальнего к
+// ближнему: передний склон закрывает то, что за ним.
 void MapPanel::DrawSheet() {
-    const int N = 26, K = 48;
-    for (int dir = 0; dir < 2; dir++)
-        for (int i = 0; i <= N; i++) {
-            float u = -ext + 2.0f * ext * i / N;
-            ImVec2 prev; bool has = false;
-            for (int j = 0; j <= K; j++) {
-                float v = -ext + 2.0f * ext * j / K;
-                float x = dir == 0 ? u : v, z = dir == 0 ? v : u;
-                float y = std::fmax(sheet::Height(*s, x, z, edge), floorY);
-                float dz;
-                ImVec2 q = pr.P(x, y, z, &dz);
-                if (has) {
-                    // ближе - ярче; глубже в яме - синее
-                    float nearK = std::fmin(std::fmax(0.5f - 0.5f * dz / ext, 0.0f), 1.0f);
-                    float deep = std::fmin(std::fmax((y0 - y) / (0.25f * ext), 0.0f), 1.0f);
-                    int a = (int)(38 + 70 * nearK);
-                    dl->AddLine(prev, q, IM_COL32((int)(205 - 90 * deep), (int)(215 - 60 * deep), 235, a), (i % 5 == 0) ? 1.3f : 1.0f);
-                }
-                prev = q; has = true;
+    const int N = 72;
+    static float X[N + 1], Z[N + 1], Y[N + 1][N + 1], D[N + 1][N + 1];
+    static ImVec2 Q[N + 1][N + 1];
+    static ImU32 C[N + 1][N + 1];
+    float cx = s->bhOn ? h1[0] : 0.0f, cz = s->bhOn ? h1[2] : 0.0f;
+    auto fade = [&](float x, float z) {       // к краю карты ткань тает
+        float r = std::hypot(x, z) / ext;
+        return 1.0f - std::fmin(std::fmax((r - 0.84f) / 0.20f, 0.0f), 1.0f);
+    };
+    auto hgt = [&](float x, float z) { return SheetY(x, z); };
+    for (int i = 0; i <= N; i++) {
+        float t = -1.0f + 2.0f * i / N, w = (t < 0 ? -1.0f : 1.0f) * std::pow(std::fabs(t), 1.9f) * ext * 1.04f;
+        X[i] = cx + w; Z[i] = cz + w;
+    }
+    for (int i = 0; i <= N; i++) for (int j = 0; j <= N; j++) {
+        Y[i][j] = hgt(X[i], Z[j]);
+        Q[i][j] = pr.P(X[i], Y[i][j], Z[j], &D[i][j]);
+    }
+    // Чертёж: сама ткань не закрашена, она только прячет линии за собой. Чуть светлее на
+    // склоне, обращённом к зрителю, иначе воронка читается как плоская мишень
+    for (int i = 0; i <= N; i++) for (int j = 0; j <= N; j++) {
+        int i0 = std::max(i - 1, 0), i1 = std::min(i + 1, N), j0 = std::max(j - 1, 0), j1 = std::min(j + 1, N);
+        float gx = (Y[i1][j] - Y[i0][j]) / (X[i1] - X[i0]), gz = (Y[i][j1] - Y[i][j0]) / (Z[j1] - Z[j0]);
+        float to = (gx * pr.sy + gz * pr.cy) / std::sqrt(1.0f + gx * gx + gz * gz);
+        int v = (int)(27.0f + 13.0f * to);
+        C[i][j] = IM_COL32(v, v, v + 1, (int)(240 * fade(X[i] - cx, Z[j] - cz)));
+    }
+
+    // куски ткани и отрезки линий в одном списке
+    struct Prim { float d; int i, j; ImVec2 a, b; ImU32 c; float w; };
+    static std::vector<Prim> pv;
+    pv.clear();
+    for (int i = 0; i < N; i++) for (int j = 0; j < N; j++)
+        pv.push_back({0.25f * (D[i][j] + D[i + 1][j] + D[i][j + 1] + D[i + 1][j + 1]), i, j, ImVec2(), ImVec2(), 0, 0});
+    float bias = 0.035f * ext;
+    auto line = [&](const std::vector<ImVec2>& xz, ImU32 col, float alpha, float w, bool byFade) {
+        ImVec2 prev; float pd = 0, pf = 0; bool has = false;
+        for (const ImVec2& v : xz) {
+            float d; ImVec2 q = pr.P(v.x, hgt(v.x, v.y) + 0.002f * ext, v.y, &d);
+            float f = byFade ? fade(v.x - cx, v.y - cz) : 1.0f;
+            if (s->bhOn && std::hypot(v.x - h1[0], v.y - h1[2]) < 1.98f * m1) f = 0.0f;
+            if (has && std::fmin(f, pf) > 0.01f) {
+                float nearK = std::fmin(std::fmax(0.6f - 0.4f * d / ext, 0.25f), 1.0f);
+                pv.push_back({0.5f * (d + pd) - bias, -1, 0, prev, q, (col & 0x00FFFFFFu) | ((ImU32)(alpha * std::fmin(f, pf) * nearK) << 24), w});
             }
+            prev = q; pd = d; pf = f; has = true;
         }
+    };
+    std::vector<ImVec2> pts;
+    marks.clear();
+    if (s->bhOn && !s->binary && !s->starOn && !s->tdeOn && s->bodies.empty()) {
+        // одна дыра: круги круглых радиусов и лучи
+        const float rs = 2.0f * m1;
+        static const float R[] = {1.5f, 2, 3, 4, 5, 7, 10, 15, 20, 30, 40, 50, 70, 100, 150, 200, 300, 400, 500, 700, 1000};
+        for (float q : R) {
+            if (q * rs > ext) break;
+            bool named = q == 2 || q == 5 || q == 10 || q == 20 || q == 50 || q == 100 || q == 200 || q == 500;
+            pts.clear();
+            for (int k = 0; k <= 120; k++) pts.push_back(ImVec2(cx + q * rs * std::cos(6.2831853f * k / 120), cz + q * rs * std::sin(6.2831853f * k / 120)));
+            line(pts, IM_COL32(205, 205, 200, 0), named ? 150.0f : 70.0f, 1.0f, true);
+            // подпись - на ближнем к зрителю краю
+            float mx = cx - q * rs * pr.sy, mz = cz - q * rs * pr.cy;
+            if (named && q * rs > 0.20f * ext) marks.push_back({pr.P(mx, SheetY(mx, mz), mz), q});
+        }
+        for (int k = 0; k < 24; k++) {
+            float a = 6.2831853f * k / 24, c = std::cos(a), n = std::sin(a);
+            pts.clear();
+            float r0 = (k % 2 ? 3.0f : 1.0f) * rs;
+            for (int j = 0; j <= 60; j++) { float r = r0 + (ext - r0) * std::pow(j / 60.0f, 2.2f); pts.push_back(ImVec2(cx + r * c, cz + r * n)); }
+            line(pts, IM_COL32(205, 205, 200, 0), k % 6 == 0 ? 110.0f : 62.0f, 1.0f, true);
+        }
+    } else {
+    // сетка с круглым шагом, каждая пятая линия ярче
+    float raw = ext / 11.0f, p10 = std::pow(10.0f, std::floor(std::log10(raw)));
+    float step = raw / p10 > 5 ? 10 * p10 : (raw / p10 > 2 ? 5 * p10 : 2 * p10);
+    int n0 = (int)std::ceil(-ext / step), n1 = (int)std::floor(ext / step);
+    for (int dir = 0; dir < 2; dir++) for (int k = n0; k <= n1; k++) {
+        pts.clear();
+        float u = k * step;
+        for (int j = 0; j <= 96; j++) {
+            float t = -1.0f + 2.0f * j / 96, v = (t < 0 ? -1.0f : 1.0f) * std::pow(std::fabs(t), 1.5f) * ext;
+            pts.push_back(dir == 0 ? ImVec2(cx + u, cz + v) : ImVec2(cx + v, cz + u));
+        }
+        line(pts, IM_COL32(205, 205, 200, 0), k % 5 == 0 ? 150.0f : 80.0f, k % 5 == 0 ? 1.4f : 1.0f, true);
+    }
+    }
+    // кольца вокруг дыры лежат на самой ткани
+    if (s->bhOn) {
+        float ph, is; HoleRadii(m1, s->spin, ph, is);
+        auto ring = [&](float r, ImU32 col, float a, float w) {
+            pts.clear();
+            for (int k = 0; k <= 96; k++) pts.push_back(ImVec2(h1[0] + r * std::cos(6.2831853f * k / 96), h1[2] + r * std::sin(6.2831853f * k / 96)));
+            line(pts, col, a, w, false);
+        };
+        ring(2.0f * m1, kColHorizon, 235, 1.6f);
+        if (ph > 2.1f * m1) ring(ph, kColPhoton, 120, 1.0f);
+        if (is > 2.1f * m1) ring(is, kColIsco, 120, 1.0f);
+    }
+    std::sort(pv.begin(), pv.end(), [](const Prim& a, const Prim& b) { return a.d > b.d; });
+
+    // у сглаженных треугольников видны швы, поэтому ткань рисуем без сглаживания краёв
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    for (const Prim& p : pv) {
+        if (p.i < 0) { dl->AddLine(p.a, p.b, p.c, p.w); continue; }
+        int i = p.i, j = p.j;
+        if (((C[i][j] | C[i + 1][j] | C[i][j + 1] | C[i + 1][j + 1]) >> 24) == 0) continue;
+        dl->PrimReserve(6, 4);
+        ImDrawIdx v0 = (ImDrawIdx)dl->_VtxCurrentIdx;
+        dl->PrimWriteIdx(v0); dl->PrimWriteIdx((ImDrawIdx)(v0 + 1)); dl->PrimWriteIdx((ImDrawIdx)(v0 + 2));
+        dl->PrimWriteIdx(v0); dl->PrimWriteIdx((ImDrawIdx)(v0 + 2)); dl->PrimWriteIdx((ImDrawIdx)(v0 + 3));
+        dl->PrimWriteVtx(Q[i][j], uv, C[i][j]); dl->PrimWriteVtx(Q[i + 1][j], uv, C[i + 1][j]);
+        dl->PrimWriteVtx(Q[i + 1][j + 1], uv, C[i + 1][j + 1]); dl->PrimWriteVtx(Q[i][j + 1], uv, C[i][j + 1]);
+    }
+    for (const Mark& m : marks) {
+        char t[16]; std::snprintf(t, sizeof(t), "%g", m.r);
+        ImVec2 ts = ImGui::CalcTextSize(t), p(m.p.x - 0.5f * ts.x, m.p.y - 0.5f * ts.y);
+        dl->AddRectFilled(ImVec2(p.x - 2, p.y), ImVec2(p.x + ts.x + 2, p.y + ts.y), IM_COL32(27, 27, 28, 255));
+        dl->AddText(p, IM_COL32(200, 200, 195, 200), t);
+    }
+}
+
+// Подписи к ткани: что за кольца, шкала крутизны и что под курсором
+void MapPanel::DrawLegend() {
+    const ImU32 cT = IM_COL32(200, 205, 215, 170);
+    float x = o.x + 12, y = o.y + 28;
+    char t[96];
+    if (s->bhOn) {
+        float ph, is; HoleRadii(m1, s->spin, ph, is);
+        auto row = [&](const char* name, float r) {
+            std::snprintf(t, sizeof(t), u8"%s  %.2f Rs", name, r / (2.0f * m1));
+            dl->AddText(ImVec2(x - 2, y), cT, t); y += 16;
+        };
+        row(u8"горизонт", m1 * (1.0f + std::sqrt(std::fmax(1.0f - s->spin * s->spin, 0.0f))));
+        if (ph > 2.1f * m1) row(u8"орбита света", ph);
+        if (is > 2.1f * m1) row(u8"край диска", is);
+    }
+    // под курсором: расстояние и насколько там медленнее идут часы
+    ImVec2 m = ImGui::GetIO().MousePos; double q[3];
+    if (!s->bhOn || s->placeType >= 0 || m.x < o.x || m.x > o.x + W || m.y < o.y || m.y > o.y + H || !pr.Unproject(m, y0, q)) return;
+    float r = (float)std::hypot(q[0] - h1[0], q[2] - h1[2]);
+    if (r > 1.05f * ext) return;
+    float f = 1.0f - 2.0f * m1 / std::fmax(r, 1e-3f);
+    if (s->binary) f -= 2.0f * m2 / std::fmax((float)std::hypot(q[0] - h2[0], q[2] - h2[2]), 1e-3f);
+    if (f > 0.0f) std::snprintf(t, sizeof(t), u8"%.1f Rs, часы идут на %.0f%% от далёких", r / (2.0f * m1), 100.0f * std::sqrt(f));
+    else std::snprintf(t, sizeof(t), u8"%.1f Rs, под горизонтом", r / (2.0f * m1));
+    dl->AddText(ImVec2(o.x + 10, o.y + H - 38), cT, t);
 }
 
 // пунктир до листа - видно, где тело над сеткой
 template <class T> void MapPanel::DropLine(const T* p) {
-    float ys = real ? (float)pr.o3[1] : std::fmax(sheet::Height(*s, (float)p[0], (float)p[2], edge), floorY);
+    float ys = real ? (float)pr.o3[1] : SheetY((float)p[0], (float)p[2]);
     ImVec2 a = pr.P(p), b = pr.P((float)p[0], ys, (float)p[2]);
     float L = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
     int n = (int)(L / 6.0f);
@@ -316,17 +468,12 @@ void MapPanel::DrawHole(int idx) {
             float a = 6.2831853f * k / 48;
             pts[k] = pr.P(hp[0] + rout * std::cos(a), hp[1], hp[2] + rout * std::sin(a));
         }
-        dl->AddPolyline(pts, 49, IM_COL32(255, 170, 90, 140), 0, 2.0f);
-        for (int k = 0; k <= 48; k++) {
-            float a = 6.2831853f * k / 48, r = 0.5f * rout;
-            pts[k] = pr.P(hp[0] + r * std::cos(a), hp[1], hp[2] + r * std::sin(a));
-        }
-        dl->AddPolyline(pts, 49, IM_COL32(255, 200, 120, 90), 0, 1.0f);
+        for (int k = 0; k < 48; k += 2) dl->AddLine(pts[k], pts[k + 1], IM_COL32(214, 172, 120, 170), 1.0f);
     }
     ImVec2 c = pr.P(hp);
     float rp = std::fmax(2.0f * m * pr.scale, 4.0f);
     dl->AddCircleFilled(c, rp, IM_COL32(0, 0, 0, 255), 24);
-    dl->AddCircle(c, rp, IM_COL32(255, 120, 80, 220), 24, 1.5f);
+    dl->AddCircle(c, rp, IM_COL32(225, 225, 220, 220), 24, 1.0f);
 }
 
 void MapPanel::DrawBody(int idx) {
@@ -347,7 +494,7 @@ void MapPanel::DrawBody(int idx) {
         // дыра-тело: чёрный круг с горячим краем, как главная
         float rp = std::fmax(b.radius * pr.scale, 4.0f);
         dl->AddCircleFilled(c, rp, IM_COL32(0, 0, 0, 255), 24);
-        dl->AddCircle(c, rp, IM_COL32(255, 120, 80, 220), 24, 1.5f);
+        dl->AddCircle(c, rp, IM_COL32(225, 225, 220, 220), 24, 1.0f);
         if (idx == s->bodySel) dl->AddCircle(c, rp + 4.0f, IM_COL32(255, 255, 255, 150), 24, 1.0f);
         dots.push_back({c, idx, rp});
         Label(c, rp, b.name, !real || idx == s->bodySel);
@@ -530,7 +677,8 @@ void MapPanel::DrawCaptions() {
     const char* hint = s->mapFollow ? u8"тянуть - повернуть" : u8"двойной щелчок - за камерой";
     dl->AddText(ImVec2(o.x + W - 10 - ImGui::CalcTextSize(hint).x, o.y + H - 20), IM_COL32(200, 205, 215, 110), hint);
     if (!real) {
-        dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), u8"кривизна пространства");
+        DrawLegend();
+        dl->AddText(ImVec2(o.x + 10, o.y + 8), IM_COL32(200, 205, 215, 150), u8"кривизна, радиусы в Rs");
         return;
     }
     // линейка масштаба: круглое число а.е. или км, около четверти ширины

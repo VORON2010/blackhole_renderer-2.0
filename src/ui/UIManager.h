@@ -3,6 +3,7 @@
 #include "ClocksPanel.h"
 #include "MapPanel.h"
 #include "BodiesPanel.h"
+#include "LifePanel.h"
 #include "HolePanel.h"
 #include "FlightPanel.h"
 #include "GraphicsPanel.h"
@@ -25,6 +26,8 @@ private:
     ClocksPanel clocks;
     MapPanel map;
     BodiesPanel bodiesPanel;
+    LifePanel lifePanel;
+    struct ImFont* nameFont = nullptr;      // крупный шрифт для названий
     HolePanel holePanel;
     FlightPanel flightPanel;
     GraphicsPanel graphicsPanel;

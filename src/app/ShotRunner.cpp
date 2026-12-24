@@ -55,7 +55,7 @@ bool ShotRunner::AfterFrame(int frame) {
         }
     }
     if (!opt.shotPath.empty() && frame + 1 >= opt.shotFrames) {
-        bool withUi = state.showSingMap || state.showSettings || state.showMap;   // окна снимаем вместе с кадром
+        bool withUi = state.showSingMap || state.showSettings || state.showMap || state.life.on || (state.nameShow && state.skyPlace > 0);   // окна снимаем вместе с кадром
         if (withUi) ui.EndFrame();
         bool ok = renderer.SaveBackBuffer(opt.shotPath.c_str(), state.windowWidth, state.windowHeight);
         if (state.gw2Amp > 0.0f) std::cerr << "gw pair hR " << state.gw2Amp << " omega " << state.gw2Omega << (state.gwMergeFlash > 0.0f ? " ringdown" : "") << " bodies " << state.bodies.size() << "\n";

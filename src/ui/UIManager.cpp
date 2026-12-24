@@ -11,6 +11,7 @@
 #include "Star.h"
 #include "Tde.h"
 #include "Bodies.h"
+#include "SkyObjects.h"
 #include <algorithm>
 #include <vector>
 #include <string>
@@ -30,6 +31,15 @@ void UIManager::Init(GLFWwindow* window) {
     FILE* f = std::fopen("C:\\Windows\\Fonts\\segoeui.ttf", "rb");
     if (f) { std::fclose(f); io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 17.0f, NULL, ranges.Data); }
     else io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\Arial.ttf", 16.0f, NULL, ranges.Data);
+    nameFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 28.0f, NULL, ranges.Data);
+    // знаков Солнца и Земли в обычном шрифте нет
+    if (FILE* fs = std::fopen("C:\\Windows\\Fonts\\seguisym.ttf", "rb")) {
+        std::fclose(fs);
+        static const ImWchar astro[] = {0x2295, 0x2295, 0x2609, 0x2609, 0};
+        ImFontConfig mc; mc.MergeMode = true;
+        mc.DstFont = io.Fonts->Fonts[0];
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\seguisym.ttf", 17.0f, &mc, astro);
+    }
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -135,6 +145,17 @@ void UIManager::Render(SimulationState& state, float fps, float ramMB, float scr
 }
 
 void UIManager::ControlPanel(SimulationState& state) {
+    if (state.life.on) lifePanel.Scale(state);
+    if (state.nameShow && state.skyPlace > 0 && state.flyT < 0.0f && !state.life.on) {
+        // у чего стоим: название внизу справа, с тенью, чтобы читалось и на ярком газе
+        const char* n = skyobj::NameAll(state.skyPlace - 1, state.skySeed);
+        ImDrawList* d = ImGui::GetForegroundDrawList();
+        ImFont* f = nameFont ? nameFont : ImGui::GetFont();
+        const ImVec2 D = ImGui::GetIO().DisplaySize, q = f->CalcTextSizeA(28.0f, 4000.0f, 0.0f, n);
+        const ImVec2 at(D.x - q.x - 28.0f, D.y - q.y - 22.0f);
+        d->AddText(f, 28.0f, ImVec2(at.x + 1.5f, at.y + 1.5f), IM_COL32(0, 0, 0, 200), n);
+        d->AddText(f, 28.0f, at, IM_COL32(232, 226, 212, 235), n);
+    }
     if (!state.showSettings) return;
     // панель слева, фиксированной ширины, с прокруткой; разделы - вкладками
     ImGuiIO& pio = ImGui::GetIO();
@@ -167,6 +188,7 @@ void UIManager::ControlPanel(SimulationState& state) {
     ImGui::PushItemWidth(-200.0f);
 
     Panel* const tabs[] = {&holePanel, &bodiesPanel, &flightPanel, &graphicsPanel};
+    if (uiTab == 1) lifePanel.Draw(state);
     tabs[uiTab]->Draw(state);
     ImGui::PopItemWidth();
     ImGui::EndChild();

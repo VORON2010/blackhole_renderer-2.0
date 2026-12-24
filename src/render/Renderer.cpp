@@ -158,12 +158,12 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_iSpin"), state.spin);
     glUniform1f(glGetUniformLocation(prog, "g_iQ"), state.q);
     glUniform1f(glGetUniformLocation(prog, "g_iAccretionRate"), state.accretionRate);
-    glUniform1f(glGetUniformLocation(prog, "g_iBrightmut"), state.brightmut * (state.diskMode == 2 ? 0.4f : 1.0f));
-    glUniform1f(glGetUniformLocation(prog, "g_iDarkmut"), state.darkmut);
+    glUniform1f(glGetUniformLocation(prog, "g_iBrightmut"), state.brightmut * state.diskLevel * (state.diskMode == 2 ? 0.4f : 1.0f));
+    glUniform1f(glGetUniformLocation(prog, "g_iDarkmut"), state.darkmut * state.diskLevel);
     glUniform1f(glGetUniformLocation(prog, "g_iReddening"), state.reddening);
     glUniform1f(glGetUniformLocation(prog, "g_iSaturation"), state.saturation);
     // на 230 ГГц светит в основном газ у самой дыры, джет у кольца почти не виден
-    glUniform1f(glGetUniformLocation(prog, "g_iJetBrightmut"), state.ehtMode ? 0.0f : state.jetBrightmut);
+    glUniform1f(glGetUniformLocation(prog, "g_iJetBrightmut"), state.ehtMode ? 0.0f : state.jetBrightmut * state.jetLevel);
     glUniform1f(glGetUniformLocation(prog, "g_jetLength"), state.jetLength);
     glUniform1f(glGetUniformLocation(prog, "g_jetWidth"), state.jetWidth);
     glUniform1f(glGetUniformLocation(prog, "g_diskThick"), state.diskThick);
@@ -175,7 +175,7 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1i(glGetUniformLocation(prog, "g_diskMode"), state.diskMode);
     glUniform1i(glGetUniformLocation(prog, "g_jetMode"), state.jetMode);
     glUniform4f(glGetUniformLocation(prog, "g_filmA"), state.film.warm, state.film.haze, state.film.thick, state.film.ragged);
-    glUniform4f(glGetUniformLocation(prog, "g_filmB"), state.film.inner, state.film.outer, state.film.sky, 0.0f);
+    glUniform4f(glGetUniformLocation(prog, "g_filmB"), state.film.inner, state.film.outer, 1.0f + (state.film.sky - 1.0f) * state.diskLevel, 0.0f);
     glUniform1f(glGetUniformLocation(prog, "g_atmGlow"), state.atmGlow);
     glUniform1f(glGetUniformLocation(prog, "g_plasma"), state.plasmaSpeed);
 
@@ -195,6 +195,11 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1f(glGetUniformLocation(prog, "g_chromAb"), state.chromAb);
     glUniform1i(glGetUniformLocation(prog, "g_thermalMode"), state.thermalMode ? 1 : 0);
     glUniform1i(glGetUniformLocation(prog, "g_telescopeMode"), state.telescopeMode ? 1 : 0);
+    glUniform1i(glGetUniformLocation(prog, "g_viewMode"), state.viewMode);
+    glUniform4fv(glGetUniformLocation(prog, "g_shellA"), 1, state.life.shellA);
+    glUniform4fv(glGetUniformLocation(prog, "g_shellB"), 1, state.life.shellB);
+    glUniform4fv(glGetUniformLocation(prog, "g_shellC"), 1, state.life.shellC);
+    glUniform1i(glGetUniformLocation(prog, "g_hubbleSho"), state.hubbleSho ? 1 : 0);
     glUniform1i(glGetUniformLocation(prog, "g_pixelateMode"), state.pixelateMode ? 1 : 0);
 
     glUniform1i(glGetUniformLocation(prog, "g_forceCamPos"), state.forceCamPos ? 1 : 0);
@@ -538,7 +543,8 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
         // и облака в ней другие, а у далёкой галактики её нет вовсе
         double r2 = 0.0; for (int k = 0; k < 3; k++) r2 += (double)state.camPos[k] * state.camPos[k];
         const float rc = (float)std::sqrt(r2);
-        if (rc < 60000.0f && state.flyT < 0.0f) state.skyPlace = 0;
+        if (state.skyPlaceHold > 0) state.skyPlaceHold--;
+        else if (rc < 60000.0f && state.flyT < 0.0f) state.skyPlace = 0;
         float o = std::fmin(std::fmax((rc - 560000.0f) / 100000.0f, 0.0f), 1.0f);
         glUniform1f(glGetUniformLocation(progA, "g_skyPlace"), (float)state.skyPlace);
         glUniform1f(glGetUniformLocation(progA, "g_skyOut"), std::fmax(state.skyFade, state.skyVolumes ? o * o * (3.0f - 2.0f * o) : 0.0f));
@@ -578,7 +584,7 @@ void Renderer::RenderFrame(SimulationState& state, float time, float dt, int fra
     glViewport(state.viewX, state.viewY, state.viewW, state.viewH);
     bindUniforms(progImage, state.viewW, state.viewH, time, dt, frame, state);
     // у туманности ореол от bloom - второй, размытый кадр поверх чёткого: мыло и чужой цвет
-    glUniform1f(glGetUniformLocation(progImage, "g_bloomK"), state.bhOn ? (0.0015f + 0.0785f * volumes.Far()) * (state.diskMode == 2 ? state.film.bloom : 1.0f) : 0.0015f + 0.0050f * (1.0f - volumes.Far()));
+    glUniform1f(glGetUniformLocation(progImage, "g_bloomK"), 0.045f * (state.bhOn && state.diskMode == 2 ? state.film.bloom * 2.0f : 1.0f));
     glUniform2f(glGetUniformLocation(progImage, "g_viewOffset"), (float)state.viewX, (float)state.viewY);
     glActiveTexture(GL_TEXTURE0 + 5);
     glBindTexture(GL_TEXTURE_2D, fboA[frame%2].layer);

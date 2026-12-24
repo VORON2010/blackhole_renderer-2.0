@@ -59,6 +59,7 @@ inline const Obj kFamous[] = {
     {u8"Бабочка NGC 6302", -10.5f, 1.1f, 0.003f},
     {u8"Гантель M27", 60.8f, -3.7f, 0.005f},
     {u8"Гомункул (Эта Киля)", -72.4f, -0.63f, 0.004f},
+    {u8"Мистическая гора (Киль)", -60.5f, 0.9f, 0.008f},
 };
 constexpr int kFamousN = sizeof(kFamous) / sizeof(kFamous[0]);
 constexpr int kCount = kFamousN + 2;   // + Андромеда и скопление галактик
@@ -146,6 +147,7 @@ inline const VolDesc kVols[] = {
     {31, VT_PHOTO, 270000.0f, 1.3f, 33, 0, 0.8f, 0.0f, 0.0f},      // Бабочка
     {32, VT_PHOTO, 270000.0f, 1.3f, 33, 0, 0.8f, 0.0f, 0.0f},      // Гантель
     {33, VT_PHOTO, 200000.0f, 1.3f, 33, 0, 0.8f, 0.0f, 0.0f},      // Гомункул: стоит ближе самой туманности Киля
+    {34, VT_PHOTO, 270000.0f, 1.5f, 31, 0, 0.8f, 0.0f, 0.0f},      // Мистическая гора
 };
 // слот объёма в assets/sky/volumes (порядок как в tools/make_deepsky_volumes.py)
 inline int PhotoSlot(int obj) {
@@ -153,7 +155,7 @@ inline int PhotoSlot(int obj) {
     if (obj == 23) return 13;          // неправильные галактики - тоже облака
     if (obj == 24) return 14;
     if (obj == 27 || obj == 28) return obj - 6;      // Магеллановы Облака
-    if (obj >= 29 && obj <= 33) return obj - 6;
+    if (obj >= 29 && obj <= 34) return obj - 6;
     return obj >= 0 && obj < 16 ? s[obj] : -1;
 }
 // цвет этих объёмов сверен со снимком по зонам (tools/make_zone_targets.py)
@@ -164,7 +166,7 @@ inline bool HiBake(int slot) { return Zoned(slot) || (slot > 14 && slot < 21); }
 // Масштаб яркости объёмов (печатают tools/make_measured_volumes.py - слоты 0-8 - и
 // tools/make_nebula_volumes.py - остальные; порядок слотов тот же).
 
-inline const float kVolGain[28] = {6.9178f, 12.4099f, 6.5089f, 19.1676f, 5.8202f, 5.1969f, 7.8367f, 12.3090f, 8.8253f, 1.7244f, 3.0543f, 45.0000f, 33.7205f, 8.3755f, 9.0962f, 2.3312f, 2.5253f, 36.7596f, 2.3068f, 36.1073f, 2.7552f, 13.1556f, 10.0821f, 8.5420f, 2.7942f, 5.6665f, 2.5253f, 5.6665f};
+inline const float kVolGain[29] = {6.9178f, 12.4099f, 6.5089f, 19.1676f, 5.8202f, 5.1969f, 7.8367f, 12.3090f, 8.8253f, 1.7244f, 3.0543f, 45.0000f, 33.7205f, 8.3755f, 9.0962f, 2.3312f, 2.5253f, 36.7596f, 2.3068f, 36.1073f, 2.7552f, 13.1556f, 10.0821f, 8.5420f, 2.7942f, 5.6665f, 2.5253f, 5.6665f, 19.1676f};
 // туманность со снимка смотрим с такого расстояния (в её радиусах); отсюда же NebBake.glsl
 // сверяет её цвет с замерами
 constexpr float kNebView = 1.6f;

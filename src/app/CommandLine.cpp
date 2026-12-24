@@ -84,6 +84,17 @@ bool CommandLine::Set(const char* kv) {
     if (k == "fdims") { state.fracDims = (int)v; return true; }
     if (k == "asyncvar") { opt.asyncVariants = v > 0.5f; return true; }
     if (k == "jetmode") { state.jetMode = (int)v; return true; }
+    if (k == "life") { state.life.on = v >= 0.0f; state.life.phase = v; state.life.play = false; state.life.place = true; state.diskSnap = true; return true; }
+    if (k == "disk") { state.diskOn = v > 0.5f; state.diskSnap = true; return true; }
+    if (k == "jets") { state.jetsOn = v > 0.5f; state.diskSnap = true; return true; }
+    if (k == "eat") { state.diskOn = false; state.diskSnap = false; state.meal = state.diskLevel = state.jetLevel = 0.0f; state.feedRequest = v > 0.5f; return true; }   // голодная дыра, и сразу обед
+    if (k == "meal") { state.meal = v; return true; }
+    if (k == "lifemass") { state.life.mass = v; return true; }
+    if (k == "liferot") { state.life.rot = v; return true; }
+    if (k == "lifefeed") { state.life.awake = v > 0.5f; state.diskSnap = true; return true; }
+    if (k == "lifeplay") { state.life.play = v > 0.5f; return true; }
+    if (k == "scope") { state.viewMode = (int)v; return true; }
+    if (k == "sho") { state.hubbleSho = v > 0.5f; return true; }
     if (k == "variants") { state.variants = v > 0.5f; return true; }
     if (k == "sky") { state.skyMode = (int)v; return true; }
     if (k == "skyseed") { state.skySeed = (int)v; return true; }
@@ -96,6 +107,7 @@ bool CommandLine::Set(const char* kv) {
     if (k == "flyat") { state.flyHold = v; return true; }
     if (k == "goto") { state.teleportRequest = (int)v; state.skyObject = (int)v; return true; }
     // юлианская дата для Солнечной системы (ставить до bodies=4)
+    if (k == "name") { state.nameShow = v > 0.5f; return true; }
     if (k == "bakeall") { state.bakeAll = v != 0; return true; }
     if (k == "jd") { state.jd = v; return true; }
     if (k == "bg") { state.showBackground = v > 0.5f; return true; }

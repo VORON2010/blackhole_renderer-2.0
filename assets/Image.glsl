@@ -1,4 +1,5 @@
 //@include Tone.glsl
+//@include ViewModes.glsl
 vec3 saturate(vec3 x)
 {
     return clamp(x, vec3(0.0), vec3(1.0));
@@ -172,6 +173,7 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {    vec2 uv = fragCoord.xy / iResolution.xy;
     if (g_ehtMode == 1) { fragColor = vec4(EhtView(uv), 1.0); return; }
     if (g_telescopeMode == 1) { fragColor = vec4(RadioView(uv), 1.0); return; }
+    if (g_viewMode == 1) { fragColor = vec4(VmXray(uv), 1.0); return; }
     if (g_pixelateMode == 1) {
         float pixels = 120.0;
         uv = floor(uv * pixels) / pixels;
@@ -196,7 +198,10 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         fragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
         return;
     }
-    color += GetBloom(uv) * g_bloomK;
+    // одно правило на все сцены: светится только яркое, слабый фон пелены не даёт
+    vec3 bl = max(GetBloom(uv), 0.0);
+    float bY = dot(bl, vec3(0.2126, 0.7152, 0.0722)) * 0.1;
+    color += bl * g_bloomK * bY / (bY + 0.6);
     
 
     
@@ -212,17 +217,14 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         float lp = dot(max(color, 0.0), vec3(0.2126, 0.7152, 0.0722));
         color *= clamp(pow((lp + 0.03) / (max(ln_, 0.0) + 0.03), 0.17), 0.74, 1.18);
     }
+    if (g_viewMode >= 2) color = VmScope(uv, fragCoord) + bl * g_bloomK * bY / (bY + 0.6) * (g_viewMode == 4 ? 0.4 : 1.0);
+    else
     // компактные источники - после местной экспозиции: звезда не должна темнить газ вокруг
     color += layer.rgb;
     vec3 hdr = max(color, 0.0);
-    if (g_bhOn > 0.5) {
-        color = pow(hdr, vec3(1.5));
-        color = color / (1.0 + color);
-        color = pow(color, vec3(1.0 / 1.5));
-        color = color * color * (3.0 - 2.0 * color);
-        color = pow(color, vec3(1.3, 1.20, 1.0));
-        color = pow(saturate(color * 1.01), vec3(0.7 / 2.2));
-    } else {
+    // дыра снята с чуть большей выдержкой, кривая у всех сцен одна
+    if (g_bhOn > 0.5) hdr *= 1.3;
+    {
         // одна кривая по яркости (Tone.glsl), оттенок не трогаем: по каналам Марс кислотный
         float Y = dot(hdr, vec3(0.2126, 0.7152, 0.0722)), y = ToneY(Y);
         vec3 h = hdr * (y / max(Y, 1e-6));
