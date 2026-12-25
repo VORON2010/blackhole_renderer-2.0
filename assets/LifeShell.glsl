@@ -12,7 +12,7 @@ vec4 LsPlanetary(vec3 q, float r, vec3 d, float age, float el, vec3 so) {
     fil = LsWeb(w * 0.9 + 4.0, 60.0) + 0.6 * LsWeb(w * 2.2 + 9.0, 45.0);
     // изнутри край резкий, наружу сходит долго; у полюсов стенка тоньше
     wall = (x < 1.0 ? exp(-pow((1.0 - x) / 0.17, 2.0)) : exp(-(x - 1.0) / 0.085)) * mix(1.0, 0.16, pow(abs(z), 1.4));
-    wall *= clamp(0.38 + 2.0 * n, 0.02, 2.2) * 0.55 + 1.35 * fil * clamp(0.5 + 1.6 * n, 0.1, 1.8);
+    wall *= clamp(0.30 + 2.6 * n, 0.02, 2.4) * 0.50 + 1.90 * fil * clamp(0.5 + 2.0 * n, 0.08, 2.0);
     }
     // узлы с хвостами: только тонкий слой по внутреннему краю, хвосты смотрят от звезды
     float spoke = smoothstep(0.66, 0.80, x) * smoothstep(1.22, 0.86, x); if (spoke > 0.01) spoke *= smoothstep(0.16, 0.52, GNoise(d * 19.0 + so) * 0.6 + GNoise(d * 41.0 + so) * 0.4);
@@ -26,8 +26,8 @@ vec4 LsPlanetary(vec3 q, float r, vec3 d, float age, float el, vec3 so) {
         float kx = x - 0.70 - 0.16 * hh.x, a = length(d - cc / lc) * r, w = 0.0075 + 0.005 * hh.z, tw = w * (0.8 + 5.0 * max(kx, 0.0));
         spoke = 0.35 * spoke + (2.6 * exp(-a * a / (w * w)) * exp(-pow(kx / 0.030, 2.0)) + 1.1 * exp(-a * a / (tw * tw)) * smoothstep(0.0, 0.02, kx) * exp(-max(kx, 0.0) / 0.13)) * (0.5 + hh.z);
     } else spoke *= 0.35;
-    vec3 e = c * wall + vec3(0.07, 0.26, 0.52) * 0.09 * smoothstep(0.98, 0.55, x) * (0.7 + 0.9 * n) + vec3(0.85, 0.52, 0.34) * spoke * 0.55 + vec3(0.42, 0.15, 0.12) * halo;
-    return vec4(e * 1.7 * smoothstep(1.12, 0.90, r), 0.9 * spoke + 0.12 * wall);
+    vec3 e = c * wall + vec3(0.07, 0.26, 0.52) * 0.09 * smoothstep(0.98, 0.55, x) * (0.7 + 0.9 * n) + vec3(0.85, 0.52, 0.34) * spoke * 0.38 + vec3(0.42, 0.15, 0.12) * halo;
+    return vec4(e * 2.5 * smoothstep(1.12, 0.90, r), 0.9 * spoke + 0.45 * wall);
 }
 
 vec4 LsSupernova(vec3 q, float r, vec3 d, float age, vec3 so) {
@@ -69,7 +69,7 @@ vec4 LsCocoon(vec3 q, float r, vec3 d, float age, vec3 so) {
     float z = dot(q, g_shellC.xyz), rho = sqrt(max(r * r - z * z, 1e-6)), t = STAR_T * 0.05;
     vec3 e1 = normalize(cross(g_shellC.xyz, vec3(0.13, 0.0, 1.0))), e2 = cross(g_shellC.xyz, e1);
     float ph = atan(dot(q, e2), dot(q, e1)) + 1.1 * log(rho + 0.05);
-    float h = 0.008 + 0.075 * rho * sqrt(rho);
+    float h = 0.009 + 0.085 * rho * sqrt(rho);
     float disk = exp(-z * z / (h * h)), n = disk > 0.004 && rho < 0.90 ? 1.0 : 0.0;
     if (n > 0.5) {
         // внутри диск крутится быстрее, и один узор навился бы в кольца: ведём два и плавно меняем их местами
@@ -83,11 +83,11 @@ vec4 LsCocoon(vec3 q, float r, vec3 d, float age, vec3 so) {
     if (jet > 0.004) jet *= 0.35 + 1.3 * pow(0.5 + 0.5 * sin(abs(z) * 34.0 - t * 40.0 + 2.0 * GNoise(q * 6.0 + so)), 3.0);
     // пыль диска светится жаром у звезды, дальше её только подсвечивает; щели прочистили зародыши планет
     disk *= 1.0 - 0.75 * exp(-pow((rho - 0.36) / 0.022, 2.0)) - 0.6 * exp(-pow((rho - 0.56) / 0.028, 2.0));
-    vec3 e = mix(vec3(1.30, 0.66, 0.26), vec3(0.50, 0.24, 0.13), smoothstep(0.10, 0.60, rho)) * disk * (2.6 + 0.42 / (rho * rho + 0.02));
+    vec3 e = mix(vec3(1.30, 0.66, 0.26), vec3(0.50, 0.24, 0.13), smoothstep(0.10, 0.60, rho)) * disk * (3.4 + 0.70 / (rho * rho + 0.02)) * clamp(0.42 + 2.6 * n, 0.10, 2.4);     // плотные рукава светлее: пыль непрозрачна, иначе фактуры не видно
     // струи вычистили в коконе две воронки, их стенки освещены изнутри
     float cw = 0.07 + 0.50 * pow(abs(z), 0.72), cv = exp(-pow((rho - cw) / (0.035 + 0.09 * abs(z)), 2.0)) * smoothstep(0.05, 0.16, abs(z)) * smoothstep(0.95, 0.25, r);
     e += vec3(0.62, 0.40, 0.25) * cv * (cv > 0.01 ? clamp(0.45 + 1.7 * GFbm(w * 1.7 + 8.0, 3), 0.0, 1.8) : 0.0) * (1.0 - 0.8 * age) * 0.95;
-    e += vec3(0.26, 0.15, 0.10) * env * 0.45 + vec3(0.80, 0.34, 0.30) * jet * 3.4 * (1.0 - smoothstep(0.75, 1.0, age));
+    e += vec3(0.34, 0.19, 0.12) * env * 0.80 + vec3(0.80, 0.34, 0.30) * jet * 3.4 * (1.0 - smoothstep(0.75, 1.0, age));
     return vec4(e, 22.0 * disk + 1.4 * env);
 }
 

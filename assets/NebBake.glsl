@@ -23,6 +23,7 @@ uniform sampler3D u_noise;
 uniform sampler3D u_a;        // результат прошлого прохода
 uniform sampler2D u_zones;    // замеры цвета зон, 9 плиток
 uniform sampler2D u_cal;      // поправка из прохода 2
+uniform float u_rim;          // Кошачий Глаз: белёсая кромка больших пузырей и оболочки
 uniform float u_gain;         // яркость грубого объёма (kVolGain)
 
 float N(vec3 p) {
@@ -89,7 +90,7 @@ float BodyD(vec3 p) {
         vec4 b = u_slot == 3 ? PIL[i] : (u_slot == 28 ? MYS[i] : HOR[i]);
         if (b.w > 0.0) {
             vec3 ab = b.xyz - a.xyz, ap = p - a.xyz; float h = clamp(dot(ap, ab) / dot(ab, ab), 0.0, 1.0);
-            float x = length(ap - ab * h) - mix(abs(a.w), b.w, h), k = 0.045, m = clamp(0.5 + 0.5 * (d - x) / k, 0.0, 1.0);
+            float x = length(ap - ab * h) - mix(abs(a.w), b.w, h) * (u_slot == 3 ? 0.78 : 1.0), k = 0.045, m = clamp(0.5 + 0.5 * (d - x) / k, 0.0, 1.0);
             d = mix(d, x, m) - k * m * (1.0 - m);
         }
         a = b;
@@ -364,55 +365,114 @@ void Planetary(vec3 c, vec3 so, out vec3 e, out float du) {
         // Кошачий Глаз, размеры сняты со снимка (Q - пиксели от звезды, x вправо, y вниз):
         // внутренний пузырь в сетке жилок, две малые доли на его концах, два больших пузыря
         // крест-накрест, общая прозрачная оболочка, шапки со струями и ровные кольца гало.
-        vec3 Q = (c + 0.050 * N3(c * 2.6 + so) + 0.024 * N3(c * 6.0 + so) + 0.011 * N3(c * 15.0 + so) + 0.005 * N3(c * 34.0 + so)) * 700.0;
+        vec3 Q = (c + 0.017 * N3(c * 2.6 + so) + 0.009 * N3(c * 6.0 + so) + 0.005 * N3(c * 15.0 + so) + 0.003 * N3(c * 34.0 + so)) * 700.0;
         // стенки пузырей не стеклянные: свет собран в волокна, местами стенки нет вовсе
-        float wf = Ridge(c * 6.5 + 0.35 * N3(c * 4.0 + so) + so + 61.0, 6), wg = 0.10 + 1.15 * smoothstep(-0.30, 0.40, N(c * 3.1 + so + 27.0)) * (0.25 + 1.7 * wf * wf);
+        float wf = Ridge(c * 6.5 + 0.35 * N3(c * 4.0 + so) + so + 61.0, 6), wg = 0.34 + 0.95 * smoothstep(-0.35, 0.35, N(c * 3.1 + so + 27.0)) * (0.30 + 1.5 * wf * wf);
         float n1 = N(c * 4.0 + so), n2 = N(c * 10.0 + so + 3.0), kn = smoothstep(-0.05, 0.50, Fbm(c * 13.0 + 0.4 * n1 + so + 9.0, 6, 0.66)), sm = 0.25 + 1.5 * smoothstep(-0.35, 0.55, Fbm(c * 5.0 + so, 6, 0.62));
-        const vec3 BLU = vec3(0.55, 0.80, 1.35), MIL = vec3(0.86, 0.80, 1.08), ORG = vec3(1.70, 0.78, 0.36);
+        const vec3 BLU = vec3(0.26, 0.74, 1.40), MIL = vec3(0.98, 0.56, 0.98), ORG = vec3(1.75, 0.66, 0.26);
         // внутренний пузырь
         vec3 a0 = Q - vec3(-2.0, 4.0, 0.0); a0.xy = vec2(0.985 * a0.x + 0.174 * a0.y, -0.174 * a0.x + 0.985 * a0.y);
-        float E0 = length(a0 / vec3(114.0, 162.0, 118.0)) - 1.0 + 0.085 * n1 + 0.060 * n2;
+        float E0 = length(a0 / vec3(114.0, 162.0, 118.0)) - 1.0 + 0.045 * n1 + 0.018 * n2;
         vec3 vo = Wor(normalize(a0) * 3.4 + so + 0.35 * N3(normalize(a0) * 2.5 + so)); float net = exp(-vo.y / 0.055) + 0.35 * exp(-Wor(normalize(a0) * 7.0 + so).y / 0.06);
-        e = BLU * Wall(E0, 0.150, 0.055) * (0.12 + 0.95 * wg) * (0.22 + 3.4 * net) * (0.55 + 0.9 * sm) * 2.6 + vec3(0.42, 0.36, 1.05) * 0.55 * smoothstep(0.02, -0.10, E0) * exp(2.0 * min(E0, 0.0));
+        // тонкая плёнка: по краю яркое бирюзовое кольцо, сквозь середину видно звезду
+        e = mix(BLU, vec3(0.42, 1.25, 1.05), smoothstep(-0.05, 0.30, n1 + 0.4 * n2)) * Wall(E0, 0.070, 0.030) * (0.30 + 0.80 * wg) * (0.22 + 3.6 * net) * (0.55 + 0.9 * sm) * 2.7 + vec3(0.22, 0.30, 1.05) * 0.20 * smoothstep(0.02, -0.10, E0) * exp(2.0 * min(E0, 0.0));
         for (int k = 0; k < 2; k++) {
             float s_ = k == 0 ? 1.0 : -1.0, dep = 55.0 * s_;
             // малая доля на конце внутреннего пузыря
             vec3 b1 = Q - (k == 0 ? vec3(12.0, -168.0, 14.0) : vec3(-34.0, 152.0, -14.0));
             float E1 = length(b1 / vec3(97.0, 82.0, 88.0)) - 1.0 + 0.045 * n1, o1 = smoothstep(-0.02, 0.06, E0);
-            e += o1 * (BLU * 1.7 * wg * wg * Wall(E1, 0.160, 0.060) * (0.5 + 1.2 * exp(-Wor(normalize(b1) * 3.6 + so + 5.0).y / 0.09)) + BLU * 0.34 * sm * smoothstep(0.02, -0.15, E1));
+            e += o1 * (BLU * 1.7 * wg * wg * Wall(E1, 0.090, 0.035) * (0.5 + 1.2 * exp(-Wor(normalize(b1) * 3.6 + so + 5.0).y / 0.09)) + BLU * 0.20 * sm * smoothstep(0.02, -0.15, E1));
             // большой пузырь: вытянут к своему концу, на дальнем краю - рыжие узлы азота
-            vec3 b2 = Q - vec3(16.0 * s_, -102.0 * s_, dep); b2.xy = vec2(0.90 * b2.x + 0.436 * b2.y, -0.436 * b2.x + 0.90 * b2.y);
-            float E2 = length(b2 / vec3(278.0, 226.0, 232.0)) - 1.0 + 0.030 * n1 + 0.010 * n2, fr = smoothstep(0.15, 0.85, -b2.y * s_ / 226.0);
+            vec3 b2 = Q - vec3(26.0 * s_, -128.0 * s_, dep); b2.xy = vec2(0.90 * b2.x + 0.436 * b2.y, -0.436 * b2.x + 0.90 * b2.y);
+            float E2 = length(b2 / vec3(246.0, 206.0, 212.0)) - 1.0 + 0.030 * n1 + 0.010 * n2, fr = smoothstep(0.15, 0.85, -b2.y * s_ / 226.0);
             float far_ = 0.12 + 0.88 * smoothstep(-0.55, 0.35, -b2.y * s_ / 226.0);
-            e += o1 * far_ * (MIL * (1.25 * wg * Wall(E2, 0.075, 0.026) + 0.60 * wg * exp(E2 / 0.16) * step(E2, 0.0)) * sm + mix(ORG, vec3(1.55, 0.72, 0.95), smoothstep(0.2, 0.8, n2 + 0.5)) * fr * 5.0 * Wall(E2 + 0.05, 0.090, 0.040) * kn * kn + mix(vec3(0.62, 0.78, 1.45), vec3(1.10, 0.74, 1.20), fr) * 0.20 * sm * smoothstep(0.01, -0.22, E2));
+            e += o1 * far_ * (mix(MIL, vec3(1.45, 0.48, 0.50), fr) * ((1.70 + 0.8 * u_rim) * wg * Wall(E2, 0.042, 0.016) + mix(0.22, 0.60, u_rim) * wg * exp(E2 / 0.16) * step(E2, 0.0)) * sm + mix(ORG, vec3(1.55, 0.72, 0.95), smoothstep(0.2, 0.8, n2 + 0.5)) * fr * fr * 5.5 * Wall(E2 + 0.03, 0.075, 0.030) * (0.12 + 1.1 * kn * kn) + mix(vec3(0.34, 0.58, 1.45), vec3(1.15, 0.50, 0.95), fr) * 0.13 * sm * smoothstep(0.01, -0.22, E2));
             // шапка на конце оси: прозрачный купол, под ним рыжее облако
             vec3 b3 = Q - vec3(78.0 * s_, -352.0 * s_, 0.4 * dep); float E3 = length(b3 / vec3(165.0, 122.0, 130.0)) - 1.0 + 0.08 * n1;
             float o2 = smoothstep(-0.05, 0.10, E2);
-            e += o2 * (vec3(0.85, 0.72, 0.75) * (0.13 * wg * Wall(E3, 0.16, 0.06) + 0.040 * wf * smoothstep(0.05, -0.3, E3)) * sm + ORG * 3.2 * G2(length((Q - vec3(100.0 * s_, -400.0 * s_, 0.0)) / vec3(118.0, 76.0, 86.0) + 0.30 * vec3(n2, n1, n2))) * kn * sm);
+            e += o2 * (vec3(0.85, 0.72, 0.75) * ((0.10 + 0.10 * u_rim) * wg * Wall(E3, 0.12, 0.045) + 0.040 * wf * smoothstep(0.05, -0.3, E3)) * sm + ORG * 3.2 * G2(length((Q - vec3(100.0 * s_, -400.0 * s_, 0.0)) / vec3(74.0, 66.0, 60.0) + 0.45 * vec3(n2, n1, n2))) * (0.10 + kn) * sm);
             // струя: узкий рыжий язык наружу
             vec3 jd = normalize(vec3(0.62 * s_, -0.78 * s_, 0.10 * s_)), jq = Q - vec3(285.0 * s_, -455.0 * s_, 0.0); float al = dot(jq, jd);
-            e += ORG * 1.6 * G2(length(jq - jd * al + 9.0 * vec3(n2, n1, n2)) / (9.0 + 0.05 * abs(al))) * G2(al / 85.0) * (0.3 + 1.3 * kn);
+            e += ORG * 5.0 * G2(length(jq - jd * al + 12.0 * vec3(n2, n1, n2)) / (10.0 + 0.07 * max(-al, 0.0))) * smoothstep(85.0, 60.0, al) * smoothstep(-190.0, -40.0, al) * (0.35 + 1.2 * kn);
         }
         // общая оболочка
         vec3 b4 = Q; b4.xy = vec2(0.985 * b4.x - 0.174 * b4.y, 0.174 * b4.x + 0.985 * b4.y); float E4 = length(b4 / vec3(272.0, 368.0, 275.0)) - 1.0 + 0.035 * n1;
-        e += vec3(0.60, 0.76, 1.12) * (0.22 * wg * Wall(E4, 0.120, 0.035) + 0.030 * smoothstep(0.01, -0.2, E4)) * sm;
+        e += vec3(0.60, 0.76, 1.12) * ((0.05 + 0.10 * u_rim) * wg * Wall(E4, 0.090, 0.028) + 0.030 * smoothstep(0.01, -0.2, E4)) * sm;
         // гало: звезда сбрасывала оболочки раз в полторы тысячи лет - ровные кольца, слабые лучи
-        float rr = length(Q) / 700.0; vec3 hw = N3(c * 1.7 + so + 5.0), hq = c + 0.16 * hw + 0.080 * N3(c * 4.2 + so) + 0.030 * N3(c * 11.0 + so); float hr = length(hq * vec3(1.0, 0.90, 1.05));
+        float rr = length(Q) / 700.0; vec3 hw = N3(c * 1.7 + so + 5.0), hq = c + 0.035 * hw + 0.018 * N3(c * 4.2 + so) + 0.008 * N3(c * 11.0 + so); float hr = length(hq * vec3(1.0, 0.97, 1.02));
         float hal = 0.75 * smoothstep(0.30, 0.50, rr) * exp(-pow(rr / (0.54 + 0.16 * n1), 2.2)), hf = Ridge(hq * 3.4 + so + 22.0, 6), hb = Fbm(hq * 2.6 + so + 8.0, 6, 0.62), arcs = 0.0;
-        for (int k = 0; k < 5; k++) {
+        float fade = smoothstep(0.96, 0.42, rr + 0.22 * hb); hal *= fade;      // край дымки тает неровно, без границы круга
+        for (int k = 0; k < 8; k++) {
             // слой цел только местами: радиус, толщина и яркость у каждого свои
-            float fk = float(k), Rk = 0.46 + 0.082 * fk + 0.022 * sin(fk * 5.1), a_ = smoothstep(0.02, 0.40, N(d * 2.3 + so + fk * 13.0) + 0.04);
-            Rk += 0.05 * N(d * 1.3 + so + fk * 29.0);      // и центр у каждого слоя свой: колец-мишени не выходит
-            arcs += a_ * (0.9 - 0.13 * fk) * Wall(hr - Rk, 0.085, 0.030 + 0.008 * fk) * (0.05 + 2.2 * hf * hf);
+            float fk = float(k), Rk = 0.415 + 0.050 * fk + 0.007 * sin(fk * 5.1), a_ = 0.30 + 0.70 * smoothstep(-0.20, 0.30, N(d * 2.3 + so + fk * 13.0));
+            Rk += 0.016 * N(d * 1.3 + so + fk * 29.0);      // и центр у каждого слоя свой: колец-мишени не выходит
+            arcs += a_ * (0.95 - 0.10 * fk) * Wall(hr - Rk, 0.026, 0.007 + 0.001 * fk) * (0.55 + 0.9 * hf * hf);
         }
-        e += mix(vec3(0.55, 0.66, 0.92), vec3(0.22, 0.60, 0.66), smoothstep(0.42, 0.72, rr)) * hal * (0.026 * exp(1.9 * hb) + 0.050 * arcs + 0.090 * hf * hf * smoothstep(0.0, 0.5, hb + 0.15));
+        e += mix(vec3(0.55, 0.66, 0.92), vec3(0.22, 0.60, 0.66), smoothstep(0.42, 0.72, rr)) * hal * (0.016 * exp(0.9 * hb) + 0.900 * arcs + 0.090 * hf * hf * smoothstep(0.0, 0.5, hb + 0.15));
+        e += vec3(0.12, 0.30, 0.62) * 0.030 * exp(-pow(rr / 0.42, 2.0)) * exp(0.5 * hb) * fade;      // голубая дымка вокруг
         e += vec3(1.30, 0.42, 0.26) * hal * 0.10 * pow(hf, 3.0) * smoothstep(0.1, 0.6, N(d * 2.0 + so + 44.0) + 0.2);
-        e += vec3(1.3, 1.35, 1.5) * 9.0 * G2(length(c) * 700.0 / 7.5) * 30.0;
+        e += vec3(1.3, 1.35, 1.5) * 9.0 * G2(length(c) * 700.0 / 4.5) * 62.0;
         e *= 0.62; du = 0.0;
     }
-    float cut = smoothstep(1.0, u_slot == 24 ? 0.70 : 0.86, length(c) + (u_slot == 24 ? 0.30 * N(c * 1.7 + so) : 0.0)); e *= cut; du *= cut;
+    float cut = smoothstep(1.0, u_slot == 27 ? 0.50 : (u_slot == 24 ? 0.70 : 0.86), length(c) + (u_slot == 27 ? 0.34 * N(c * 2.1 + so) + 0.20 * N(c * 5.5 + so) + 0.10 * N(c * 13.0 + so) : (u_slot == 24 ? 0.30 * N(c * 1.7 + so) : 0.0))); e *= cut; du *= cut;
 }
 
+// Остаток сверхновой (Вуаль, Медуза). Ударная волна - тонкий мятый лист: где он повёрнут к нам
+// ребром, луч идёт вдоль него дольше, и складка видна яркой нитью; плашмя его почти не видно.
+// Перед фронтом пусто, сразу за ним светит кислород, дальше газ остывает: водород и сера.
+void Remnant(vec3 c, vec3 so, out vec3 e, out float du) {
+    const vec3 HY = vec3(1.50, 0.27, 0.24), SU = vec3(1.42, 0.50, 0.14), GO = vec3(1.22, 0.68, 0.20), GR = vec3(0.24, 0.66, 0.24), KN = vec3(1.25, 1.10, 1.45);
+    vec3 OX = mix(vec3(0.30, 0.47, 1.28), vec3(0.24, 0.80, 1.02), smoothstep(0.05, 0.40, N(c * 1.9 + so + 71.0)));      // фронт синий с сиренью, местами бирюзовый
+    vec3 t = vec3(0.866, -0.500, 0.0), n_ = vec3(0.500, 0.866, 0.0);      // вдоль фронта и назад, вглубь остатка
+    e = vec3(0.0); du = 0.0;
+    // крупный изгиб общий для всех листов, мелкая рябь у каждого своя
+    vec3 bw = N3(c * 1.15 + so); float dens = 0.0;
+    for (int k = 0; k < 13; k++) {
+        float fk = float(k); vec3 h = fract(sin(vec3(fk * 12.99 + 1.7, fk * 78.23 + 4.1, fk * 37.7 + 9.2) + so) * 43758.5);
+        bool lead = k < 3;                                   // три главных фронта, остальные - обрывки за ними
+        bool stray = k > 9;                                  // одинокие дуги, ушедшие вперёд фронта
+        float an = lead ? (fk - 1.0) * 0.10 : (stray ? 0.75 + 0.8 * h.x : (h.x - 0.5) * 1.1), ca = cos(an), sa = sin(an);
+        vec3 p = vec3(ca * c.x - sa * c.y, sa * c.x + ca * c.y, c.z);
+        float u = dot(p, t), v = dot(p, n_), z0 = lead ? (fk - 1.0) * 0.34 : (h.y - 0.5) * 1.1, v0 = lead ? (k == 0 ? 0.20 : (k == 1 ? -0.17 : 0.02)) : (stray ? -0.52 + 0.20 * h.z : mix(-0.12, 0.34, h.z));
+        // место на листе сносит вихрями: рябь перекручена и не повторяется
+        vec2 s = vec2(u, c.z) + 0.070 * vec2(N(vec3(u * 2.3, c.z * 2.1, fk * 3.0) + so), N(vec3(u * 2.3, c.z * 2.1, fk * 3.0 + 9.0) + so)); s += 0.024 * vec2(N(vec3(s * 7.0, fk + 21.0) + so), N(vec3(s * 7.0, fk + 33.0) + so));
+        float H = v0 + 0.105 * bw.x + 0.120 * N(vec3(s * vec2(1.3, 1.5), fk * 5.0) + so) + 0.066 * N(vec3(s * vec2(3.1, 5.5), fk * 5.0 + 2.0) + so)
+                + 0.036 * N(vec3(s * vec2(7.0, 12.5), fk * 5.0 + 4.0) + so) + 0.017 * N(vec3(s * vec2(16.0, 27.0), fk * 5.0 + 6.0) + so) + 0.0075 * N(vec3(s * vec2(37.0, 56.0), fk * 5.0 + 8.0) + so);
+        float x = v - H, blur = lead && k < 2 ? 1.0 : 1.35;
+        float zw = G2((c.z - z0 - 0.12 * bw.y) / (lead ? 0.30 : 0.17)), lim = smoothstep(1.02, 0.45, abs(u) + 0.25 * h.y);
+        float pat = smoothstep(lead ? -0.42 : -0.05, 0.42, N(vec3(s * 1.9, fk * 7.0 + 1.0) + so) + 0.35 * N(vec3(s * 5.5, fk * 7.0 + 3.0) + so) + (lead ? 0.12 : 0.0));
+        // по самому листу газ собран в пряди
+        float th = Ridge(vec3(s * vec2(3.2, 8.5), fk * 7.0 + 15.0) + so, 6); pat *= 0.10 + 2.6 * th * th * th;
+        float amp = zw * lim * pat * (lead ? (k == 1 ? 2.4 : (k == 0 ? 1.8 : 1.0)) : (stray ? 0.34 : 0.60)); if (amp < 1e-3 || x < -0.05 || x > 0.5) continue;
+        float on = smoothstep(-0.0045 * blur, 0.0035 * blur, x);      // кромка резкая только со стороны удара
+        float ox = on * (exp(-x / (0.0058 * blur)) + 0.022 * exp(-x / 0.050));
+        // где газ успел остыть, загорается водород: второй лист следом, рваный
+        float lag = 0.018 + 0.030 * smoothstep(-0.3, 0.4, N(vec3(s * 3.1, fk * 7.0 + 5.0) + so)), y = x - lag;
+        float cool = smoothstep(-0.12, 0.30, N(vec3(s * 2.4, fk * 7.0 + 11.0) + so) + 0.30 * N(vec3(s * 8.0, fk * 7.0 + 13.0) + so));
+        float br = Ridge(vec3(s * vec2(5.0, 6.0), x * 9.0 + fk) + so, 4);
+        float hy = smoothstep(-0.006, 0.004, y) * (0.95 * exp(-max(y, 0.0) / 0.0062) + 0.045 * exp(-max(y, 0.0) / 0.100) * (0.25 + 1.8 * br * br)) * cool;
+        float su = on * 0.030 * exp(-x / 0.170) * br * br * br * 2.0;
+        e += amp * (OX * ox * 5.6 * (1.0 - 0.55 * cool) + HY * hy * 5.6 + SU * su);
+        // узел: листы сошлись, газ плотный
+        float d_ = amp * (ox + hy), m_ = min(dens, d_); e += KN * 8.0 * smoothstep(0.03, 0.30, m_) * m_; dens += d_;
+        // холодная пыль за фронтом: угольные прожилки, больше на ближней стороне
+        du += min(amp, 1.2) * on * 60.0 * exp(-x / 0.13) * smoothstep(0.50, 0.80, br + 0.12 * bw.z) * smoothstep(0.25, -0.20, c.z);
+    }
+    // разреженный газ внутри остатка: еле видный, раздельно красный и голубой
+    vec3 q = c + 0.16 * bw; float back = smoothstep(-0.10, 0.45, c.z), f = Fbm(q * 2.0 + so + 17.0, 6, 0.60), v = dot(q, n_), in_ = smoothstep(-0.24, 0.05, v) * smoothstep(0.75, 0.25, v);
+    e += in_ * back * exp(2.2 * f) * mix(vec3(0.20, 0.34, 0.95) * 0.022, HY * 0.018, smoothstep(-0.10, 0.10, N(q * 1.4 + so + 41.0)));
+    // между фронтами остывший газ собрался в сеть перекрученных жгутов: рыжих, золотых, ниже - зеленоватых
+    vec3 qn = c + 0.10 * bw + 0.055 * N3(c * 4.3 + so + 3.0) + 0.022 * N3(c * 11.0 + so + 6.0) + 0.009 * N3(c * 27.0 + so + 9.0);
+    float vn = dot(qn, n_) - 0.10 * bw.x, un = dot(qn, t), mid_ = smoothstep(-0.20, -0.08, vn) * smoothstep(0.34, 0.18, vn), low_ = smoothstep(0.16, 0.30, vn) * smoothstep(0.74, 0.42, vn);
+    float s1 = N(qn * vec3(5.2) + so + 51.0) + 0.42 * N(qn * 12.0 + so + 53.0) + 0.18 * N(qn * 29.0 + so + 55.0), s2 = N(qn * 6.1 + so + 57.0) + 0.42 * N(qn * 14.0 + so + 59.0) + 0.18 * N(qn * 33.0 + so + 61.0);
+    float a1 = exp(-s1 * s1 / 0.0030), a2 = exp(-s2 * s2 / 0.0034), web = a1 * exp(-abs(s2) / 0.16) + 0.8 * a2 * exp(-abs(s1) / 0.16) + 1.6 * a1 * a2 + 0.045 * exp(-abs(s1) / 0.15);
+    float pa = smoothstep(-0.28, 0.32, Fbm(c * 2.4 + so + 63.0, 5, 0.6)), hu = N(c * 2.1 + so + 67.0) + 0.45 * N(c * 6.0 + so + 69.0) + 0.6 * vn;
+    vec3 wc = mix(HY, SU, smoothstep(-0.22, 0.12, hu)); wc = mix(wc, GO, 0.85 * smoothstep(0.16, 0.48, hu)); vec3 lc = mix(mix(GO, SU, smoothstep(0.0, -0.25, hu)), GR, smoothstep(-0.10, 0.20, N(c * 1.7 + so + 73.0)));
+    float zb = G2((c.z - 0.08 * bw.z) / 0.34) * smoothstep(1.0, 0.5, abs(un));
+    e += zb * web * pa * (wc * 1.45 * mid_ + lc * 0.55 * low_ * smoothstep(0.25, 0.75, pa));
+    du += zb * (mid_ + 0.7 * low_) * 9.0 * web * smoothstep(0.1, -0.2, c.z);
+    float cut = smoothstep(1.0, 0.72, length(c) + 0.22 * N(c * 2.0 + so)); e *= cut; du *= cut;
+}
 void Pass0(vec3 c) {
     vec3 so = vec3(fract(u_seed * 0.137), fract(u_seed * 0.319), fract(u_seed * 0.577)) * 60.0;
     if ((u_slot >= 5 && u_slot <= 7) || (u_slot > 23 && u_slot < 28) || Radio()) {
@@ -478,29 +538,11 @@ void Pass0(vec3 c) {
         float w1 = u_cls == 0 ? 0.024 : 0.018, w2 = u_cls == 0 ? 0.026 : 0.020;
         float l1 = exp(-s1 * s1 / (w1 * w1)), l2 = exp(-s2 * s2 / (w2 * w2)), h1 = exp(-abs(s1) / 0.09), h2 = exp(-abs(s2) / 0.11);
         float fil = 4.2 * l1 * (0.35 + h2) + 2.8 * l2 * (0.25 + h1) + 10.0 * l1 * l2 + (u_cls == 8 ? 0.10 : 0.16) * h1 * h2 + 0.012;
-        vec3 rope = vec3(0.0);
-        if (u_cls == 8) {
-            // Фронт удара, сложенный в складки: каждая складка видна с ребра как жгут, у каждой своя линия
-            vec3 t = normalize(vec3(0.86, -0.50, 0.08)), n_ = normalize(vec3(0.50, 0.86, 0.0)); vec3 cb0 = c + 0.62 * big + 0.020 * N3(c * 9.0 + so) + 0.008 * N3(c * 24.0 + so);
-            for (int k = 0; k < 34; k++) {
-                float fk = float(k), h1_ = fract(sin(fk * 12.99 + 1.7) * 43758.5), h2_ = fract(sin(fk * 78.23 + 4.1) * 24634.6), h3_ = fract(sin(fk * 37.7 + 9.2) * 9634.3);
-                bool main_ = k < 6;
-                // мелкие нити идут вкось и петляют, перехлёстывая друг друга
-                float an_ = main_ ? 0.0 : (h3_ - 0.5) * 2.2; vec3 cb = vec3(cos(an_) * cb0.x - sin(an_) * cb0.y, sin(an_) * cb0.x + cos(an_) * cb0.y, c.z);
-                float u = dot(cb, t), v_ = dot(cb, n_), v0 = main_ ? (k < 3 ? -0.17 + 0.035 * float(k) : 0.30 + 0.035 * float(k - 3)) : mix(-0.24, 0.46, h1_);
-                float zc = 0.26 * N(vec3(u * 0.9 + fk * 3.1, c.z * 0.5, fk)) , vv = v0 + (main_ ? 0.105 : 0.330) * N(vec3(u * 1.8 + fk * 5.0, fk * 2.0, c.z * 1.6)) + (main_ ? 0.050 : 0.110) * N(vec3(u * 4.6 + fk, fk * 3.0, c.z * 4.0)) + 0.030 * N(vec3(u * 10.0 + fk, fk * 1.7, c.z * 8.0)) * (0.4 + h2_) + 0.012 * N(vec3(u * 23.0, fk, c.z * 14.0));
-                float wd = (main_ ? 0.0052 : 0.0034) * (0.5 + 1.3 * fract(h3_ * 7.0)) * (0.55 + 0.9 * smoothstep(-0.4, 0.4, N(vec3(u * 5.0, fk, 1.0)))), x = (v_ - vv) / wd;
-                float I = (exp(-x * x) + 0.085 * exp(-max(x * (k < 3 ? 1.0 : -1.0), 0.0) / 9.0) * smoothstep(-2.0, 1.0, x * (k < 3 ? 1.0 : -1.0)) + 0.020 * exp(-abs(x) / 14.0)) * G2((c.z - zc) / (main_ ? 0.13 : 0.075)) * smoothstep(main_ ? -0.45 : -0.05, 0.50, N(vec3(u * 2.4 + fk * 9.0, fk, 5.0)) + (main_ ? 0.25 : 0.10)) * smoothstep(0.98, 0.55, abs(u) + 0.35 * h1_);
-                rope += I * (main_ ? 2.4 : 1.0) * (h2_ < (main_ ? 0.75 : 0.30) ? vec3(0.32, 0.55, 2.10) : (h2_ < 0.62 ? vec3(1.95, 0.30, 0.50) : (h2_ < 0.85 ? vec3(1.55, 1.10, 0.12) : vec3(0.95, 1.15, 0.95))));
-            }
-            rope *= 9.5;
-        }
         // каждый лист светит своей линией: фронт - кислородом, за ним остывший газ - водородом и серой
         float ln = N(qs * 1.9 + so + 61.0) + 0.35 * N(qs * 5.0 + so + 66.0);
         vec3 t1 = u_cls == 0 ? vec3(1.45, 0.85, 0.34) : vec3(0.22, 0.42, 2.10), t2 = u_cls == 0 ? vec3(0.62, 1.10, 0.45) : vec3(2.00, 0.26, 0.40), t3 = u_cls == 0 ? vec3(1.60, 0.42, 0.18) : vec3(1.60, 1.15, 0.06);
         vec3 tl = (t1 * (4.2 * l1 * (0.35 + h2) + 0.2 * h1 * h2) + mix(t2, t3, smoothstep(-0.05, 0.05, ln)) * (3.4 * l2 * (0.25 + h1)) + (u_cls == 0 ? 9.0 : 3.0) * l1 * l2 + 0.012) / max(fil, 1e-3);
         e = mix(e, vec3(dot(e, vec3(0.3333))) * tl, 0.92) * fil * exp(1.3 * F) * (u_cls == 0 ? 1.7 : 1.35);
-        if (u_cls == 8) { e *= 0.02 + 0.55 * G2((c.z + 0.9 * big.z) / 0.20); e += rope * (dot(v.rgb, vec3(0.3333)) + 0.004); }       // лист тонкий вдоль взгляда
         // у Краба внутри - ровный синхротронный свет пульсарного ветра, нити снаружи пыльные
         if (u_cls == 0) {
             vec3 em_ = vec3(0.80 * c.x - 0.60 * c.y, 0.60 * c.x + 0.80 * c.y, c.z) + 0.8 * big;
@@ -570,7 +612,7 @@ void Pass0(vec3 c) {
         else { d = BodyD(bp / 0.97); away = smoothstep(0.35, -0.75, (BodyD(bp / 0.97 + sd * 0.05) - d) / 0.05); }
         vec3 st = c + 0.35 * big + 0.034 * N3(c * 5.0 + so) + 0.012 * N3(c * 14.0 + so); st -= sd * dot(st, sd) * (Gold() ? 0.45 : 0.25);   // складки вытянуты от звезды
         float bl = Billow(st * 1.7 + so, 7), cr = Ridge(st * 4.2 + so + 33.0, 5);
-        d -= (u_slot == 1 ? 0.150 : (u_slot == 28 ? 0.115 : 0.165)) * (bl - 0.47) + (Gold() ? 0.050 : 0.028) * (cr - 0.40) + away * 0.055 * F;
+        d -= (u_slot == 1 ? 0.150 : (u_slot == 28 ? 0.115 : 0.130)) * (bl - 0.47) + (Gold() ? 0.050 : 0.028) * (cr - 0.40) + away * 0.055 * F;
         float w = mix(0.008, u_slot == 1 ? 0.080 : 0.030, away * away), body = smoothstep(w, -w, d);
         du = mix(du, 260.0 * exp(0.25 * F) * (u_slot == 1 ? mix(1.0, 0.9, away) : 1.0), body * body);
         // рыхлая шуба: пряди пыли, которые сдувает с тела
@@ -579,6 +621,7 @@ void Pass0(vec3 c) {
         du += 5.0 * exp(-max(d, 0.0) / 0.030) * (1.0 - body);
         e *= 1.0 - body;
     }
+    if (u_cls == 8) Remnant(c, so, e, du);
     o0 = vec4(pow(clamp(e * 0.25, 0.0, 1.0), vec3(1.0 / 3.0)), sqrt(clamp(du / DM(), 0.0, 1.0)));
 }
 
@@ -607,12 +650,12 @@ vec3 Skin(vec3 c) {
         vec3 shd = mix(vec3(0.125, 0.030, 0.017), vec3(0.082, 0.056, 0.048), smoothstep(-0.5, 0.6, str + 0.9 * up - 0.45 - 0.8 * c.y));
         // Гора в Киле холоднее Столпов: кремовый камень с розовиной, тени сизые
         if (u_slot == 28) return (vec3(0.80, 0.57, 0.46) * pow(dir, 1.6) * 0.54 + vec3(1.0, 0.87, 0.74) * graze * 0.85 + mix(shd, vec3(0.074, 0.062, 0.078), 0.65) * cav * (0.07 + 1.0 * up * up)) * haze + vec3(0.03, 0.06, 0.08) * cav * (1.0 - up);
-        return (vec3(0.90, 0.56, 0.27) * pow(dir, 1.6) * 0.56 + vec3(1.0, 0.80, 0.36) * graze * 0.85 + shd * cav * (0.07 + 1.0 * up * up)) * haze + vec3(0.02, 0.05, 0.06) * cav * (1.0 - up);
+        return (vec3(0.96, 0.70, 0.46) * pow(dir, 1.5) * 0.74 + vec3(1.0, 0.86, 0.48) * graze * 0.95 + shd * vec3(1.05, 0.72, 0.62) * cav * (0.04 + 0.72 * up * up)) * haze + vec3(0.02, 0.05, 0.06) * cav * (1.0 - up);
     }
     // Конская Голова: угольно-бурая пыль, светлее только гребни; справа просвечивает водород
     float red = smoothstep(0.25, 0.0, length((c.xy - vec2(0.42, 0.05)) * vec2(1.0, 0.55)) - 0.12 - 0.15 * str);
-    vec3 shd = mix(vec3(0.026, 0.0175, 0.0140), vec3(0.090, 0.032, 0.024), 0.45 * red) * mix(1.0, 0.45, smoothstep(0.3, 0.9, c.y));
-    return (vec3(0.50, 0.37, 0.29) * pow(dir, 1.7) * 0.28 + vec3(1.0, 0.64, 0.54) * (0.30 * graze + 2.1 * graze * graze) + shd * cav * (0.10 + 1.15 * up * up)) * haze;
+    vec3 shd = mix(vec3(0.0125, 0.0135, 0.0105), vec3(0.070, 0.024, 0.019), 0.40 * red) * mix(1.0, 0.45, smoothstep(0.3, 0.9, c.y));
+    return (vec3(0.36, 0.34, 0.27) * pow(dir, 1.9) * 0.20 + vec3(1.0, 0.64, 0.54) * (0.30 * graze + 2.1 * graze * graze) + shd * cav * (0.10 + 1.15 * up * up)) * haze;
 }
 void Pass1(vec3 c, ivec2 ip) {
     vec4 v = texelFetch(u_a, ivec3(ip, int(u_z)), 0);
@@ -689,7 +732,7 @@ vec3 Zone(vec2 uv) {
     return a;
 }
 void Calib() {
-    if (u_slot == 7 || u_slot == 28 || u_slot == 24 || u_slot == 26 || u_slot == 27) { o0 = vec4(1.0); return; }        // Кошачий Глаз задан своими цветами, по зонам не сверяем
+    if (u_cls == 8 || u_slot == 7 || u_slot == 28 || u_slot == 24 || u_slot == 26 || u_slot == 27) { o0 = vec4(1.0); return; }        // Кошачий Глаз задан своими цветами, по зонам не сверяем
     vec2 uv = gl_FragCoord.xy / 40.0;
     const vec3 K = vec3(0.85, 1.0, 1.2);
     vec3 I = vec3(0.0), I0 = vec3(0.0);
@@ -748,9 +791,19 @@ void main() {
         }
         float vig = 1.0;
         if (Solid()) { vec2 y = c0.xy / (1.0 + c0.z / u_dist); y += 0.10 * N3(vec3(y * 1.6, 3.0) + u_seed).xy; float ly = length(y * (u_slot == 1 ? vec2(0.80, 0.86) : vec2(0.98, 0.90))), st_ = u_slot == 1 ? Ridge(vec3(c0.x * 4.2 + 0.7 * c0.y, c0.y * 0.55, c0.z * 1.2) + 0.12 * N3(c0 * 2.6 + u_seed) + u_seed, 6) : Ridge(c0 * vec3(1.5, 1.1, 1.3) + 0.2 * N3(c0 * 2.2 + u_seed) + u_seed, 6);
-            vig = mix(1.0, 0.22 + 1.75 * st_, 0.55 + 0.45 * smoothstep(0.15, 0.85, ly)) * pow(smoothstep(u_slot == 1 ? 1.45 : 1.12, u_slot == 1 ? 0.60 : 0.36, ly + (u_slot == 1 ? 0.38 : 0.50) * Fbm(vec3(y * (u_slot == 1 ? 1.9 : 1.1), c0.z * 0.5) + u_seed, 7, 0.60)), 1.1) * smoothstep(1.0, 0.52, pow(dot(c0.xy * c0.xy, c0.xy * c0.xy), 0.25) + 0.30 * N(vec3(c0.xy * 1.4, c0.z) + u_seed + 4.0) + 0.12 * N(c0 * 5.0 + u_seed));
-            if (u_slot == 1) { float k1 = Ridge(vec3(c0.x * 6.0, c0.y * 2.2, c0.z * 2.0) + 0.5 * N3(c0 * 3.0 + u_seed) + u_seed + 9.0, 6); vig *= 0.75 + 1.7 * k1 * k1 + 0.45 * Fbm(c0 * 3.4 + u_seed + 2.0, 6, 0.6); vig = max(vig, 0.0); }
-            if (Gold()) { float l3 = length(y * vec2(1.0, 0.80) - vec2(0.02, 0.0)) + 0.42 * Fbm(vec3(y * 1.7, c0.z * 0.6) + u_seed + 7.0, 6, 0.62) + 0.16 * (0.45 - st_); vig *= 1.25 * exp(-pow(max(l3, 0.0) / 0.46, 1.7)); } }
+            vig = mix(1.0, 0.22 + 1.75 * st_, u_slot == 1 ? 0.34 : 0.45 + 0.35 * smoothstep(0.15, 0.85, ly)) * pow(smoothstep(u_slot == 1 ? 1.55 : 1.40, u_slot == 1 ? 0.72 : 0.62, ly + (u_slot == 1 ? 0.38 : 0.50) * Fbm(vec3(y * (u_slot == 1 ? 1.9 : 1.1), c0.z * 0.5) + u_seed, 7, 0.60)), 1.1) * smoothstep(u_slot == 1 ? 1.28 : 1.05, u_slot == 1 ? 0.55 : 0.66, (u_slot == 1 ? length(c0.xy) : pow(dot(c0.xy * c0.xy, c0.xy * c0.xy), 0.25)) + (u_slot == 1 ? 0.62 : 0.30) * N(vec3(c0.xy * 1.4, c0.z) + u_seed + 4.0) + 0.12 * N(c0 * 5.0 + u_seed));
+            if (u_slot == 1) { float k1 = Ridge(vec3(c0.x * 6.0, c0.y * 2.2, c0.z * 2.0) + 0.5 * N3(c0 * 3.0 + u_seed) + u_seed + 9.0, 6); vig *= 0.92 + 0.8 * k1 * k1 + 0.35 * Fbm(c0 * 3.4 + u_seed + 2.0, 6, 0.6); vig = max(vig, 0.0); }
+            if (Gold()) { float l3 = length(y * vec2(1.0, 0.80) - vec2(0.02, 0.0)) + 0.42 * Fbm(vec3(y * 1.7, c0.z * 0.6) + u_seed + 7.0, 6, 0.62) + 0.16 * (0.45 - st_); vig *= 1.30 * exp(-pow(max(l3, 0.0) / 0.80, 2.4)); } }
+        if (u_slot == 2 || u_slot == 4 || u_slot == 23) {
+            // Орион, Киль, Тройная: линии слоями по удалению от горячих звёзд - кислород, водород, сера с азотом
+            vec3 l_ = v.rgb * v.rgb * v.rgb, w_ = N3(c0 * 1.7 + u_seed + 5.0); float L_ = dot(l_, vec3(0.35, 0.45, 0.20));
+            float x_ = length((c0 - Star(0)) * vec3(1.0, 1.0, 0.6)) + 0.30 * w_.x + 0.13 * N(c0 * 5.0 + u_seed) + 0.05 * N(c0 * 14.0 + u_seed);
+            vec3 ln = mix(vec3(0.52, 1.10, 1.22), vec3(1.72, 0.52, 0.72), smoothstep(0.16, 0.44, x_)); ln = mix(ln, vec3(1.75, 0.62, 0.30), smoothstep(0.62, 1.02, x_));
+            l_ = mix(l_, L_ * ln, u_slot == 23 ? 0.30 : 0.45);
+            // к Тройной с севера примыкает облако пыли без ионизации: оно лишь отражает голубой свет
+            if (u_slot == 23) l_ = mix(l_, L_ * vec3(0.46, 0.86, 1.75), 0.80 * smoothstep(0.52, 0.18, length(c0.xy - vec2(-0.30, -0.60)) + 0.22 * w_.y + 0.10 * N(c0 * 5.0 + u_seed + 3.0)));
+            v.rgb = pow(l_, vec3(1.0 / 3.0));
+        }
         if (u_slot == 28) { vec2 y = c0.xy / (1.0 + c0.z / u_dist); vig = smoothstep(1.40, 0.55, length(y) + 0.45 * Fbm(vec3(y * 1.4, c0.z) + u_seed, 6, 0.6)); }
         if (u_slot == 5) {
             // полость Улитки прозрачная: светится стенка, а в середине только редкие пряди

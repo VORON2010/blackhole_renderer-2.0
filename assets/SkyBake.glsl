@@ -149,14 +149,14 @@ vec4 DeepSpace(vec3 d, vec3 sd, vec3 gC, vec3 gN, vec3 gE) {
     float lay = exp(-Sq((b + 0.020 + 0.030 * w2.x) / (0.075 + 0.022 * w.y)));
     float tau = 1.75 * lay * exp(2.1 * dk + 1.0 * dk2) + 0.55 * exp(-Sq(b / 0.20)) * exp(2.6 * dk + 1.2 * dk2);
     vec3 T = exp(-tau * mix(vec3(0.42, 0.90, 1.75), vec3(0.50, 0.88, 1.35), smoothstep(-0.3, 0.4, w.x + 0.6 * w2.y)));
-    vec3 col = tint * 0.120 * disk * (0.16 + 1.15 * cloud * cloud) * exp(0.45 * mid) * T;
+    vec3 col = tint * 0.175 * disk * (0.16 + 1.15 * cloud * cloud) * exp(0.45 * mid) * T;
     col += vec3(0.66, 0.55, 0.40) * 0.0032 * halo * exp(1.1 * cl) * T;
     // сама пыль чуть подсвечена звёздами вокруг: оттенок от охры до тёмно-красного
     vec3 dc = mix(vec3(0.024, 0.0085, 0.0030), vec3(0.026, 0.0150, 0.0075), smoothstep(-0.35, 0.45, dk2 + 0.6 * w2.z));
     col += dc * (1.0 - exp(-0.8 * tau)) * exp(-Sq(b / 0.15)) * (0.10 + 0.90 * far_) * exp(1.1 * dk2 - 0.9 * dk) * 0.66;
     // цветные пятна: еле заметные и рваные
     float p1 = smoothstep(0.08, 0.75, N(d * 2.3 + sd + 60.0) + 0.5 * cl), p2 = smoothstep(0.10, 0.75, N(d * 2.6 + sd + 83.0) + 0.5 * mid), p3 = smoothstep(0.15, 0.75, N(d * 2.0 + sd + 97.0) + 0.5 * cl);
-    col += (vec3(0.060, 0.014, 0.007) * p1 + vec3(0.004, 0.022, 0.025) * p2 + vec3(0.010, 0.013, 0.030) * p3) * (0.30 + 0.7 * halo) * exp(0.9 * cl) * T * 0.17;
+    col += (vec3(0.060, 0.014, 0.007) * p1 + vec3(0.004, 0.022, 0.025) * p2 + vec3(0.010, 0.013, 0.030) * p3) * (0.45 + 0.7 * halo) * exp(1.2 * cl) * T * 0.52;
     float vis = clamp((0.05 + 0.07 * halo + 0.20 * disk * (0.4 + cloud)) * exp(0.8 * cl), 0.0, 0.45) * dot(T, vec3(0.35, 0.40, 0.25));
     // шаровые скопления: первое - недалеко от того места, куда смотрит камера вначале
     for (int k = 0; k < 3; k++) {
@@ -167,7 +167,7 @@ vec4 DeepSpace(vec3 d, vec3 sd, vec3 gC, vec3 gN, vec3 gE) {
         col += gold * (0.16 * pow(pr, 1.5) + 0.012 * pr) * mix(vec3(1.0), T, 0.85); vis = max(vis, clamp(1.25 * pow(pr, 0.62), 0.0, 1.0) * mix(1.0, T.g, 0.9));
     }
     // области водорода
-    for (int k = 0; k < min(u_k, 4); k++) {
+    for (int k = 0; k < min(u_k, 7); k++) {
         float fk = float(k); vec3 h = H3(vec3(fk + 2.0, u_seed + 5.0, 3.0)), h2 = H3(vec3(u_seed + 1.0, fk + 8.0, 6.0));
         float lo_ = k == 0 ? 0.62 : 2.39996 * fk + 0.8 * h.x + 0.7 * u_seed, z = k == 0 ? 0.30 : (h.y - 0.5) * 0.9;
         vec3 c = normalize((gC * cos(lo_) + gE * sin(lo_)) * sqrt(1.0 - z * z) + gN * z); float R = k == 0 ? 0.50 : 0.17 + 0.20 * h.z, ca = dot(d, c);
@@ -192,11 +192,11 @@ vec4 DeepSpace(vec3 d, vec3 sd, vec3 gC, vec3 gN, vec3 gE) {
         if (k == 3) { red = mix(vec3(0.70, 0.08, 0.30), vec3(1.00, 0.34, 0.56), smoothstep(0.35, 0.95, f1 + 0.5 * cb)); lil = vec3(0.52, 0.46, 0.95); }
         if (k == 4) { red = mix(vec3(0.05, 0.42, 0.46), vec3(0.28, 0.78, 0.74), smoothstep(0.35, 0.95, f1 + 0.5 * cb)); lil = vec3(0.90, 0.42, 0.40); }
         vec3 E = red * web * env * hole * 0.62 + mix(red, lil, 0.35 + 0.65 * core) * wall * (0.25 + 1.3 * f1) * (0.25 + core) * env * 0.38 + lil * core * hole * (0.20 + 0.9 * f2) * exp(0.8 * cb) * 0.36;
-        float du = env * (1.6 * smoothstep(0.1, 0.9, cb) * f1 + 0.5 * web) * hole; float br = k == 0 ? 0.13 : 0.06 + 0.09 * h2.z;
+        float du = env * (1.6 * smoothstep(0.1, 0.9, cb) * f1 + 0.5 * web) * hole; float br = k == 0 ? 0.20 : 0.12 + 0.14 * h2.z;
         col = col * exp(-du * vec3(0.7, 1.1, 1.5)) + E * br; vis = clamp(vis * exp(-0.9 * du) + 0.25 * core, 0.0, 1.0);
     }
     float m = max(col.r, max(col.g, col.b)); col *= (1.0 - exp(-m * 1.5)) / max(m * 1.5, 1e-5) * 1.35;
-    m = dot(col, vec3(0.35, 0.40, 0.25)); col = max(mix(vec3(m), col, 1.10), 0.0) * pow(clamp(m / 0.012, 0.0, 1.0), 0.50);
+    m = dot(col, vec3(0.35, 0.40, 0.25)); col = max(mix(vec3(m), col, 1.22), 0.0) * pow(clamp(m / 0.012, 0.0, 1.0), 0.50);
     // за Гомункулом тёмное облако: на снимках он висит почти на чёрном
     float ek = acos(clamp(dot(d, normalize(gC * 0.302 - gE * 0.953 - gN * 0.011)), -1.0, 1.0)), dkc = smoothstep(0.35, 1.05, ek + 0.16 * w2.x);
     return vec4(col * mix(0.10, 1.0, dkc), vis * mix(0.45, 1.0, dkc));

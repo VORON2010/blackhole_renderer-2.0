@@ -1978,6 +1978,10 @@ vec4 DiskColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 l
         // шаг выборки в объёме: x1.8 почти не меняет картинку (фаза шага случайная и
         // кадры накапливаются), а стоит вдвое дешевле; ползунок качества его уменьшает
         StepSize = max(0.01, StepSize * VOLUME_STEP_SCALE); 
+        {   // над диском, под ним и за краем пусто: идём сразу несколькими шагами, фаза шага та же
+            float void_ = max((abs(CurrentPos.y) - 1.5 * (Thin + max(0.0, length(CurrentPos.xz) - 3.0) * Hopper)) / (1.0 + 1.5 * Hopper), DistanceToBlackHole - OuterRadius - 0.6);
+            StepSize *= max(1.0, floor(0.95 * void_ / StepSize));
+        }
 
         float DistToNextSample = RayMarchPhase * StepSize;
         float NextTarget = min(TotalDist, TraveledDist + DistToNextSample);
@@ -2216,6 +2220,13 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
         float Dens = max(0.0, Shape(Eff, 4.0, 0.9));
         float Thick = 0.5 * Thin * Dens;
         if (abs(y) >= Thick) continue;
+#ifdef g_diskMode
+        // верх диска - не гладкая крышка, а гряды облаков разной высоты
+        float wp = 0.007 * g_diskPhase + 2.0 * log(r); vec2 pp_ = vec2(p.x * cos(wp) - p.z * sin(wp), p.x * sin(wp) + p.z * cos(wp)) / r;
+        float hill = PerlinNoise(vec3(pp_ * 1.7, 8.0 * log(r))), hillIn = PerlinNoise(vec3(pp_ * 1.7, 8.0 * log(r) - 0.45));
+        Thick *= mix(1.0, 0.80 + 0.45 * hill, smoothstep(0.05, 0.20, r / Rout));
+        if (abs(y) >= Thick) continue;
+#endif
         float Mix = 1.0 - abs(y) / Thick;
         Dens *= 0.7 * Mix * Dens;
 
@@ -2249,7 +2260,7 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
         float fpx = gJetPix * length(p - gJetCam) / r;
         float f1 = PerlinNoise(vec3(sd * 5.0, 11.0 * log(r) + 0.02 * y)), f2 = PerlinNoise(vec3(sd * 11.0 + 7.0, 27.0 * log(r)));
         float fib = exp(-f1 * f1 / 0.030) * smoothstep(0.030, 0.012, fpx) + 0.7 * exp(-f2 * f2 / 0.035) * smoothstep(0.012, 0.005, fpx);
-        n *= mix(1.0, 0.55 + 1.05 * fib, smoothstep(0.03, 0.15, r / Rout));
+        n *= mix(1.0, 0.62 + 1.35 * fib, smoothstep(0.03, 0.15, r / Rout));
 #endif
         float al = n * Dens * Dens / 0.3 * exp(-3.2 * smoothstep(0.30, 0.75, r / Rout));      // самый край прозрачный, иначе на светлом небе виден чёрным силуэтом
 
@@ -2261,13 +2272,26 @@ vec4 QuasarDisk(vec4 Base, vec4 X, vec4 LastX, vec4 P, vec4 LastP, float E, floa
         float g = 1.0 / max(ut * (E - Om * (-p.x * SP.z + p.z * SP.x)), 1e-3);
         g = clamp(g, 0.05, 4.0);
         // 20 эддингтоновских темпов, 1.5e7 масс Солнца: внутри десятки тысяч градусов
-        float T = 9.2e4 * pow(pow(ir, 3.0) * max(1.0 - sqrt(Rin * ir), 1e-6), 0.25);
+        float T = 1.05e5 * pow(pow(ir, 3.0) * max(1.0 - sqrt(Rin * ir), 1e-6), 0.25);
+#ifdef g_diskMode
+        T *= pow(max(r / 18.0, 1.0), 0.07);        // дальше от дыры газ греет уже свет самого ядра: спад положе, r^-1/2
+#endif
         if (T > 1000.0) T = max(1000.0, T * g * g * g);
         float br = 0.7 * exp(-(r - Rin) / (0.12 * (Rout * 0.9 - Rin)));
 #ifdef g_diskMode
         br *= mix(0.26, 1.0, smoothstep(1.5 * Rin, 0.17 * Rout, r));      // выдержка по середине диска: у дыры не выгорает, виден тёмный силуэт
 #endif
-        col *= br * KelvinToRgb(T) * DopplerRoll(clamp(g * g * g * g, 0.08, 2.4)) * g_iDiskColor * gDiskTint * DopplerTint(g);
+        col *= br * KelvinToRgb(T) * DopplerRoll(clamp(g * g * g * g, g_diskMode == 1 ? 0.30 : 0.08, 2.4)) * g_iDiskColor * gDiskTint * DopplerTint(g);
+#ifdef g_diskMode
+        {
+            // свет ядра падает на гряды вскользь: склон к ядру ярче, за гребнем лежит тень,
+            // а тонкий газ у самой кромки просвечивает бело-голубым
+            float far_ = smoothstep(0.06, 0.22, r / Rout), big_ = PerlinNoise(vec3(pp_ * 1.1 + 4.0, 3.4 * log(r))) - PerlinNoise(vec3(pp_ * 1.1 + 4.0, 3.4 * log(r) - 0.50)), sl = clamp(1.0 + 1.9 * (hill - hillIn) + 1.9 * big_, 0.45, 2.2);
+            col *= mix(1.0, sl, far_) * mix(1.15, 2.1, smoothstep(0.05, 0.30, r / Rout));      // накал: белая середина, дальше золото, а не розовый
+            float edge_ = pow(1.0 - Mix, 2.0) * n * Dens;
+            col += vec3(0.62, 0.78, 1.25) * edge_ * br * 1.6 * sl * far_ * exp(-3.0 * r / Rout) * g_iDiskColor;
+        }
+#endif
         float sparse = clamp(Rout / 100.0 - 1.0, 0.0, 1.0), inr = clamp((r - 18.0) * 0.3, 0.0, 1.0);
         al *= 0.5 * mix(inr, 1.0, 0.5 + 0.5 * sparse);
         col *= mix(inr, 1.0, 0.64 + 0.36 * sparse);
@@ -2478,6 +2502,10 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
         // шаг выборки в объёме: x1.8 почти не меняет картинку (фаза шага случайная и
         // кадры накапливаются), а стоит вдвое дешевле; ползунок качества его уменьшает
         StepSize = max(0.01, StepSize * VOLUME_STEP_SCALE); 
+        if (g_jetMode == 0) {   // мимо струй - тоже несколькими шагами
+            float jk_ = 0.45 * max(iJetWidth, 1.0);
+            StepSize *= max(1.0, floor(0.95 * (length(CurrentPos.xz) - 2.3 * InterRadius * max(iJetWidth, 1.0) - jk_ * abs(CurrentPos.y)) / (1.0 + jk_) / StepSize));
+        }
 
         // внутри струи шаг не больше трети её ширины, иначе стенки и волокна рассыпаются
         float JetR0 = InterRadius;
@@ -2552,9 +2580,13 @@ vec4 JetColor(vec4 BaseColor, vec4 RayPos, vec4 LastRayPos, vec4 iP_cov, vec4 la
                 
                 if (E_emit <= 0.0) AccumColor.rgb = vec3(max(max(AccumColor.r, AccumColor.g), AccumColor.b) + min(min(AccumColor.r, AccumColor.g), AccumColor.b)) - AccumColor.rgb;
 
-                // дальняя струя квазара просвечивает сквозь диск: у центра еле-еле, к краю всё сильнее - без среза по кромке
+                // дальнюю струю квазара диск закрывает целиком; из-за рваной кромки она выходит постепенно
                 float JetTr = 1.0 - CurrentResult.a, JetRd = JetReddening;
-                if (g_diskMode == 1 && PosY * gJetCam.y < 0.0) { float jz = abs(PosY) / OuterRadius; JetTr = max(JetTr, 0.97 * smoothstep(-0.30, 0.20, jz)); JetRd *= 0.25; }
+                if (g_diskMode == 1 && PosY * gJetCam.y < 0.0) {
+                    // где прямая от камеры к струе пересекает плоскость диска
+                    vec3 jc = mix(gJetCam, SamplePos, gJetCam.y / (gJetCam.y - PosY)); float jl = length(jc.xz) / OuterRadius;
+                    JetTr *= mix(0.004, 1.0, smoothstep(0.36, 0.60, jl + 0.16 * PerlinNoise(vec3(jc.xz / OuterRadius * 7.0, 3.0))));
+                }
                 float aR = 1.0; float aG = 1.0 + JetRd * 2.0; float aB = 1.0 + JetRd * 5.0;
                 float Denominator = AccumColor.r * pow(JetTr, aR) + AccumColor.g * pow(JetTr, aG) + AccumColor.b * pow(JetTr, aB);
                 if (Denominator > 0.000001) {
@@ -3767,7 +3799,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
         if (Count > 0 && CurrentDr * LastDr < 0.0) RadialTurningCounts++;
         if (Count==0) lastR = geo.r;
 
-        if (!bNoHole) {
+        if (!bNoHole && geo.r < 6.0) {      // дальше от дыры обе записи координат одинаково хороши
             vec4 P_contra = RaiseIndex(P_cov, geo); float current_Sum = dot(abs(P_contra), vec4(1.0));
             vec4 test_X = X; vec4 test_P = P_cov; transformKerrSchild_YSpin(test_X, CurrentUniverseSign, test_P, CONST_M, PhysicalSpinA, PhysicalQ, isoutgoing);
             KerrGeometry test_geo; ComputeGeometryScalars(test_X.xyz, PhysicalSpinA, PhysicalQ, GravityFade, CurrentUniverseSign, !isoutgoing, test_geo);
@@ -3802,7 +3834,7 @@ TraceResult TraceRay(vec2 FragUv, vec2 Resolution, mat4 iInverseCamRot, vec4 iBl
             vec3 l2; float f2, r2; Bh2Terms(X.xyz, 1.0, l2, f2, r2);
             if (r2 < g_bh2Horizon * 1.01) { bShouldContinueMarchRay = false; bWaitCalBack = false; Result.a = 1.0; break; }
             // шаг не больше доли расстояния до второй дыры, иначе луч проскакивает её линзу
-            dLambda = min(dLambda, 0.12 * max(r2 - 0.75 * g_bh2Horizon, 0.05) / (length(k1.X.xyz) + 1e-9));
+            dLambda = min(dLambda, mix(0.12, 0.30, smoothstep(4.0, 16.0, r2 / g_bh2Horizon)) * max(r2 - 0.75 * g_bh2Horizon, 0.05) / (length(k1.X.xyz) + 1e-9));
         }
         // у тел шаг - доля расстояния до центра: иначе луч проскакивает линзу,
         // лучи пульсара и свечение
@@ -4249,10 +4281,17 @@ bool BadFloat4(vec4 v) {
     return any(equal(b, uvec4(0x7F800000u)));
 }
 
+// сдвиг начала луча. Обычно узор меняется каждый кадр; при записи ролика проходы делят шаг поровну
+float RayJitter(vec2 p) {
+    float f = g_accum.x > 0.0 ? 0.0 : float(iFrame % 64);
+    float j = fract(52.9829189 * fract(dot(p + 5.588238 * f, vec2(0.06711056, 0.00583715))));
+    return g_accum.x > 0.0 ? fract(j + 0.61803399 / g_accum.x) : j;
+}
+
 void mainImage( out vec4 FragColor, in vec2 FragCoord )
 {
     vec2 iResolution = iResolution.xy;
-    vec2 Uv = FragCoord.xy / iResolution.xy;
+    vec2 Uv = (FragCoord.xy + g_accum.yz) / iResolution.xy;      // при записи ролика луч ходит внутри пикселя: сглаживание
 
 
     int iBufWidth = int(iResolution.x);
@@ -4357,14 +4396,16 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
             vec3 st = max(gSkyStars, 0.0);
             Points = 4.0 * pow(st, vec3(2.2));
             // галактики и туманности в пространстве: фон за ними гаснет в их пыли
+#ifndef FAR_VOLUMES
             if (g_volN > 0 && g_skyMode == 0 && !OtherUniverse && length(CurrentDir) > 0.5) {
                 vec3 VE, VT, VS;
-                float jit = fract(52.9829189 * fract(dot(FragCoord.xy + 5.588238 * float(iFrame % 64), vec2(0.06711056, 0.00583715))));      // узор каждый кадр сдвигается и усредняется, штриховки не видно
+                float jit = RayJitter(FragCoord.xy);      // узор каждый кадр сдвигается и усредняется, штриховки не видно
                 DeepSky(CamPosWorld, normalize(CurrentDir), gPixAng, jit, VE, VT, VS);
                 gVolSeen = smoothstep(0.02, 0.15, 1.0 - min(VT.r, min(VT.g, VT.b)) + dot(VE, vec3(0.5)));
                 Bg.rgb = Bg.rgb * VT + VE * g_skyExposure * Trv;
                 Points = Points * VT + VS;
             }
+#endif
             FinalColor.rgb += Bg.rgb * (film ? g_filmB.z : 1.0);            // выдержка под яркий диск: фон темнее
             Points *= Trv;
         }
@@ -4375,7 +4416,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
             bool esc = length(CurrentDir) > 0.5;
             vec3 ld = esc ? normalize(CurrentDir) : normalize(CamRotMat * FragUvToDir(Uv + 0.5 * Jitter, tan(iFovRadians / 2.0), iResolution));
             float lt = gHitBody >= 0 ? gHitDist : (esc ? 1e9 : length(CamPosWorld - g_shellA.xyz));
-            vec4 sh = LifeShell(CamPosWorld, ld, lt, fract(52.9829189 * fract(dot(FragCoord.xy + 5.588238 * float(iFrame % 64), vec2(0.06711056, 0.00583715)))));
+            vec4 sh = LifeShell(CamPosWorld, ld, lt, RayJitter(FragCoord.xy));
             if (!esc && gHitBody < 0) sh.rgb *= 0.22;          // перед тенью только ближняя стенка, тень остаётся тёмной
             FinalColor.rgb = FinalColor.rgb * sh.a + sh.rgb;
             Points *= sh.a;
@@ -4425,6 +4466,7 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     if (gHitBody < 0) bw = min(bw, mix(bw, 0.12, gVolSeen * clamp(1.0 - g_camMoving, 0.0, 1.0)));
     if (g_diskMode == 1 && g_bhOn > 0.5) bw = min(bw, mix(bw, 0.16, clamp(1.0 - g_camMoving, 0.0, 1.0)));      // струи квазара: зерно выборки уходит за десяток кадров
     if (g_camMoving > 1.2) bw = 1.0;
+    if (g_accum.x > 0.0) bw = g_accum.x;                          // запись: ровное среднее по проходам, прошлый кадр не нужен
     // слой точек: своя история, в альфе - где поверхность тела
     vec4 PrevL = iFrame > 0 ? texelFetch(g_layerTex, ivec2(FragCoord.xy), 0) : vec4(0.0);
     gLayer = vec4(min(max(Points, 0.0), vec3(4000.0)), gHitBody >= 0 ? 1.0 : 0.0);
@@ -4432,6 +4474,6 @@ void mainImage( out vec4 FragColor, in vec2 FragCoord )
     if (BadFloat4(PrevL)) PrevL = gLayer;
     // точки ярче кадра в тысячи раз: при долгом накоплении след звезды с прошлого места
     // висел белым обломком. Поэтому их копим коротко
-    gLayer = mix(PrevL, gLayer, max(bw, g_camMoving > 0.5 ? 1.0 : 0.5));
+    gLayer = mix(PrevL, gLayer, g_accum.x > 0.0 ? bw : max(bw, g_camMoving > 0.5 ? 1.0 : 0.5));
     FragColor = bw * FinalColor + (1.0 - bw) * PrevColor;
 }

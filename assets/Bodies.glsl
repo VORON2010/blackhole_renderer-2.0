@@ -1485,7 +1485,7 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     // запечённая карта (процедурные планеты, PlanetBake.glsl)
     float slot = g_bodyK[i].x;
     bool baked = slot > -0.5;
-    bool gasB = look == 15 || look == 16 || look == 30 || look == 29;
+    bool gasB = gasL || look == 29;
     if (baked) {
         float blod = log2(max(fp / (6.2831853 / 4096.0), 1e-3));
         vec4 ta = textureLod(g_bakeAlb, vec3(uv, slot), blod);
@@ -1504,6 +1504,9 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
             float glw = textureLod(g_bakeRel, vec3(uv, slot), max(blod + 2.0, 4.0)).a, g2_ = textureLod(g_bakeRel, vec3(uv, slot), max(blod + 3.0, 6.0)).a;
             em = (hot * smoothstep(0.02, 0.10, melt) + vec3(0.42, 0.075, 0.010) * (0.75 * glw + 0.85 * g2_) * (0.45 + 9.0 * dot(alb, vec3(0.3333)))) * dot(E, vec3(0.3333)) * 0.40;
             alb *= 1.0 - 0.6 * melt;
+        } else if (gasB) {
+            // верх облаков неровный: гребни и борозды вдоль течения
+            nN = TiltNormal(n, S, ReliefSlope(tr.rg));
         } else {
             // вблизи карта крупнее пикселя: край воды ломаем мелким шумом, иначе ступеньки
             float wn = GFbmL(q * 2600.0 + SeedOff(sd), 4, fp * 2600.0) * clamp(-blod * 0.5, 0.0, 1.0);
@@ -1674,20 +1677,20 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
     }
     // запечь ещё не успели или не хватило места: берём карту похожей планеты
     else alb = textureLod(g_planets, vec3(uv, float(PlanetLayer(look == 15 ? 3 : (look == 16 || look == 30 ? 5 : 1)))), lod).rgb;
-    if (gasL && mag > 0.0) {
+    if (gasL && look != 5 && mag > 0.0) {
         // Облака гиганта мельче снимка: клубы, вытянутые ветром вдоль широты и закрученные
         // вихрями. Светлые верхушки белее, просветы между ними гуще цветом.
         // Где-то струи ровные, где-то клубится (calm): без этого узор одинаковый, как обои.
         bool jup = look == 3 || look == 15;
-        float sq = jup ? 3.2 : 7.0;
+        float sq = baked ? 9.0 : (jup ? 3.2 : 7.0);      // у готовой карты своя мелочь есть: здесь только тонкие нити
         vec3 pt = PlanetGasPt(i, q), of = SeedOff(sd + float(look));
         float calm = smoothstep(-0.25, 0.45, GNoise(pt * vec3(11.0, 45.0, 11.0) + of) + 0.5 * GNoise(pt * vec3(37.0, 130.0, 37.0) + of));
         vec3 g0 = pt * vec3(46.0, 46.0 * sq, 46.0) + of;
         g0 = GWarp(g0, (jup ? 0.75 : 0.25) * calm);
-        float nn = GFbmL(g0, 9, fp * 46.0 * sq) * (jup ? 1.15 : 0.34) * mix(0.45, 1.25, calm) * mag;
+        float nn = GFbmL(g0, 9, fp * 46.0 * sq) * (baked ? 0.16 : (jup ? 1.15 : 0.34)) * mix(0.45, 1.25, calm) * mag;
         // тонкие струи вдоль широты: вблизи пояс - не ровная заливка, а десятки полос
         float yb = pt.y + 0.0016 * GNoise(pt * vec3(24.0, 90.0, 24.0) + of + 9.0) + 0.0005 * nn;
-        nn += mag * (jup ? 0.34 : 0.50) * GFbmL(vec3(of.x + 0.6 * pt.x, yb * 85.0, of.z + 0.6 * pt.z), 6, fp * 85.0);
+        nn += mag * (baked ? 0.12 : (jup ? 0.34 : 0.50)) * GFbmL(vec3(of.x + 0.6 * pt.x, yb * 85.0, of.z + 0.6 * pt.z), 6, fp * 85.0);
         float La = dot(alb, vec3(0.3, 0.55, 0.15));
         alb = mix(alb, vec3(La) * vec3(1.05, 1.0, 0.92), clamp(nn * 0.8, 0.0, 0.45)) * clamp(1.0 + 0.85 * nn, 0.6, 1.4);
     }
@@ -1723,6 +1726,8 @@ vec3 PlanetSurface(int i, vec3 p, vec3 n, vec3 V, Atm A, vec3 Tv) {
         diff *= 1.0 + 0.3 * pow(max(dot(V, Ldir), 0.0), 40.0);
     } else if (giant) {
         diff = pow(max(mus, 0.0), 1.1) * pow(max(mu, 0.05), 0.12);
+        // бок гребня к звезде светлее, от неё - в тени; под низким солнцем рельеф виднее
+        if (baked) diff *= clamp(1.0 + 1.25 * (muN0 - mu0) / (max(mu0, 0.0) + 0.30), 0.30, 1.75);
     } else diff = musN;
     // рассеянный свет неба на дневной стороне
     vec3 sky = A.on > 0.5 ? (1.0 - exp(-(A.bR * A.hR + A.bMs * A.hM))) * 0.35 * smoothstep(-0.15, 0.3, mu0) : vec3(0.0);
