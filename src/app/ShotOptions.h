@@ -24,8 +24,12 @@ struct ShotOptions {
     int enterAtFrame = 0;
     int holdKeyFrom = 0;             // тест: с этого кадра держим W (проверка стен за сингулярностью)
 
+    float seqFps = 30.0f;            // --fps: шаг времени между кадрами серии
     std::string seqDir;              // --seq: записать кадры подряд (для роликов)
+    int seqAccum = 1;                // --accum: сколько проходов усреднять в одном кадре серии
     int seqWarm = 20;
+    int SeqPass(int frame) const { return !seqDir.empty() && frame >= seqWarm ? (frame - seqWarm) % seqAccum : 0; }
+    int SeqIndex(int frame) const { return frame >= seqWarm ? (frame - seqWarm) / seqAccum : 0; }
     // --gallery DIR: снимки всех планет случайных систем подряд за один запуск
     // (шейдер компилируется один раз); --gn - сколько систем, --gseed - первое семя
     std::string galleryDir;

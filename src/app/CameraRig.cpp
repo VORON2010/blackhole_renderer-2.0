@@ -44,6 +44,13 @@ bool CameraRig::LoadPath(const char* path) {
     return camKeys.size() >= 1;
 }
 
+void CameraRig::SetPathBase(const float c[3], const float o[3]) {
+    const float R = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]), h = std::fmax(std::sqrt(o[0] * o[0] + o[2] * o[2]), 1e-3f);
+    const float x[3] = {o[2] / h, 0.0f, -o[0] / h}, z[3] = {o[0] / R, o[1] / R, o[2] / R};
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    for (int j = 0; j < 3; j++) { pathC[j] = c[j]; pathX[j] = x[j] * R; pathY[j] = y[j] * R; pathZ[j] = z[j] * R; }
+}
+
 void CameraRig::ApplyPath(float t) {
     // Катмулл-Ром по ключам: и позиция, и точка взгляда
     const int n = (int)camKeys.size();
@@ -62,8 +69,13 @@ void CameraRig::ApplyPath(float t) {
         p[j] = cr(k0.p[j], k1.p[j], k2.p[j], k3.p[j]);
         l[j] = cr(k0.l[j], k1.l[j], k2.l[j], k3.l[j]);
     }
+    float wp[3], wl[3];
+    for (int j = 0; j < 3; j++) {
+        wp[j] = pathC[j] + pathX[j] * p[0] + pathY[j] * p[1] + pathZ[j] * p[2];
+        wl[j] = pathC[j] + pathX[j] * l[0] + pathY[j] * l[1] + pathZ[j] * l[2];
+    }
     float s = u * u * (3.0f - 2.0f * u);
     float roll = k1.roll + (k2.roll - k1.roll) * s;
     if (k1.fov > 0 && k2.fov > 0) state.fovDeg = k1.fov + (k2.fov - k1.fov) * s;
-    Place(p, l, roll * 0.01745329f);
+    Place(wp, wl, roll * 0.01745329f);
 }

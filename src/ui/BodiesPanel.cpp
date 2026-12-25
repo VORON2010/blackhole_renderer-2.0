@@ -27,7 +27,7 @@ static void JdToDate(double jd, int& d, int& m, int& y, int& hh, int& mm) {
 
 // Раздел «Звёзды и пульсары»: готовые сцены, добавить тело, правка выбранного.
 void BodiesPanel::Draw(SimulationState& state) {
-    if (!ImGui::CollapsingHeader(u8"Звёзды, планеты и пульсары", state.bodies.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!ImGui::CollapsingHeader(u8"Звёзды, планеты и пульсары", ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::Checkbox(u8"Чёрная дыра в сцене", &state.bhOn);
     ImGui::TextDisabled(u8"Готовые сцены:");
     for (int k = 0; k <= bodies::kPresets; k++) {

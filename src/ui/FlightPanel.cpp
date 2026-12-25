@@ -42,8 +42,8 @@ void FlightPanel::Draw(SimulationState& state) {
         ImGui::Checkbox(u8"Карта (M)", &state.showMap);
 
         ImGui::Separator();
-        ImGui::Text(u8"Кинематографическая камера");
-        if (ImGui::Button(u8"Сохранить кадр (Keyframe)")) {
+        ImGui::Text(u8"Пролёт по точкам");
+        if (ImGui::Button(u8"Запомнить точку")) {
             Keyframe kf;
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fboB_id);
             float camData[4];
@@ -68,16 +68,16 @@ void FlightPanel::Draw(SimulationState& state) {
         ImGui::SameLine();
         if (ImGui::Button(u8"Очистить")) { state.keyframes.clear(); state.playCinematic = false; state.forceCamPos = false; }
 
-        ImGui::SliderFloat(u8"Скорость", &state.cinematicSpeed, 0.1f, 5.0f);
+        ImGui::SliderFloat(u8"Скорость пролёта", &state.cinematicSpeed, 0.1f, 5.0f);
 
         if (state.keyframes.size() >= 2) {
-            if (ImGui::Button(state.playCinematic ? u8"Стоп" : u8"PLAY (Синематик)")) {
+            if (ImGui::Button(state.playCinematic ? u8"Стоп" : u8"Пуск")) {
                 state.playCinematic = !state.playCinematic;
                 state.cinematicTime = 0.0f;
                 state.forceCamPos = state.playCinematic;
             }
         }
-        ImGui::Text(u8"Ключевых кадров: %d", (int)state.keyframes.size());
-        ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), u8"Хоткеи: F6 (добавить), F7 (старт/стоп)");
+        ImGui::Text(u8"Точек: %d", (int)state.keyframes.size());
+        ImGui::TextDisabled(u8"F6 - точка, F7 - пуск и стоп");
     }
 }

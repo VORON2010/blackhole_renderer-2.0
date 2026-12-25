@@ -190,7 +190,15 @@ void Renderer::bindUniforms(GLuint prog, int w, int h, float time, float dt, int
     glUniform1i(glGetUniformLocation(prog, "g_interior"), state.interiorMode);
     glUniform1i(glGetUniformLocation(prog, "g_fracDims"), state.fracDims);
     glUniform1f(glGetUniformLocation(prog, "g_camMoving"), state.camMoving);
+    {
+        // проход k из n: вес 1/(k+1), сдвиг внутри пикселя по последовательности R2
+        const int k = state.accumPass;
+        const float a = k * 0.7548777f, b = k * 0.5698403f;
+        glUniform3f(glGetUniformLocation(prog, "g_accum"), k >= 0 ? 1.0f / (k + 1) : 0.0f,
+                    k > 0 ? a - std::floor(a) - 0.5f : 0.0f, k > 0 ? b - std::floor(b) - 0.5f : 0.0f);
+    }
 
+    glUniform1i(glGetUniformLocation(prog, "g_helixKnots"), state.helixKnots ? 1 : 0);
     glUniform1f(glGetUniformLocation(prog, "g_moveSpeed"), state.camSpeedEff);
     glUniform1f(glGetUniformLocation(prog, "g_chromAb"), state.chromAb);
     glUniform1i(glGetUniformLocation(prog, "g_thermalMode"), state.thermalMode ? 1 : 0);
@@ -394,6 +402,7 @@ void Renderer::TrackCamera(SimulationState& state) {
     // скачок (телепорт, резкий разворот): прошлые кадры не смешиваем вовсе, иначе старый вид просвечивает
     if (df > 0.02f || dp > 0.0025f * (r2 + 100.0f)) m = 2.0f;
     state.camMoving = m > state.camMoving ? m : state.camMoving * 0.85f;   // после остановки - плавно к накоплению
+    if (state.accumPass >= 0) state.camMoving = 0.0f;
 }
 
 void Renderer::UploadTdeGas() {

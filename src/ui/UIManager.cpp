@@ -45,7 +45,7 @@ void UIManager::Init(GLFWwindow* window) {
     ImGui_ImplOpenGL3_Init("#version 330");
 
     // Тёмно-серая тема в духе Blender: ровные плоскости, тонкие границы, один
-    // приглушённый синий для активного - без свечения и ярких акцентов.
+    // песочный тон для активного - без свечения и ярких акцентов.
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding = 4.0f;
     style.ChildRounding = 3.0f;
@@ -67,8 +67,8 @@ void UIManager::Init(GLFWwindow* window) {
     style.TabBorderSize = 0.0f;
 
     ImVec4* c = style.Colors;
-    auto g = [](float v, float a = 1.0f) { return ImVec4(v, v, v * 1.04f, a); };
-    const ImVec4 acc(0.30f, 0.45f, 0.64f, 1.0f), accHi(0.38f, 0.54f, 0.74f, 1.0f);
+    auto g = [](float v, float a = 1.0f) { return ImVec4(v * 1.01f, v, v * 0.975f, a); };
+    const ImVec4 acc(0.52f, 0.43f, 0.30f, 1.0f), accHi(0.64f, 0.53f, 0.37f, 1.0f);
     c[ImGuiCol_Text] = g(0.87f);
     c[ImGuiCol_TextDisabled] = g(0.53f);
     c[ImGuiCol_WindowBg] = g(0.115f, 0.96f);
@@ -87,7 +87,8 @@ void UIManager::Init(GLFWwindow* window) {
     c[ImGuiCol_ScrollbarGrab] = g(0.25f);
     c[ImGuiCol_ScrollbarGrabHovered] = g(0.31f);
     c[ImGuiCol_ScrollbarGrabActive] = g(0.36f);
-    c[ImGuiCol_CheckMark] = ImVec4(0.62f, 0.75f, 0.92f, 1.0f);
+    c[ImGuiCol_CheckboxSelectedBg] = g(0.27f);
+    c[ImGuiCol_CheckMark] = ImVec4(0.90f, 0.80f, 0.62f, 1.0f);
     c[ImGuiCol_SliderGrab] = acc;
     c[ImGuiCol_SliderGrabActive] = accHi;
     c[ImGuiCol_Button] = g(0.22f);
@@ -104,10 +105,10 @@ void UIManager::Init(GLFWwindow* window) {
     c[ImGuiCol_ResizeGripActive] = accHi;
     c[ImGuiCol_Tab] = g(0.14f);
     c[ImGuiCol_TabHovered] = g(0.24f);
-    c[ImGuiCol_TabActive] = g(0.205f);
+    c[ImGuiCol_TabActive] = g(0.235f);
     c[ImGuiCol_TabUnfocused] = g(0.13f);
     c[ImGuiCol_TabUnfocusedActive] = g(0.18f);
-    c[ImGuiCol_TextSelectedBg] = ImVec4(0.30f, 0.45f, 0.64f, 0.45f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(0.52f, 0.43f, 0.30f, 0.45f);
     c[ImGuiCol_NavHighlight] = acc;
     c[ImGuiCol_PlotLines] = g(0.6f);
     c[ImGuiCol_PlotHistogram] = acc;
@@ -160,21 +161,18 @@ void UIManager::ControlPanel(SimulationState& state) {
     // панель слева, фиксированной ширины, с прокруткой; разделы - вкладками
     ImGuiIO& pio = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(460, std::fmin(pio.DisplaySize.y - 24.0f, 860.0f)), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(520, std::fmin(pio.DisplaySize.y - 24.0f, 860.0f)), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(360, 200), ImVec2(900, pio.DisplaySize.y - 24.0f));
-    ImGui::Begin(u8"Панель Управления", &state.showSettings);
+    ImGui::Begin(u8"Панель управления", &state.showSettings);
     // пока сам не выбрал вкладку - открыта та, что подходит к сцене
-    static int uiTab = 0;
+    static int uiTab = 4;
     static bool tabPicked = false;
     int forceTab = -1;
-    if (!tabPicked) { int want = state.openTab >= 0 ? state.openTab : (state.bodies.empty() ? 0 : 1); if (want != uiTab) forceTab = want; }
-    if (ImGui::Button(u8"Сбросить сцену")) state.resetRequest = true;
-    ImGui::SameLine();
-    ImGui::TextDisabled("Ctrl+R");
-    ImGui::Spacing();
+    if (!tabPicked) { int want = state.openTab >= 0 ? state.openTab : 4; if (want != uiTab) forceTab = want; }
     if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
-        static const char* tn[] = {u8"Дыра", u8"Звёзды и планеты", u8"Полёт", u8"Графика"};
-        for (int t = 0; t < 4; t++) {
+        static const char* tn[] = {u8"Дыра", u8"Звёзды и планеты", u8"Полёт", u8"Графика", u8"Места"};
+        static const int order[] = {4, 0, 1, 2, 3};      // номера вкладок старые: на них ссылается ключ tab=
+        for (int t : order) {
             ImGuiTabItemFlags fl = (forceTab == t) ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(tn[t], nullptr, fl)) {
                 if (t != uiTab && forceTab != t) tabPicked = true;
@@ -182,12 +180,14 @@ void UIManager::ControlPanel(SimulationState& state) {
                 ImGui::EndTabItem();
             }
         }
+        if (ImGui::TabItemButton(u8"Сброс", ImGuiTabItemFlags_Trailing)) state.resetRequest = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ctrl+R");
         ImGui::EndTabBar();
     }
     ImGui::BeginChild("tabbody", ImVec2(0, 0), false);
     ImGui::PushItemWidth(-200.0f);
 
-    Panel* const tabs[] = {&holePanel, &bodiesPanel, &flightPanel, &graphicsPanel};
+    Panel* const tabs[] = {&holePanel, &bodiesPanel, &flightPanel, &graphicsPanel, &placesPanel};
     if (uiTab == 1) lifePanel.Draw(state);
     tabs[uiTab]->Draw(state);
     ImGui::PopItemWidth();
@@ -207,21 +207,21 @@ void UIManager::Notices(SimulationState& state, float fps, float ramMB, float sc
     if (state.recording) {
         ImGui::SetNextWindowPos(ImVec2(20, 20));
         ImGui::Begin("REC", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-        if ((currentFrame / 15) % 2 == 0) ImGui::TextColored(ImVec4(1,0,0,1), "* RECORDING F5");
+        if ((currentFrame / 15) % 2 == 0) ImGui::TextColored(ImVec4(0.85f, 0.25f, 0.2f, 1), u8"запись, F5 - стоп");
         ImGui::End();
     }
 
     if (state.videoSavedTimer > 0.0f) {
         ImGui::SetNextWindowPos(ImVec2(20, 20));
         ImGui::Begin("VideoSaved", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-        ImGui::TextColored(ImVec4(0,1,0,1), u8"Видео сохранено: %s", state.lastSavedVideo);
+        ImGui::Text(u8"Видео сохранено: %s", state.lastSavedVideo);
         ImGui::End();
     }
 
     if (screenshotTimer > 0.0f) {
         ImGui::SetNextWindowPos(ImVec2(10, 10));
         ImGui::Begin("Notif", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-        ImGui::Text(u8"Скриншот сохранён в screenshoots/");
+        ImGui::Text(u8"Снимок сохранён в папку screenshoots");
         ImGui::End();
     }
 }

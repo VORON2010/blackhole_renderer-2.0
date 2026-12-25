@@ -22,6 +22,7 @@ struct WindowState {
     bool quitRequest = false;
     bool fullscreenRequest = false;
     float gpuTraceMs = 0.0f;         // время трассировки для строки состояния
+    int placeClick = -1;        // нажать кнопку вкладки «Места» по счёту (--set place=)
     int openTab = -1;           // какую вкладку панели открыть при запуске (--set tab=)
     bool showMonitor = false;
     bool takeScreenshot = false;
@@ -77,7 +78,7 @@ struct SkySettings {
     float flyHold = -1.0f;        // для проверки: остановить перелёт на этой доле пути
     float skyFade = 0.0f;         // в середине перелёта полоса Млечного Пути гаснет, и рисунок неба меняется незаметно
     int teleportRequest = -1;   // из панели: перенести камеру к объекту неба
-    int skyMode = 1;            // 1 - небо NASA, 0 - процедурный фон, 2 - реликтовый, 3 - «Туманности», 4 - «Глубокий космос» (оба SkyBake.glsl)
+    int skyMode = 4;            // 1 - небо NASA, 0 - процедурный фон, 2 - реликтовый, 3 - «Туманности», 4 - «Глубокий космос» (оба SkyBake.glsl)
     float skyExposure = 2.5f;
     float skyYaw = 0.0f;        // поворот неба вокруг вертикали, градусы
     bool nameShow = true;            // название туманности или галактики в углу кадра
@@ -224,6 +225,7 @@ struct BodiesState {
     float bodiesSpeed = 1.0f;    // множитель к времени орбит тел
     int   bodyPresetRequest = -1;
     int   bodyAddRequest = -1;   // добавить тело этого типа перед камерой
+    int   bodyPresetView = -1;   // к какому телу подойти, когда сцена готова
     int   bodyViewRequest = -1;  // поставить камеру к телу
     // реальный масштаб: 1 единица = 1000 км, время идёт с ускорением timeWarp
     float pulsarSlow = 1.0f;     // во сколько раз замедлить показ вращения пульсаров
@@ -339,6 +341,9 @@ struct CameraState {
     float moveSpeed = 10.0f;
     bool  autoCamSpeed = true;   // скорость камеры по расстоянию до ближайшей поверхности
     float camSpeedEff = 10.0f;   // какая скорость ушла в буфер B
+    bool catRim = false;       // Кошачий Глаз: белёсая кромка вокруг больших пузырей
+    bool helixKnots = false;   // Улитка: кометные узлы, мелкие точки с хвостами
+    int accumPass = -1;        // --accum: номер прохода внутри кадра ролика, -1 - обычный показ
     float camMoving = 1.0f;    // 1 - камера движется, к 0 - стоит (для накопления кадров)
     float camPos[3] = {0, 0, 0}; // позиция камеры, читается из буфера B каждый кадр
     float camFwd[3] = {0, 0, -1};

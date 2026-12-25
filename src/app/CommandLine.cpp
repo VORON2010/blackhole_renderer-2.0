@@ -52,12 +52,15 @@ bool CommandLine::Set(const char* kv) {
     if (k == "tdefollow") { state.tdeFollow = v > 0.5f; return true; }
     if (k == "autoq") { state.autoQuality = v > 0.5f; return true; }
     if (k == "startemp") { state.starTemp = v; state.starRandomColor = false; return true; }
+    if (k == "place") { state.placeClick = (int)v; return true; }
     if (k == "tab") { state.openTab = (int)v; return true; }
     if (k == "turbo") { state.turbo = v > 0.5f; return true; }
     if (k == "fps") { state.fpsCap = (int)v; return true; }
     if (k == "fpsidle") { state.fpsIdle = (int)v; return true; }
     if (k == "relief") { state.reliefK = v; return true; }
     if (k == "vol") { state.skyVolumes = v > 0.5f; return true; }
+    if (k == "catrim") { state.catRim = v > 0.5f; return true; }
+    if (k == "knots") { state.helixKnots = v > 0.5f; return true; }
     if (k == "photos") { state.skyPhotos = v > 0.5f; return true; }
     if (k == "fps") { state.targetFps = v; return true; }
     if (k == "res") {   // высота кадра рендера; 0 - авто
@@ -208,6 +211,8 @@ bool CommandLine::Parse(int argc, char** argv) {
         else if (!std::strcmp(a, "--binary")) { state.binary = true; }
         else if (!std::strcmp(a, "--tess")) { state.tessForce = true; }
         else if (!std::strcmp(a, "--seq") && n) { opt.seqDir = n; i++; }
+        else if (!std::strcmp(a, "--fps") && n) { opt.seqFps = std::fmax((float)std::atof(n), 1.0f); i++; }
+        else if (!std::strcmp(a, "--accum") && n) { opt.seqAccum = (std::max)(std::atoi(n), 1); i++; }
         else if (!std::strcmp(a, "--warm") && n) { opt.seqWarm = std::atoi(n); i++; }
         else if (!std::strcmp(a, "--gallery") && n) { opt.galleryDir = n; i++; }
         else if (!std::strcmp(a, "--views") && n) { if (!LoadViews(n)) std::cerr << "bad views " << n << "\n"; i++; }
@@ -223,7 +228,7 @@ bool CommandLine::Parse(int argc, char** argv) {
     if (!opt.seqDir.empty()) {
         // --frames для последовательности - сколько кадров записать (без разгона)
         if (opt.shotPath.empty()) opt.shotPath = opt.seqDir + "/last.jpg";
-        opt.shotFrames += opt.seqWarm;
+        opt.shotFrames = opt.shotFrames * opt.seqAccum + opt.seqWarm;
     }
     return true;
 }

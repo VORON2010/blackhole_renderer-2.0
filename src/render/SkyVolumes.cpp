@@ -5,6 +5,30 @@
 #include <cstring>
 #include <algorithm>
 
+bool SkyVolumes::NoneInView(const SimulationState& state) {
+    if (!state.skyVolumes || state.skyMode < 3 || skyobj::gHomeObj >= 0) return false;
+    // запас: дыра уводит изображение в сторону, а камера поворачивается
+    const float half = std::atan(1.15f * std::tan(state.fovDeg * 0.0087266463f)) + 0.35f;
+    auto far_ = [&](const skyobj::V3& c, float R) {
+        float x = c.x - state.camPos[0], y = c.y - state.camPos[1], z = c.z - state.camPos[2];
+        const float D2 = x * x + y * y + z * z;
+        if (D2 > 31.0f * 31.0f * R * R) return true;                // с запасом к шейдерным 30
+        if (D2 < 9.0f * R * R) return false;                        // рядом или внутри
+        const float D = std::sqrt(D2), c_ = (x * state.camFwd[0] + y * state.camFwd[1] + z * state.camFwd[2]) / D;
+        return std::acos(std::fmax(-1.0f, std::fmin(1.0f, c_))) > half + std::asin(R / D);
+    };
+    for (int i = 0; i < skyobj::kVolN; i++) {
+        const skyobj::VolPlace p = skyobj::Place(skyobj::kVols[i], state.skySeed);
+        if (!far_(p.c, p.R)) return false;
+    }
+    for (int q = 0; q < skyobj::kRandNebN; q++) {
+        const skyobj::RandNeb rn = skyobj::CatalogObj(q, state.skySeed);
+        if (!far_(rn.c, rn.R)) return false;
+    }
+    const skyobj::ClusterPlace cl = skyobj::Cluster(state.skySeed);
+    return far_(cl.c, cl.R);
+}
+
 void SkyVolumes::Upload(GLuint prog, const SimulationState& state, int renderW, int renderH) {
     // объёмные галактики и туманности
     constexpr int VMAX = 256;

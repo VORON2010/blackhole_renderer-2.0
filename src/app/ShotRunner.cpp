@@ -30,9 +30,9 @@ void ShotRunner::BeforeFrame() {
 }
 
 bool ShotRunner::AfterFrame(int frame) {
-    if (!opt.seqDir.empty() && frame >= opt.seqWarm) {
+    if (!opt.seqDir.empty() && frame >= opt.seqWarm && opt.SeqPass(frame) == opt.seqAccum - 1) {
         char name[64];
-        std::snprintf(name, sizeof name, "/%05d.jpg", frame - opt.seqWarm);
+        std::snprintf(name, sizeof name, "/%05d.jpg", opt.SeqIndex(frame));
         if (!renderer.SaveBackBuffer((opt.seqDir + name).c_str(), state.windowWidth, state.windowHeight))
             std::cerr << "FAILED " << opt.seqDir << name << "\n";
     }

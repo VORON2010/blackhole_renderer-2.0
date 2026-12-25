@@ -19,9 +19,9 @@ void NebulaBaker::Init(GLuint quad) {
 }
 
 // Туманность, к которой подлетели: крупный объём считается срезами по нескольку за кадр.
-void NebulaBaker::UpdateNebula(const float c[3], float R, int slot, float seed, bool now) {
+void NebulaBaker::UpdateNebula(const float c[3], float R, int slot, float seed, bool rim, bool now) {
     if (!nebProg) return;
-    const float key[6] = {c[0], c[1], c[2], R, (float)slot, seed};
+    const float key[7] = {c[0], c[1], c[2], R, (float)slot, seed, rim ? 1.0f : 0.0f};
     if (std::memcmp(key, nebKey, sizeof key) != 0) { std::memcpy(nebKey, key, sizeof key); nebZ = 0; }
     if (nebZ < 0 || nebZ > 3 * NEB_N) return;
     if (!nebFbo) {
@@ -60,7 +60,7 @@ void NebulaBaker::UpdateNebula(const float c[3], float R, int slot, float seed, 
     auto U = [&](const char* n) { return glGetUniformLocation(nebProg, n); };
     const int cls = slot < 15 ? slot : (slot < 17 ? 5 : (slot == 17 ? 2 : (slot == 18 ? 7 : (slot == 19 ? 8 : (slot == 23 ? 4 : (slot == 28 ? 3 : (slot > 23 ? 5 : 1)))))));   // как NebClass
     glUniform1f(U("u_size"), (float)NEB_N);
-    glUniform1i(U("u_slot"), slot); glUniform1i(U("u_cls"), cls); glUniform1f(U("u_seed"), seed);
+    glUniform1i(U("u_slot"), slot); glUniform1i(U("u_cls"), cls); glUniform1f(U("u_seed"), seed); glUniform1f(U("u_rim"), rim ? 1.0f : 0.0f);
     glUniform1f(U("u_volN"), (float)tex.dsVolN); glUniform1f(U("u_volD"), (float)tex.dsVolD);
     glUniform1f(U("u_dist"), skyobj::kNebView * 1.2f);           // куб объёма - 1/1.2 радиуса
     glUniform1f(U("u_gain"), skyobj::kVolGain[slot]);
@@ -117,7 +117,7 @@ void NebulaBaker::Update(const SimulationState& state) {
             const skyobj::RandNeb rn = skyobj::CatalogObj(q, state.skySeed);
             if (rn.type == skyobj::VT_PHOTO) look(rn.c, rn.R, (int)(rn.axis.x + 0.5f), rn.seed, state.skyPlace == skyobj::kCount + q + 1 ? 4.0f : 1.0f);
         }
-        if (bslot >= 0) UpdateNebula(bc, bR, bslot, bs, state.bakeAll);
+        if (bslot >= 0) UpdateNebula(bc, bR, bslot, bs, state.catRim && bslot == 7, state.bakeAll);
     }
 }
 

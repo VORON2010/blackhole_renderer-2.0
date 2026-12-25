@@ -9,6 +9,7 @@ void BodyDirector::HandleRequests() {
         bodies::Preset(state, state.bodyPresetRequest);
         // кольца J1407b - сразу к планете, остальное - вся сцена
         if (!opt.shotCam) state.bodyViewRequest = state.bodyPresetRequest == 8 ? 1 : 100;
+        if (state.bodyPresetView >= 0) { state.bodyViewRequest = state.bodyPresetView; state.bodyPresetView = -1; }
         state.bodyPresetRequest = -1;
     }
     if (!state.bhOn) { state.binary = false; state.starOn = false; state.tdeOn = false; }

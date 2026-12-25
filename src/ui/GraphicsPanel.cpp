@@ -13,7 +13,7 @@
 #include "SkyObjects.h"
 
 void GraphicsPanel::Draw(SimulationState& state) {
-    if (ImGui::CollapsingHeader(u8"Эффекты и Графика", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::CollapsingHeader(u8"Скорость и качество", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::Checkbox(u8"МЕГА ТУРБО ОПТИМИЗОН", &state.turbo) && state.turbo) {
             state.resPreset = 0; state.autoQuality = true; state.renderScale = 1.0f;
         }
@@ -48,7 +48,9 @@ void GraphicsPanel::Draw(SimulationState& state) {
             ImGui::SliderFloat(u8"Целевой FPS", &state.targetFps, 20.0f, 120.0f, "%.0f");
             ImGui::TextDisabled(u8"сейчас рендер в %.0f%% разрешения, трассировка %.1f мс", state.autoScale * 100.0f, state.gpuTraceMs);
         }
-        ImGui::Checkbox(u8"Фон (Звезды)", &state.showBackground);
+    }
+    if (ImGui::CollapsingHeader(u8"Небо", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Checkbox(u8"Звёзды и туманности", &state.showBackground);
         if (state.showBackground) {
             ImGui::RadioButton(u8"Небо NASA (Gaia)", &state.skyMode, 1); ImGui::SameLine();
             ImGui::RadioButton(u8"Процедурное", &state.skyMode, 0); ImGui::SameLine();
@@ -71,11 +73,15 @@ void GraphicsPanel::Draw(SimulationState& state) {
                 ImGui::SameLine();
                 if (ImGui::Button(u8"Долететь")) { state.flyRequest = state.skyObject; state.skyVolumes = true; }
                 ImGui::Checkbox(u8"Название в кадре", &state.nameShow);
+                ImGui::Checkbox(u8"Кошачий Глаз: ледяная кромка", &state.catRim);
+                ImGui::Checkbox(u8"Улитка: кометные узлы", &state.helixKnots);
                 if (ImGui::Button(u8"Обзор (угол 60)")) state.fovDeg = 60.0f;
             }
         }
+    }
+    if (ImGui::CollapsingHeader(u8"Сетка")) {
         const char* grids[] = {u8"нет", u8"небесная сфера", u8"лист кривизны", u8"поверхности Керра"};
-        ImGui::Combo(u8"Сетка пространства-времени", &state.gridMode, grids, 4);
+        ImGui::Combo(u8"Вид сетки", &state.gridMode, grids, 4);
         if (state.gridMode == 2) {
             ImGui::SliderFloat(u8"Высота листа, Rs", &state.sheetY, -40.0f, 0.0f, "%.1f");
             ImGui::SliderFloat(u8"Глубина прогиба", &state.sheetDepth, 0.0f, 2.0f);
@@ -83,13 +89,15 @@ void GraphicsPanel::Draw(SimulationState& state) {
             ImGui::SliderFloat(u8"Яркость сетки", &state.sheetBright, 0.2f, 3.0f);
             ImGui::TextDisabled(u8"прогиб по Фламму: z = 2 sqrt(rs (r - rs)) от каждой массы");
         }
-        ImGui::Checkbox(u8"Оффлайн рендер видео (100% ГПУ)", &state.offlineRender);
-        ImGui::Checkbox(u8"Захватывать интерфейс (ImGui)", &state.captureImGui);
+    }
+    if (ImGui::CollapsingHeader(u8"Чем смотрим и запись")) {
+        ImGui::Checkbox(u8"Видео в полном качестве (медленно)", &state.offlineRender);
+        ImGui::Checkbox(u8"Панель попадает в видео", &state.captureImGui);
         bool bgStopped = (state.stopBackground > 0.5f);
-        if (ImGui::Checkbox(u8"Остановка заднего фона", &bgStopped)) {
+        if (ImGui::Checkbox(u8"Остановить фон", &bgStopped)) {
             state.stopBackground = bgStopped ? 1.0f : 0.0f;
         }
-        ImGui::SliderFloat(u8"Качество (Лучи)", &state.quality, 0.1f, 5.0f);
+        ImGui::SliderFloat(u8"Точность лучей", &state.quality, 0.1f, 5.0f);
         ImGui::SliderFloat(u8"Хроматическая аберрация", &state.chromAb, 0.0f, 0.05f);
         if (!state.bhOn) {
             // ширина луча EHT считается от тени дыры: без дыры это бессмысленно
@@ -107,6 +115,6 @@ void GraphicsPanel::Draw(SimulationState& state) {
         if (state.viewMode == 4) { ImGui::SameLine(); ImGui::Checkbox(u8"палитра SHO", &state.hubbleSho); }
         ImGui::Checkbox(u8"Тепловизор", &state.thermalMode);
         if (ImGui::Checkbox(u8"Радиотелескоп (карта в децибелах)", &state.telescopeMode) && state.telescopeMode) state.ehtMode = false;
-        ImGui::Checkbox(u8"Пикселизация (8-bit)", &state.pixelateMode);
+        ImGui::Checkbox(u8"Крупные пиксели", &state.pixelateMode);
     }
 }

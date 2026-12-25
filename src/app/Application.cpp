@@ -214,7 +214,7 @@ void Application::UpdateScene(float dt) {
     holeDirector.UpdateViews(dt);
     holeDirector.UpdateEhtBeam();
     fall.UpdateTesseract(frame, dt);
-    if (cam.HasPath()) cam.ApplyPath(std::fmax(0.0f, (float)(frame - opt.seqWarm)) / 30.0f);
+    if (cam.HasPath()) cam.ApplyPath((float)opt.SeqIndex(frame) / opt.seqFps);
     if (state.resetRequest) ResetScene();
     if (state.quitRequest) glfwSetWindowShouldClose(window, 1);
     if (state.fullscreenRequest) { state.fullscreenRequest = false; ToggleFullscreen(); }
@@ -264,7 +264,10 @@ void Application::Run() {
         float dt = (float)(currentTime - lastTime);
         lastTime = currentTime;
         
-        if (!opt.shotPath.empty()) dt = 1.0f / 30.0f;   // одинаковый результат при каждом запуске
+        if (!opt.shotPath.empty()) dt = 1.0f / opt.seqFps;   // одинаковый результат при каждом запуске
+        const int pass = opt.SeqPass(frame);
+        if (opt.seqAccum > 1) state.accumPass = frame >= opt.seqWarm ? pass : -1;
+        if (pass > 0) dt = 0.0f;                                     // внутри кадра ролика время стоит
         float actualRenderScale = state.renderScale;
         if (state.recording && state.offlineRender) {
             dt = 1.0f / 30.0f; // при записи шаг ровный, без рывков
@@ -275,7 +278,7 @@ void Application::Run() {
         state.diskPhase += (double)dt * state.diskRotSpeed;
 
         if (opt.shotPath.empty()) glfwGetFramebufferSize(window, &state.windowWidth, &state.windowHeight);
-        UpdateScene(dt);
+        if (pass == 0) UpdateScene(dt);
         state.gpuTraceMs = renderer.GpuTraceMs();
         // сцена на всё окно, панель плавает поверх
         state.viewX = 0; state.viewY = 0; state.viewW = state.windowWidth; state.viewH = state.windowHeight;

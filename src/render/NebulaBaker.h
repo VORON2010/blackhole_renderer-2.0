@@ -14,11 +14,11 @@ public:
 
 private:
     static const int NEB_N = 416;
-    void UpdateNebula(const float c[3], float R, int slot, float seed, bool now);
+    void UpdateNebula(const float c[3], float R, int slot, float seed, bool rim, bool now);
 
     const TextureLibrary& tex;
     GLuint VAO = 0;
     GLuint nebProg = 0, nebTex[2] = {0, 0}, nebFbo = 0, nebZones = 0, nebCal = 0;   // 0 - до света, 1 - готовая
-    float nebKey[6] = {0, 0, 0, 0, 0, 0};       // центр, радиус, слот, зерно
+    float nebKey[7] = {0, 0, 0, 0, 0, 0, 0};    // центр, радиус, слот, зерно, кромка
     int nebZ = -1;                              // сколько срезов готово, -1 - нечего считать
 };

@@ -7,6 +7,7 @@
 #include "HolePanel.h"
 #include "FlightPanel.h"
 #include "GraphicsPanel.h"
+#include "PlacesPanel.h"
 
 struct GLFWwindow;
 
@@ -31,4 +32,5 @@ private:
     HolePanel holePanel;
     FlightPanel flightPanel;
     GraphicsPanel graphicsPanel;
+    PlacesPanel placesPanel;
 };

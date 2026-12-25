@@ -168,6 +168,8 @@ PendingProgram beginProgram(const std::string& fragSource) {
         "uniform int g_interior;\n"
         "uniform int g_fracDims;\n"
         "uniform float g_camMoving;\n"
+        "uniform vec3 g_accum;\n"
+        "uniform int g_helixKnots;\n"
         "uniform float g_dopplerColor;\n"
         "uniform vec3 g_bh2Tint;\n"
         "uniform int g_starOn;\n"

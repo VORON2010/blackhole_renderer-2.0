@@ -76,7 +76,7 @@ static unsigned long long BakeKeyOf(const Body& b) {
 void PlanetBaker::BakePlanet(const Body& b, int slot) {
     GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp);
     glBindVertexArray(VAO);
-    if (gasProg && (bodies::Gaseous(b.look) || b.look == bodies::PHazy)) {
+    if (gasProg && bodies::CloudDeck(b.look)) {
         // облачные планеты: функция тока -> скорости -> прослеживание назад
         glUseProgram(gasProg);
         glUniform1i(glGetUniformLocation(gasProg, "u_look"), b.look);
@@ -84,6 +84,10 @@ void PlanetBaker::BakePlanet(const Body& b, int slot) {
         glUniform1f(glGetUniformLocation(gasProg, "u_teq"), b.teqBake);
         glUniform4f(glGetUniformLocation(gasProg, "u_gen1"), b.gen[4], b.gen[5], b.gen[6], b.gen[7]);
         glUniform1i(glGetUniformLocation(gasProg, "u_tex"), 0);
+        glUniform1i(glGetUniformLocation(gasProg, "u_maps"), 1);
+        glUniform1i(glGetUniformLocation(gasProg, "u_giants"), 2);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D_ARRAY, tex.planetArr);
+        glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D_ARRAY, tex.giantArr);
         glActiveTexture(GL_TEXTURE0);
         GLenum d1 = GL_COLOR_ATTACHMENT0, d2[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
         for (int k = 0; k < 2; k++) {
@@ -95,16 +99,21 @@ void PlanetBaker::BakePlanet(const Body& b, int slot) {
             glDrawArrays(GL_TRIANGLES, 0, 6);
             glFlush();
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, bakeFbo1);
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, bakeAlb, 0, slot);
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, bakeRel, 0, slot);
-        glDrawBuffers(2, d2);
         glViewport(0, 0, BAKE_W, BAKE_H);
         glUniform2f(glGetUniformLocation(gasProg, "u_size"), (float)BAKE_W, (float)BAKE_H);
-        glUniform1i(glGetUniformLocation(gasProg, "u_pass"), 2);
-        glBindTexture(GL_TEXTURE_2D, gasTex[1]);
         glEnable(GL_SCISSOR_TEST);
-        for (int k = 0; k < 16; k++) { glScissor(0, BAKE_H * k / 16, BAKE_W, BAKE_H / 16); glDrawArrays(GL_TRIANGLES, 0, 6); glFlush(); }
+        for (int pass = 2; pass < 4; pass++) {
+            glUniform1i(glGetUniformLocation(gasProg, "u_pass"), pass);
+            if (pass == 2) { glBindFramebuffer(GL_FRAMEBUFFER, bakeFbo0); glDrawBuffers(1, &d1); }
+            else {
+                glBindFramebuffer(GL_FRAMEBUFFER, bakeFbo1);
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, bakeAlb, 0, slot);
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, bakeRel, 0, slot);
+                glDrawBuffers(2, d2);
+            }
+            glBindTexture(GL_TEXTURE_2D, pass == 2 ? gasTex[1] : bakeHeight);
+            for (int k = 0; k < 16; k++) { glScissor(0, BAKE_H * k / 16, BAKE_W, BAKE_H / 16); glDrawArrays(GL_TRIANGLES, 0, 6); glFlush(); }
+        }
         glDisable(GL_SCISSOR_TEST);
     } else {
     glUseProgram(bakeProg);
@@ -213,7 +222,7 @@ void PlanetBaker::Update(SimulationState& state) {
     std::sort(ord.begin(), ord.end(), [&](int x, int y) { return ap[x] > ap[y]; });
     for (int i : ord) {
         Body& b = state.bodies[i];
-        if (b.type != bodies::Planet || !bodies::NeedsBake(b)) continue;
+        if (b.type != bodies::Planet || !(bodies::NeedsBake(b) || bodies::RealGiant(b.look))) continue;
         // точку в пару пикселей печь незачем
         if (ap[i] < 0.0025f && !state.bakeAll) continue;
         if (b.teqBake <= 0.0f) b.teqBake = b.teq > 0.0f ? b.teq : 0.0f;

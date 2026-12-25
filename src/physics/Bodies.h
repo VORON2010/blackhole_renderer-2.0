@@ -40,6 +40,9 @@ enum Look {
 // Процедурные виды, которые запекаются в карту (PlanetBake.glsl).
 inline bool Baked(int l) { return (l >= PRock && l <= PIceGiant) || (l >= POcean && l < kLooks); }
 inline bool Gaseous(int l) { return l == PGas || l == PIceGiant || l == PSubNeptune; }
+inline bool RealGiant(int l) { return l == LJupiter || l == LSaturn || l == LNeptune || l == LUranus; }
+// Сплошные облака: их рисунок считает GasBake.glsl
+inline bool CloudDeck(int l) { return Gaseous(l) || l == PHazy || RealGiant(l); }
 // Все случайные миры печём; пока карта не готова (или тело далеко) - карта похожей планеты.
 inline bool NeedsBake(const Body& b) { return Baked(b.look) && b.radius > 0.15f; }   // мелкие угловатые глыбы (Фобос) - сразу по карте Весты
 // радиус в км (в реальном масштабе 1 единица = 1000 км; в условном - тоже так считаем)
@@ -48,8 +51,8 @@ inline float BakeRkm(const Body& b) { return b.radius * 1000.0f; }
 inline float BakeRelief(const Body& b) { float r = 9.0f / std::fmax(BakeRkm(b), 300.0f); return r < 0.0006f ? 0.0006f : (r > 0.012f ? 0.012f : r); }
 // какой перепад высот кладётся в 8 бит рельефа
 inline float BakeHScale(const Body& b) {
+    if (CloudDeck(b.look)) return 1.0f;
     if (!Baked(b.look)) return 0.0f;
-    if (Gaseous(b.look) || b.look == PHazy) return 1.0f;
     float rel = BakeRelief(b);
     if (b.look == PRock || b.look == PDesert || b.look == PIce) return 0.016f;
     return 1.8f * rel;

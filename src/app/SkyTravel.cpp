@@ -76,6 +76,7 @@ void SkyTravel::HandleRequests(int frame) {
             if (ty == skyobj::VT_PHOTO) k = 2.1f;    // облако целиком в кадре
             if (ty == skyobj::VT_PHOTO && cat < 0 && !clus && skyobj::Zoned(skyobj::PhotoSlot(skyobj::kVols[vi].obj))) k = skyobj::kNebView * (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 7 ? 1.3f : (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 27 ? 1.28f : (skyobj::PhotoSlot(skyobj::kVols[vi].obj) == 1 ? 1.30f : 1.0f)));      // у Кошачьего Глаза шапки и струи должны влезть в кадр
             if (ty == skyobj::VT_ELLIPT) k = 1.35f;
+            if (cat < 0 && state.teleportRequest == 22) k = 2.6f;      // кольцо объекта Хога целиком
             if (clus) k = 1.7f;
             k *= state.teleportNear;
             // orbit: обойти объект на угол вокруг вертикали (для снимков сбоку)
@@ -89,6 +90,7 @@ void SkyTravel::HandleRequests(int frame) {
             }
             float pos[3] = {vp.c.x + o.x, vp.c.y + o.y, vp.c.z + o.z};
             float tgt[3] = {vp.c.x, vp.c.y, vp.c.z};
+            if (cam.HasPath()) { const float ov[3] = {o.x, o.y, o.z}; cam.SetPathBase(tgt, ov); }
             if (fly) {
                 // старт: шаг у концов пути - по расстоянию до ближайшего объекта и размеру цели
                 for (int j = 0; j < 3; j++) { flyP0[j] = state.camPos[j]; flyF0[j] = state.camFwd[j]; flyP1[j] = pos[j]; flyC[j] = tgt[j]; }

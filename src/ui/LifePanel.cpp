@@ -20,7 +20,7 @@ static void Age(double myr, char* out, size_t n) {
 
 void LifePanel::Draw(SimulationState& s) {
     StarLife& L = s.life;
-    if (!ImGui::CollapsingHeader(u8"Жизнь звезды", L.on ? ImGuiTreeNodeFlags_DefaultOpen : 0)) return;
+    if (!ImGui::CollapsingHeader(u8"Жизнь звезды", ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (ImGui::Checkbox(u8"Показать##life", &L.on) && L.on) { L.phase = 0.0f; L.play = true; }
     if (!L.on) { ImGui::TextDisabled(u8"от сжатия облака до белого карлика, пульсара или дыры"); return; }
     int i = 0;
