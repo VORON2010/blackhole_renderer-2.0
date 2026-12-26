@@ -221,7 +221,7 @@ void TextureLibrary::LoadPlanets() {
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
     {
-        // спутники и карликовые планеты: карты USGS и NASA/JPL (tools/make_moon_maps.py).
+        // спутники и карликовые планеты: карты USGS и NASA/JPL.
         // Порядок слоёв - как в RealMap (Bodies.glsl). Грузим по одному, без общего буфера.
         const char* mn[16] = {"io", "europa", "ganymede", "callisto", "titan", "enceladus", "triton", "charon",
                               "rhea", "dione", "tethys", "mimas", "iapetus", "pluto", "ceres", "vesta"};
@@ -280,7 +280,7 @@ void TextureLibrary::LoadPlanets() {
     for (std::thread& th : preT) th.join();
     for (Pre& p : pre) if (p.px) stbi_image_free(p.px);
     {
-        // объёмы туманностей (tools/make_nebula_volumes.py): 224 слоя мозаикой 15 x 15
+        // объёмы туманностей: 224 слоя мозаикой 15 x 15
         const int VN = 224, VC = 15, VK = 27;
         const char* vn[VK] = {"crab", "horse", "carina", "pillars", "orion", "helix", "ring", "cat", "veil", "cena", "herca", "qso", "m87", "n4449", "n1427a",
                                 "butterfly", "dumbbell", "rosette", "crescent", "jelly", "trunk", "lmc", "smc", "trifid", "bubble", "bug", "dumbbell"};
@@ -332,7 +332,7 @@ void TextureLibrary::LoadPlanets() {
         glBindTexture(GL_TEXTURE_3D, 0);
     }
     {
-        // гиганты: карты Хаббла по годам (tools/make_giant_maps.py)
+        // гиганты: карты Хаббла по годам
         const char* gn[8] = {"jupiter_a", "jupiter_b", "jupiter_c", "jupiter_d", "saturn_a", "neptune_voyager", "neptune_b", "uranus_a"};
         glGenTextures(1, &giantArr);
         glBindTexture(GL_TEXTURE_2D_ARRAY, giantArr);
@@ -353,7 +353,7 @@ void TextureLibrary::LoadPlanets() {
         glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
     }
     {
-        // диски спиральных галактик, выпрямленные снимки (tools/make_galaxy_disks.py): цвет и пыль в альфе
+        // диски спиральных галактик, выпрямленные снимки: цвет и пыль в альфе
         const int DN = 4096, DL = 13;
         const char* dn[DL] = {"m101", "m51", "n1232", "m83", "n1300", "n6744", "hoag", "n4449", "n1427a", "m33", "m31", "lmc", "smc"};
         std::vector<unsigned char> db((size_t)DN * DN * 4 * DL, 0);

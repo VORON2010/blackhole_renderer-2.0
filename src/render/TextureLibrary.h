@@ -20,7 +20,7 @@ public:
     GLuint galArr = 0;        // снимки галактик (Хаббл и др.) - для процедурного неба
     int    galLayers = 0;
     GLuint diskArr = 0;       // диски спиральных галактик по снимкам
-    GLuint dsVol = 0;         // объёмы туманностей (tools/make_nebula_volumes.py)
+    GLuint dsVol = 0;         // объёмы туманностей
     GLuint dsSurf = 0;        // расстояния до их тонких поверхностей, первые 9 туманностей
     int    dsVolN = 0, dsVolD = 1;
     GLuint noiseTex = 0;      // значения шума 128^3

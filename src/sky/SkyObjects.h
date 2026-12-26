@@ -149,7 +149,7 @@ inline const VolDesc kVols[] = {
     {33, VT_PHOTO, 200000.0f, 1.3f, 33, 0, 0.8f, 0.0f, 0.0f},      // Гомункул: стоит ближе самой туманности Киля
     {34, VT_PHOTO, 270000.0f, 2.03f, 31, 0, 0.8f, 0.0f, 0.0f},      // Мистическая гора
 };
-// слот объёма в assets/sky/volumes (порядок как в tools/make_deepsky_volumes.py)
+// слот объёма в assets/sky/volumes
 inline int PhotoSlot(int obj) {
     static const int s[16] = {-1, -1, -1, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12};
     if (obj == 23) return 13;          // неправильные галактики - тоже облака
@@ -158,13 +158,12 @@ inline int PhotoSlot(int obj) {
     if (obj >= 29 && obj <= 34) return obj - 6;
     return obj >= 0 && obj < 16 ? s[obj] : -1;
 }
-// цвет этих объёмов сверен со снимком по зонам (tools/make_zone_targets.py)
+// цвет этих объёмов сверен со снимком по зонам
 inline bool Zoned(int slot) { return (slot >= 0 && slot <= 10) || slot > 22; }
 // эти при подлёте считаются крупно (NebBake.glsl)
 inline bool HiBake(int slot) { return Zoned(slot) || (slot > 14 && slot < 21); }
 // диск: наклон плоскости (глубина = a*x + b*y) и толщина; объём: номер слота
-// Масштаб яркости объёмов (печатают tools/make_measured_volumes.py - слоты 0-8 - и
-// tools/make_nebula_volumes.py - остальные; порядок слотов тот же).
+// Масштаб яркости объёмов: сначала слоты 0-8, потом остальные.
 
 inline const float kVolGain[29] = {6.9178f, 12.4099f, 6.5089f, 19.1676f, 5.8202f, 5.1969f, 7.8367f, 12.3090f, 8.8253f, 1.7244f, 3.0543f, 45.0000f, 33.7205f, 8.3755f, 9.0962f, 2.3312f, 2.5253f, 36.7596f, 2.3068f, 36.1073f, 2.7552f, 13.1556f, 10.0821f, 8.5420f, 2.7942f, 5.6665f, 2.5253f, 5.6665f, 19.1676f};
 // туманность со снимка смотрим с такого расстояния (в её радиусах); отсюда же NebBake.glsl

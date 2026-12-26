@@ -1,7 +1,7 @@
 Текстуры планет: Solar System Scope, solarsystemscope.com/textures/ (CC BY 4.0).
 Карты 2k: moon, mars, mercury, jupiter, saturn, saturn_ring_alpha, neptune, uranus, venus_atmosphere.
 Карты 8k: Земля earth8k_day, earth8k_night, earth8k_clouds, Луна moon8k, Марс mars8k;
-кольца Сатурна saturn_ring4k - из карты 8k (tools/make_planet_maps_8k.py). Облака при загрузке кладутся в альфу дневной карты.
+кольца Сатурна saturn_ring4k - из карты 8k. Облака при загрузке кладутся в альфу дневной карты.
 
 Спутники и карликовые планеты (папка moons): карты USGS Astrogeology Science Center
 (общественное достояние) по снимкам Voyager, Galileo, Cassini, New Horizons, Dawn.
@@ -13,19 +13,15 @@ Space Science Institute/Lunar and Planetary Institute (P. Schenk), PIA18434-PIA1
 средний тон с мелкой фактурой соседних мест.
 Титания и Оберон показаны картами Дионы и Тефии: подробных карт этих спутников нет.
 Каменистые и ледяные миры случайных систем - эти же карты, повёрнутые и перекрашенные.
-Собрано tools/make_moon_maps.py и tools/make_relief_maps.py.
 
 giants/*.jpg - Юпитер, Сатурн, Уран и Нептун: карты телескопа Хаббла, программа OPAL.
 This work used data acquired from the NASA/ESA HST Space Telescope, associated with OPAL program
 (PI: Simon, GO13937), and archived by the Space Telescope Science Institute, which is operated
 by the Association of Universities for Research in Astronomy, Inc., under NASA contract NAS 5-26555.
 All maps are available at http://dx.doi.org/10.17909/T9G593.
-Незаснятые полюса закрыты соседними широтами, цвета приведены к виду глазом
-(tools/make_giant_maps.py). Чужие газовые гиганты - эти же карты с другим оттенком.
+Незаснятые полюса закрыты соседними широтами, цвета приведены к виду глазом. Чужие газовые гиганты - эти же карты с другим оттенком.
 Радиусы колец Урана и Нептуна - NASA Planetary Data System, Ring-Moon Systems Node.
 
-giants/neptune_voyager.jpg - развёртка снимка "Вояджера-2" PIA01492 (NASA/JPL, 1989,
-tools/make_neptune_map.py). Аппарат снял одно полушарие: на обратной стороне повторены
+giants/neptune_voyager.jpg - развёртка снимка "Вояджера-2" PIA01492 (NASA/JPL, 1989). Аппарат снял одно полушарие: на обратной стороне повторены
 облака этого же снимка, север за полярной ночью - ровный тон.
-earth_dem.jpg - рельеф суши и дна Земли ETOPO (NOAA, общественное достояние),
-tools/make_earth_dem.py. Им же сделаны материки чужих миров, повёрнутые и изогнутые.
+earth_dem.jpg - рельеф суши и дна Земли ETOPO (NOAA, общественное достояние). По нему же сделаны материки чужих миров, повёрнутые и изогнутые.
